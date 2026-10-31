@@ -20,7 +20,7 @@ verify_jwt = true
 [functions.ai-gateway]
 verify_jwt = false
 
-# Newsletter queue worker requires both a verified Supabase service JWT and
-# NEWSLETTER_WORKER_SECRET; it is not scheduled until provider secrets exist.
+# pg_net uses a dedicated Supabase secret API key plus x-worker-secret; the
+# handler remains disabled until NEWSLETTER_SEND_ENABLED=true is deliberately set.
 [functions.send-newsletter]
-verify_jwt = true
+verify_jwt = false

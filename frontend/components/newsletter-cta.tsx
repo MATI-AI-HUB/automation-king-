@@ -5,9 +5,11 @@ import type { Locale } from '@/lib/i18n';
 
 export function NewsletterCta({ locale = 'bn' }: { locale?: Locale }) {
   const [email, setEmail] = useState('');
+  const [website, setWebsite] = useState('');
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   const en = locale === 'en';
 
   async function subscribe(event: React.FormEvent<HTMLFormElement>) {
@@ -19,14 +21,19 @@ export function NewsletterCta({ locale = 'bn' }: { locale?: Locale }) {
       const response = await fetch('/api/newsletter/subscribe', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, website }),
         signal: AbortSignal.timeout(8000),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result?.success) {
-        setError(en ? 'Subscription is temporarily unavailable. Please try again.' : 'সাবস্ক্রিপশন এখন সম্ভব হচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+        setError(typeof result?.message === 'string'
+          ? result.message
+          : (en ? 'Subscription is temporarily unavailable. Please try again.' : 'সাবস্ক্রিপশন এখন সম্ভব হচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।'));
         return;
       }
+      setSuccessMessage(typeof result.message === 'string'
+        ? result.message
+        : (en ? 'Thank you! Your email has been registered.' : 'ধন্যবাদ! আপনার ইমেইল সফলভাবে নিবন্ধিত হয়েছে।'));
       setDone(true);
     } catch {
       setError(en ? 'Could not connect. Please try again shortly.' : 'সংযোগ করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।');
@@ -54,14 +61,17 @@ export function NewsletterCta({ locale = 'bn' }: { locale?: Locale }) {
         </div>
         {done ? (
           <p role="status" className="rounded-2xl bg-emerald-500/15 px-5 py-4 text-center text-sm font-semibold text-emerald-300">
-            ✓ {en ? 'Thank you! Your email has been registered.' : 'ধন্যবাদ! আপনার ইমেইল সফলভাবে নিবন্ধিত হয়েছে।'}
+            {successMessage}
           </p>
         ) : (
-          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={subscribe}>
+          <form className="relative flex flex-col gap-2 sm:flex-row" onSubmit={subscribe}>
             <label htmlFor="nl-email" className="sr-only">{en ? 'Email address' : 'ইমেইল ঠিকানা'}</label>
             <input
               id="nl-email"
+              name="email"
               type="email"
+              autoComplete="email"
+              inputMode="email"
               required
               maxLength={254}
               value={email}
@@ -69,6 +79,18 @@ export function NewsletterCta({ locale = 'bn' }: { locale?: Locale }) {
               placeholder={en ? 'Your email address' : 'আপনার ইমেইল'}
               className="w-full rounded-full border border-white/20 bg-white/10 px-4 py-2.5 text-sm text-paper placeholder:text-paper/40 focus:border-white/40 focus:outline-none"
             />
+            <div aria-hidden="true" className="pointer-events-none absolute -left-[10000px] top-auto h-px w-px overflow-hidden">
+              <label htmlFor="nl-website">Website</label>
+              <input
+                id="nl-website"
+                name="website"
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={website}
+                onChange={(event) => setWebsite(event.target.value)}
+              />
+            </div>
             <button
               type="submit"
               disabled={busy}
