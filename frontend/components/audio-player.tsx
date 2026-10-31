@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { t, type Locale } from '@/lib/i18n';
 import { chunkForSpeech, pickBengaliVoice, stripForSpeech } from '@/lib/tts-text';
 
-/** Floating TTS controls with safe-area and mobile-navigation clearance. */
+/** Floating TTS controls positioned clear of the mobile chat action and safe area. */
 export function AudioPlayerWidget({ text, title, locale = 'bn' }: { text: string; title?: string; locale?: Locale }) {
   const [speaking, setSpeaking] = useState(false);
   const [rate, setRate] = useState(1);
@@ -119,24 +119,19 @@ export function AudioPlayerWidget({ text, title, locale = 'bn' }: { text: string
 
   return (
     <div
-      className="fixed inset-x-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto max-w-3xl overflow-hidden rounded-2xl border border-border bg-paper/95 shadow-[0_12px_40px_rgba(15,23,42,0.18)] backdrop-blur-xl dark:border-neutral-700 dark:bg-ink/95 md:bottom-5"
+      className="fixed inset-x-3 bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto max-w-3xl overflow-hidden rounded-2xl border border-[#e6e0d9] bg-white/97 shadow-[0_8px_28px_rgba(30,24,20,0.16)] backdrop-blur-md dark:border-neutral-700 dark:bg-ink/97 md:bottom-5"
       role="region"
       aria-label={t(locale, 'audio_tts_label')}
     >
       <div className="flex items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4">
-        <div className="hidden h-6 items-center gap-0.5 sm:flex" aria-hidden="true">
-          {Array.from({ length: 18 }).map((_, i) => (
-            <span key={i} className={`w-0.5 rounded-full transition-all duration-300 ${speaking ? 'animate-pulse bg-primary' : 'bg-neutral-300 dark:bg-neutral-600'}`} style={{ height: speaking ? `${5 + ((i * 37) % 16)}px` : '4px' }} />
-          ))}
-        </div>
-        <button type="button" onClick={toggle} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-white shadow transition-transform hover:scale-105 active:scale-95" aria-label={speaking ? t(locale, 'audio_stop_aria') : t(locale, 'audio_play_aria')}>
+        <button type="button" onClick={toggle} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#c82026] text-white shadow-sm transition-transform hover:scale-105 active:scale-95" aria-label={speaking ? t(locale, 'audio_stop_aria') : t(locale, 'audio_play_aria')}>
           {speaking ? <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg> : <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>}
         </button>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-ink dark:text-paper">{speaking ? t(locale, 'audio_playing') : (title || t(locale, 'audio_listen'))}</div>
+          <div className="truncate text-sm font-semibold text-[#202020] dark:text-paper">{speaking ? t(locale, 'audio_playing') : (title || t(locale, 'audio_listen'))}</div>
           <div className="text-[11px] text-neutral-500">{t(locale, 'audio_tts_label')}</div>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border p-0.5 dark:border-neutral-700">
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-[#e6e0d9] p-0.5 dark:border-neutral-700">
           {[0.75, 1, 1.25].map((r) => (
             <button type="button" key={r} onClick={() => {
               setRate(r);
@@ -144,12 +139,12 @@ export function AudioPlayerWidget({ text, title, locale = 'bn' }: { text: string
                 if (remoteAudioRef.current) remoteAudioRef.current.playbackRate = r;
                 else { stop(); window.setTimeout(() => { speakNext(0, r); setSpeaking(true); }, 50); }
               }
-            }} className={`rounded-full px-2 py-1 text-[11px] font-semibold ${rate === r ? 'bg-ink text-paper dark:bg-paper dark:text-ink' : 'text-neutral-500'}`} aria-pressed={rate === r}>
+            }} className={`rounded-full px-2 py-1 text-[11px] font-semibold ${rate === r ? 'bg-[#202020] text-white dark:bg-paper dark:text-ink' : 'text-neutral-500'}`} aria-pressed={rate === r}>
               {r}×
             </button>
           ))}
         </div>
-        <button type="button" onClick={stop} className="shrink-0 rounded-full p-2 text-neutral-400 hover:bg-muted hover:text-neutral-600 dark:hover:bg-neutral-800" aria-label="বন্ধ করুন">
+        <button type="button" onClick={stop} className="shrink-0 rounded-full p-2 text-neutral-400 hover:bg-[#f7f5f2] hover:text-neutral-600 dark:hover:bg-neutral-800" aria-label="বন্ধ করুন">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
