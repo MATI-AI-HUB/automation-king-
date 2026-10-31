@@ -2,10 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Editorial typography: local next/font assets expose these CSS variables. */
+/* Banglar Voice brand palette: editorial white, warm neutral and signature red. */
 :root {
-  --background: #fffefa;
-  --foreground: #171b22;
+  --background: #ffffff;
+  --foreground: #202020;
+  --brand-red: #c82026;
+  --editorial-paper: #f7f5f2;
   color-scheme: light;
 }
 
@@ -35,10 +37,10 @@ body {
   html { scroll-behavior: auto; }
 }
 
-::selection { background: rgba(165, 18, 26, 0.18); }
+::selection { background: rgba(200, 32, 38, 0.18); }
 
 :focus-visible {
-  outline: 2px solid #a5121a;
+  outline: 2px solid var(--brand-red);
   outline-offset: 3px;
   border-radius: 4px;
 }
@@ -50,15 +52,15 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Floating audio controls reserve space for the fixed mobile chat action. */
+:root { --audio-player-clearance: calc(7.5rem + env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 768px) {
+  :root { --audio-player-clearance: 6rem; }
+}
+
 .line-clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-/* Prevent sticky/fixed audio controls from obscuring mobile page content. */
-:root { --audio-player-clearance: calc(8.5rem + env(safe-area-inset-bottom, 0px)); }
-@media (min-width: 768px) {
-  :root { --audio-player-clearance: 6.5rem; }
 }
