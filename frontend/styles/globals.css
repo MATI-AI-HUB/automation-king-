@@ -58,7 +58,7 @@ body {
 }
 
 /* Prevent sticky/fixed audio controls from obscuring mobile page content. */
-:root { --audio-player-clearance: calc(5.75rem + env(safe-area-inset-bottom, 0px)); }
+:root { --audio-player-clearance: calc(8.5rem + env(safe-area-inset-bottom, 0px)); }
 @media (min-width: 768px) {
   :root { --audio-player-clearance: 6.5rem; }
 }
