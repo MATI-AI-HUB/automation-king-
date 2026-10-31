@@ -7,8 +7,6 @@ import { ThemeToggle } from './theme-toggle';
 import { LanguageToggle } from './LanguageToggle';
 import { BreakingMarquee } from './breaking-marquee';
 import { WeatherWidget } from './weather-widget';
-import { CurrencyTicker } from './currency-ticker';
-import { LatestUpdate } from './latest-update';
 import { t, type Locale } from '@/lib/i18n';
 import { formatBanglaCalendarDate } from '@/lib/bn-date';
 
@@ -31,21 +29,17 @@ function LiveBanglaClock({ locale }: { locale: Locale }) {
   }, []);
   if (!now) return null;
   const bcp47 = locale === 'en' ? 'en-US' : 'bn-BD';
-  const bengaliCalendarDate = formatBanglaCalendarDate(now, locale);
+  const bengaliDate = formatBanglaCalendarDate(now, locale);
   const gregorianDate = new Intl.DateTimeFormat(bcp47, {
     timeZone: 'Asia/Dhaka', calendar: 'gregory', day: 'numeric', month: 'long', year: 'numeric',
-  }).format(now);
-  const hijriDate = new Intl.DateTimeFormat(bcp47, {
-    timeZone: 'Asia/Dhaka', calendar: 'islamic-umalqura', day: 'numeric', month: 'long', year: 'numeric',
   }).format(now);
   const time = now.toLocaleTimeString(bcp47, {
     timeZone: 'Asia/Dhaka', hour: 'numeric', minute: '2-digit',
   });
   return (
-    <time dateTime={now.toISOString()} className="inline-flex flex-wrap items-center gap-x-1.5 text-[10px] font-medium leading-relaxed text-white/85 sm:text-[11px]">
-      <span>{bengaliCalendarDate}</span><span aria-hidden="true">·</span>
+    <time dateTime={now.toISOString()} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-medium leading-none text-white/95 sm:text-xs">
+      <span>{bengaliDate}</span><span aria-hidden="true">·</span>
       <span>{gregorianDate}</span><span aria-hidden="true">·</span>
-      <span>{t(locale, 'hijri_calendar')}: {hijriDate}</span><span aria-hidden="true">·</span>
       <span className="font-bold tabular-nums text-white">{time}</span>
     </time>
   );
@@ -84,73 +78,51 @@ export function Header({ locale = 'bn' as Locale }: { locale?: Locale }) {
 
   return (
     <>
-      <div className="bg-[#172334] text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-5 gap-y-1 px-4 py-2">
+      <div className="bg-[#c82026] text-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
             <LiveBanglaClock locale={locale} />
-            <span className="hidden h-3 w-px bg-white/20 sm:block" aria-hidden="true" />
+            <span className="hidden h-3 w-px bg-white/35 sm:block" aria-hidden="true" />
             <WeatherWidget locale={locale} />
           </div>
-          <div className="flex shrink-0 items-center gap-3">
-            <LatestUpdate locale={locale} />
-            <div className="hidden h-3 w-px bg-white/20 lg:block" aria-hidden="true" />
-            <LanguageToggle locale={locale} />
-          </div>
-        </div>
-        <div className="border-t border-white/10 bg-[#111c2b]">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-1.5">
-            <CurrencyTicker locale={locale} />
-            <div className="hidden items-center gap-4 text-[10px] font-medium text-white/60 sm:flex">
-              <a href="/about" className="transition-colors hover:text-white">{t(locale, 'about')}</a>
-              <a href="/contact" className="transition-colors hover:text-white">{t(locale, 'contact')}</a>
-            </div>
-          </div>
+          <LanguageToggle locale={locale} />
         </div>
       </div>
 
-      <header className="sticky top-0 z-50 border-b border-[#e8e3dc] bg-[#fffefa]/95 shadow-[0_3px_18px_rgba(25,32,42,0.06)] backdrop-blur-xl supports-[backdrop-filter]:bg-[#fffefa]/85 dark:border-white/10 dark:bg-ink/95">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5 md:py-3">
+      <header className="sticky top-0 z-50 border-b border-[#e8e3dc] bg-white/98 shadow-[0_2px_10px_rgba(30,24,20,0.05)] dark:border-white/10 dark:bg-ink/98">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 md:py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button" ref={triggerRef} onClick={() => setMenuOpen((v) => !v)}
               aria-expanded={menuOpen} aria-controls="mobile-menu"
               aria-label={t(locale, menuOpen ? 'menu_close' : 'menu_open')}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#ded9d1] text-ink transition-colors hover:bg-[#f2eee8] md:hidden dark:border-white/20 dark:text-white dark:hover:bg-white/10"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#ded9d1] text-[#252525] transition-colors hover:bg-[#f7f5f2] md:hidden dark:border-white/20 dark:text-white dark:hover:bg-white/10"
             >
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 {menuOpen ? <path d="M18 6 6 18M6 6l12 12" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
               </svg>
             </button>
-            <Link href="/" className="inline-flex min-w-0 shrink-0 items-center gap-2 md:gap-3" aria-label={`Banglar Voice 24NEWS — ${t(locale, 'home')}`}>
+            <Link href="/" className="inline-flex min-w-0 shrink-0 items-center" aria-label={`Banglar Voice 24NEWS — ${t(locale, 'home')}`}>
               <Image
                 src="/banglar-voice-logo.png" alt="Banglar Voice — বাংলার ভয়েস"
                 width={320} height={108} priority
-                className="h-[48px] w-auto object-contain sm:h-[54px] md:h-[66px]"
+                className="h-[47px] w-auto object-contain sm:h-[53px] md:h-[62px]"
               />
-              <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#8d1018] bg-[#a5121a] px-2 py-1.5 text-[10px] font-black uppercase leading-none tracking-[0.14em] text-white shadow-sm md:px-2.5 md:text-xs">
-                24NEWS<span className="h-1.5 w-1.5 rounded-full bg-white/90" />
-              </span>
             </Link>
           </div>
 
           <nav className="hidden items-center gap-0.5 text-[13px] font-semibold lg:flex" aria-label="Main navigation">
             {navLinks.map((l) => (
-              <a key={l.href} href={l.href} className="rounded-full px-3 py-2 text-ink/75 transition-colors hover:bg-[#f1eee8] hover:text-[#a5121a] dark:text-white/80 dark:hover:bg-white/10">
+              <a key={l.href} href={l.href} className="rounded-full px-3 py-2 text-[#34302d]/80 transition-colors hover:bg-[#f7f5f2] hover:text-[#c82026] dark:text-white/80 dark:hover:bg-white/10">
                 {l.label}
               </a>
             ))}
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
-            <a href="/#live" className="hidden items-center gap-1.5 rounded-full border border-[#a5121a]/25 px-3 py-2 text-xs font-bold text-[#a5121a] transition-colors hover:bg-[#a5121a]/5 sm:inline-flex dark:text-red-300">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#a5121a]" aria-hidden="true" />
+            <a href="/#live" className="hidden items-center gap-1.5 rounded-full border border-[#c82026]/30 px-3 py-1.5 text-xs font-bold text-[#c82026] transition-colors hover:bg-[#c82026]/5 sm:inline-flex dark:text-red-300">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#c82026]" aria-hidden="true" />
               {t(locale, 'live_tv')}
-            </a>
-            <a href="/#latest" className="hidden rounded-full bg-[#a5121a] px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#850e15] sm:inline-flex">
-              {t(locale, 'latest')}
-            </a>
-            <a href="/login" aria-label={t(locale, 'account')} title={t(locale, 'account')} className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#ded9d1] text-ink transition-colors hover:bg-[#f2eee8] dark:border-white/20 dark:text-white dark:hover:bg-white/10">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/></svg>
             </a>
             <ThemeToggle />
           </div>
@@ -159,12 +131,12 @@ export function Header({ locale = 'bn' as Locale }: { locale?: Locale }) {
         {menuOpen && (
           <>
             <button type="button" aria-label={t(locale, 'menu_close')} onClick={() => setMenuOpen(false)} className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm md:hidden" />
-            <nav id="mobile-menu" ref={menuRef} tabIndex={-1} className="relative z-50 max-h-[calc(100dvh-56px)] overflow-y-auto border-t border-border bg-paper px-4 py-3 shadow-glass outline-none md:hidden dark:border-white/10 dark:bg-ink" aria-label="Mobile navigation">
+            <nav id="mobile-menu" ref={menuRef} tabIndex={-1} className="relative z-50 max-h-[calc(100dvh-56px)] overflow-y-auto border-t border-border bg-white px-4 py-3 shadow-glass outline-none md:hidden dark:border-white/10 dark:bg-ink" aria-label="Mobile navigation">
               <ul className="space-y-1">
                 {navLinks.map((l) => (
-                  <li key={l.href}><a href={l.href} className="block rounded-lg px-3 py-2.5 text-[15px] font-semibold text-ink/85 hover:bg-muted dark:text-white/85 dark:hover:bg-white/10">{l.label}</a></li>
+                  <li key={l.href}><a href={l.href} className="block rounded-lg px-3 py-2.5 text-[15px] font-semibold text-[#292522]/85 hover:bg-[#f7f5f2] dark:text-white/85 dark:hover:bg-white/10">{l.label}</a></li>
                 ))}
-                <li className="flex gap-3 pt-2 text-sm font-medium text-ink/70 dark:text-white/70">
+                <li className="flex gap-3 border-t border-[#eee9e3] pt-3 text-sm font-medium text-[#625b55] dark:border-white/10 dark:text-white/70">
                   <a href="/about" className="hover:underline">{t(locale, 'about')}</a>
                   <a href="/contact" className="hover:underline">{t(locale, 'contact')}</a>
                 </li>
