@@ -1,1 +1,4 @@
 61d7c5b44c152876ff1a15277a81898fee2deab2:docs/PRODUCTION_READINESS_HANDOFF_2026-10-19.md:generic-api-key:852
+78d338fba0c81a8b347de5f21b1444ca92928b87:mobile_monorepo/apps/reporter_app/lib/src/config.dart:jwt:22
+78d338fba0c81a8b347de5f21b1444ca92928b87:mobile_monorepo/apps/studio_app/lib/src/config.dart:jwt:20
+6bd37e230229626bf60d73a9a81009e55d85f930:mobile_monorepo/apps/admin_app/lib/src/config.dart:jwt:18
