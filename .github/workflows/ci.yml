@@ -79,6 +79,46 @@ jobs:
           fi
           jq -r '.[] | [.RuleID, .File, .Commit] | @tsv' "$report"
 
+  commit-identity:
+    name: Commit identity policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Enforce author and committer email policy
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_EMAIL: matiailearninghub@gmail.com
+        run: |
+          set -euo pipefail
+          mapfile -t commits < <(git rev-list "$BASE_SHA..$HEAD_SHA")
+          if ((${#commits[@]} == 0)); then
+            echo 'No pull-request commits were available to audit.'
+            exit 1
+          fi
+          failed=0
+          for sha in "${commits[@]}"; do
+            author=$(git show -s --format='%ae' "$sha")
+            committer=$(git show -s --format='%ce' "$sha")
+            message=$(git show -s --format='%B' "$sha")
+            if [[ "${author,,}" != "${EXPECTED_EMAIL,,}" ]]; then
+              echo "::error title=Author email mismatch::$sha"
+              failed=1
+            fi
+            if [[ "${committer,,}" != "${EXPECTED_EMAIL,,}" ]]; then
+              echo "::error title=Committer email mismatch::$sha"
+              failed=1
+            fi
+            if printf '%s\n' "$message" | grep -Eiq '^[[:space:]]*Co-authored-by:'; then
+              echo "::error title=Prohibited attribution trailer::$sha"
+              failed=1
+            fi
+          done
+          if ((failed)); then exit 1; fi
+          echo "Validated ${#commits[@]} pull-request commit(s)."
+
   article-comments-schema:
     name: Article comments schema/RLS (PostgreSQL 17)
     runs-on: ubuntu-latest
