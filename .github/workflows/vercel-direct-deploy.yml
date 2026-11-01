@@ -23,8 +23,10 @@ jobs:
     timeout-minutes: 20
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # These are project metadata, not credentials. Pinning them avoids
+      # requiring extra secrets when the Vercel Git/OAuth connection is down.
+      VERCEL_ORG_ID: team_ePmukwxucleK8YT0jr1edKhL
+      VERCEL_PROJECT_ID: prj_552hrMTjvldSlUHpcuqNqqNbhshb
     steps:
       - name: Checkout exact requested commit
         uses: actions/checkout@v4
@@ -34,8 +36,6 @@ jobs:
         run: |
           set -euo pipefail
           : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN repository secret}"
-          : "${VERCEL_ORG_ID:?Missing VERCEL_ORG_ID repository secret}"
-          : "${VERCEL_PROJECT_ID:?Missing VERCEL_PROJECT_ID repository secret}"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
