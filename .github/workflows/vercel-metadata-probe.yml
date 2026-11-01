@@ -1,0 +1,115 @@
+name: Vercel metadata probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: Production domain to match against project associations
+        required: true
+        default: www.banglarvoice24news.com
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Read Vercel account and project metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect authenticated Vercel metadata (read-only)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          TARGET_DOMAIN: ${{ inputs.domain }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VERCEL_TOKEN" || { echo 'VERCEL_TOKEN is unavailable to this workflow.'; exit 1; }
+          node <<'NODE'
+          const token = process.env.VERCEL_TOKEN;
+          const domain = process.env.TARGET_DOMAIN;
+          const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
+
+          async function get(path) {
+            const response = await fetch(`https://api.vercel.com${path}`, { headers });
+            let body;
+            try { body = await response.json(); } catch { body = {}; }
+            if (!response.ok) {
+              const code = body.error?.code || body.error?.message || `HTTP_${response.status}`;
+              throw new Error(`${response.status} ${String(code).slice(0, 160)}`);
+            }
+            return body;
+          }
+
+          function safeProject(p) {
+            return {
+              id: p.id,
+              name: p.name,
+              accountId: p.accountId,
+              framework: p.framework,
+              rootDirectory: p.rootDirectory,
+              productionBranch: p.link?.productionBranch,
+              githubOrg: p.link?.org,
+              githubRepo: p.link?.repo,
+              latestDeployments: (p.latestDeployments || []).slice(0, 5).map(d => ({
+                id: d.id, url: d.url, target: d.target, readyState: d.readyState,
+                aliasFinal: d.aliasFinal, createdAt: d.createdAt,
+                sourceSha: d.meta?.githubCommitSha || d.meta?.gitCommitSha || null
+              }))
+            };
+          }
+
+          (async () => {
+            const userData = await get('/v2/user');
+            const user = userData.user || {};
+            console.log('AUTHENTICATED_ACCOUNT', JSON.stringify({
+              id: user.id, username: user.username, defaultTeamId: user.defaultTeamId
+            }));
+
+            const teamData = await get('/v2/teams?limit=100');
+            const teams = teamData.teams || [];
+            console.log('TEAMS', JSON.stringify(teams.map(t => ({ id: t.id, name: t.name, slug: t.slug }))));
+
+            const scopes = [{ id: null, name: 'personal' }, ...teams.map(t => ({ id: t.id, name: t.name }))];
+            const seen = new Set();
+            const matches = [];
+            for (const scope of scopes) {
+              const params = new URLSearchParams({ limit: '100', search: 'automation-king' });
+              if (scope.id) params.set('teamId', scope.id);
+              const result = await get(`/v10/projects?${params}`);
+              const projects = Array.isArray(result) ? result : (result.projects || []);
+              for (const p of projects) {
+                const key = `${scope.id || 'personal'}:${p.id}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                if (/automation-king|banglarvoice24news/i.test(p.name || '')) matches.push({ scope, project: p });
+              }
+            }
+            console.log('MATCHING_PROJECTS', JSON.stringify(matches.map(({ scope, project }) => ({
+              scope: scope.name, teamId: scope.id, ...safeProject(project)
+            }))));
+
+            for (const { scope, project } of matches) {
+              const query = scope.id ? `?teamId=${encodeURIComponent(scope.id)}` : '';
+              for (const candidateDomain of [domain, domain.replace(/^www\./, '')]) {
+                const path = `/v9/projects/${encodeURIComponent(project.id || project.name)}/domains/${encodeURIComponent(candidateDomain)}${query}`;
+                const response = await fetch(`https://api.vercel.com${path}`, { headers });
+                let body = {};
+                try { body = await response.json(); } catch {}
+                console.log('DOMAIN_ASSOCIATION', JSON.stringify({
+                  projectId: project.id, projectName: project.name, domain: candidateDomain,
+                  httpStatus: response.status,
+                  association: response.ok ? {
+                    projectId: body.projectId, name: body.name, apexName: body.apexName,
+                    verified: body.verified, redirect: body.redirect,
+                    redirectStatusCode: body.redirectStatusCode, gitBranch: body.gitBranch
+                  } : null
+                }));
+              }
+            }
+          })().catch(error => {
+            console.error('Vercel metadata probe failed:', error.message);
+            process.exitCode = 1;
+          });
+          NODE
