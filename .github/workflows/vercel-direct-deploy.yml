@@ -36,6 +36,15 @@ jobs:
         run: |
           set -euo pipefail
           : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN repository secret}"
+          teams_json="$(npx --yes vercel@latest teams ls --format json --token "$VERCEL_TOKEN" 2>/dev/null)" || {
+            echo 'Vercel token authentication failed; use a token created by the owning Vercel account.' >&2
+            exit 1
+          }
+          if ! grep -Fq "$VERCEL_ORG_ID" <<<"$teams_json"; then
+            echo 'Vercel token is valid but is not a member of the configured project team.' >&2
+            echo 'Create a team- or project-scoped token from the owner account and replace VERCEL_TOKEN.' >&2
+            exit 1
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
