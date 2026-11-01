@@ -598,14 +598,14 @@
     "Secret": "REDACTED",
     "File": "mobile_monorepo/apps/admin_app/lib/src/config.dart",
     "SymlinkFile": "",
-    "Commit": "78d338fba0c81a8b347de5f21b1444ca92928b87",
-    "Link": "https://github.com/MATI-AI-HUB/automation-king-/blob/78d338fba0c81a8b347de5f21b1444ca92928b87/mobile_monorepo/apps/admin_app/lib/src/config.dart#L18",
+    "Commit": "6bd37e230229626bf60d73a9a81009e55d85f930",
+    "Link": "https://github.com/MATI-AI-HUB/automation-king-/blob/6bd37e230229626bf60d73a9a81009e55d85f930/mobile_monorepo/apps/admin_app/lib/src/config.dart#L18",
     "Entropy": 5.6688914,
     "Author": "matiailearninghub",
     "Email": "matiailearninghub@gmail.com",
-    "Date": "2026-09-15T13:11:54Z",
-    "Message": "feat(mobile): real Supabase auth for reporter & studio apps",
+    "Date": "2026-09-15T12:35:40Z",
+    "Message": "feat(admin_app): real Supabase auth for mobile editorial app\n\n- Real email/password login via Supabase Auth (was hardcoded password)\n- JWT stored in SharedPreferences, sent as Bearer token\n- Role verification (admin/chief_editor/desk_editor only)\n- AdminApi sends Authorization: Bearer <jwt> on all requests\n- Login screen: email + password form instead of password-only\n- Resolves mobile app 401 on /api/admin/* endpoints",
     "Tags": [],
-    "Fingerprint": "78d338fba0c81a8b347de5f21b1444ca92928b87:mobile_monorepo/apps/admin_app/lib/src/config.dart:jwt:18"
+    "Fingerprint": "6bd37e230229626bf60d73a9a81009e55d85f930:mobile_monorepo/apps/admin_app/lib/src/config.dart:jwt:18"
   }
 ]
