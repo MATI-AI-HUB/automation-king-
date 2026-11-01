@@ -68,7 +68,16 @@ jobs:
       - name: Install gitleaks
         run: curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar -xz gitleaks
       - name: Scan
-        run: ./gitleaks detect --redact --baseline-path .gitleaks-baseline.json
+        run: ./gitleaks detect --redact --baseline-path .gitleaks-baseline.json --report-format json --report-path "$RUNNER_TEMP/gitleaks-report.json"
+      - name: Report safe finding metadata
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/gitleaks-report.json"
+          if [ ! -s "$report" ]; then
+            echo 'No redacted Gitleaks report was produced.'
+            exit 0
+          fi
+          jq -r '.[] | [.RuleID, .File, .Commit] | @tsv' "$report"
 
   article-comments-schema:
     name: Article comments schema/RLS (PostgreSQL 17)
