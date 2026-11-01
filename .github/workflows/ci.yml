@@ -77,7 +77,7 @@ jobs:
             echo 'No redacted Gitleaks report was produced.'
             exit 0
           fi
-          jq -r '.[] | [.RuleID, .File, .Commit] | @tsv' "$report"
+          jq -r '.[] | [.RuleID, .File, .Commit, .Fingerprint] | @tsv' "$report"
 
   commit-identity:
     name: Commit identity policy
