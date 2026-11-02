@@ -24,3 +24,6 @@ mobile_monorepo/apps/*/android/app/keystore/
 
 # Generated media stays local/private unless explicitly reviewed for release.
 scripts/pipeline/output/
+.scratch/
+gitleaks-baseline.json
+.scratch/
