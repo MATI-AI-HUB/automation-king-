@@ -11,13 +11,6 @@ export type BreakingTickerQueries = {
   recentArticles: () => Promise<TickerQueryResult<{ title_bn?: string | null; title_en?: string | null }>>;
 };
 
-export const FALLBACK_TICKER_TEXT: Record<Locale, string> = {
-  bn: 'এআই অটোমেশন এর মাধ্যমে পরিচালিত বাংলার ভয়েস এর পরীক্ষামূলক সম্প্রচার চলছে।',
-  en: 'Banglar Voice is running an experimental broadcast powered by AI automation.',
-};
-
-const SEEDED_DEMO_TICKER = FALLBACK_TICKER_TEXT.bn;
-
 function localizedArticleTitles(
   rows: Array<{ title_bn?: string | null; title_en?: string | null }>,
   locale: Locale,
@@ -28,7 +21,7 @@ function localizedArticleTitles(
     .filter(Boolean);
 }
 
-/** Resilient hierarchy: active editorial ticker → breaking articles → latest published → local copy. */
+/** Editorial hierarchy: active ticker → published breaking articles → recent published articles → empty. */
 export async function resolveBreakingTicker(
   queries: BreakingTickerQueries,
   locale: Locale,
@@ -39,11 +32,11 @@ export async function resolveBreakingTicker(
       if (!result.error) {
         const active = (result.data || [])
           .map((row) => (row.text_bn || '').trim())
-          .filter((text) => text && text !== SEEDED_DEMO_TICKER);
+          .filter(Boolean);
         if (active.length) return active;
       }
     } catch {
-      // The ticker table may not be available in a local or partially configured environment.
+      // Continue to article-backed content.
     }
   }
 
@@ -52,7 +45,7 @@ export async function resolveBreakingTicker(
     const headlines = result.error ? [] : localizedArticleTitles(result.data || [], locale);
     if (headlines.length) return headlines.slice(0, 5);
   } catch {
-    // Continue to the published-article fallback.
+    // Continue to published-article fallback.
   }
 
   try {
@@ -60,8 +53,8 @@ export async function resolveBreakingTicker(
     const headlines = result.error ? [] : localizedArticleTitles(result.data || [], locale);
     if (headlines.length) return headlines.slice(0, 5);
   } catch {
-    // Use local copy below.
+    // Empty state is preferable to invented editorial copy.
   }
 
-  return [FALLBACK_TICKER_TEXT[locale]];
+  return [];
 }
