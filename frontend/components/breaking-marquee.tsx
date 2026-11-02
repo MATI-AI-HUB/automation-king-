@@ -3,58 +3,67 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { t, type Locale } from '@/lib/i18n';
-import { FALLBACK_TICKER_TEXT, resolveBreakingTicker } from '@/lib/breaking-ticker';
+import { resolveBreakingTicker } from '@/lib/breaking-ticker';
 
-/** Editorial ticker with article fallbacks and realtime refresh. */
+/** Live editorial ticker. Empty database results stay empty; no demo headlines are injected. */
 export function BreakingMarquee({ locale = 'bn' as Locale }: { locale?: Locale }) {
-  const [texts, setTexts] = useState<string[]>([FALLBACK_TICKER_TEXT[locale]]);
+  const [texts, setTexts] = useState<string[]>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
-    let sb: ReturnType<typeof createClient>;
+    let supabase: ReturnType<typeof createClient>;
     try {
-      sb = createClient();
+      supabase = createClient();
     } catch {
-      setTexts([FALLBACK_TICKER_TEXT[locale]]);
+      setTexts([]);
       return;
     }
 
     let disposed = false;
     const load = async () => {
-      const result = await resolveBreakingTicker({
-        activeTicker: async () => {
-          const { data, error } = await sb
-            .from('breaking_ticker')
-            .select('text_bn, is_active, updated_at')
-            .eq('is_active', true)
-            .order('updated_at', { ascending: false })
-            .limit(10);
-          return { data, error };
-        },
-        breakingArticles: async () => {
-          const { data, error } = await sb
-            .from('articles')
-            .select('title_bn, title_en')
-            .eq('status', 'published')
-            .eq('is_breaking', true)
-            .order('published_at', { ascending: false })
-            .limit(5);
-          return { data, error };
-        },
-        recentArticles: async () => {
-          const { data, error } = await sb
-            .from('articles')
-            .select('title_bn, title_en')
-            .eq('status', 'published')
-            .order('published_at', { ascending: false })
-            .limit(5);
-          return { data, error };
-        },
-      }, locale);
-      if (!disposed) setTexts(result);
+      try {
+        const result = await resolveBreakingTicker({
+          activeTicker: async () => {
+            const { data, error } = await supabase
+              .from('breaking_ticker')
+              .select('text_bn, is_active, updated_at')
+              .eq('is_active', true)
+              .order('updated_at', { ascending: false })
+              .limit(10);
+            return { data, error };
+          },
+          breakingArticles: async () => {
+            const { data, error } = await supabase
+              .from('articles')
+              .select('title_bn, title_en')
+              .eq('status', 'published')
+              .eq('is_breaking', true)
+              .order('published_at', { ascending: false })
+              .limit(5);
+            return { data, error };
+          },
+          recentArticles: async () => {
+            const { data, error } = await supabase
+              .from('articles')
+              .select('title_bn, title_en')
+              .eq('status', 'published')
+              .order('published_at', { ascending: false })
+              .limit(5);
+            return { data, error };
+          },
+        }, locale);
+        if (!disposed) {
+          setTexts(result);
+          setActiveIndex(0);
+        }
+      } catch {
+        if (!disposed) setTexts([]);
+      }
     };
 
     void load();
-    const channel = sb
+    const channel = supabase
       .channel('breaking_ticker')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'breaking_ticker' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'articles' }, load)
@@ -62,45 +71,51 @@ export function BreakingMarquee({ locale = 'bn' as Locale }: { locale?: Locale }
 
     return () => {
       disposed = true;
-      void sb.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [locale]);
 
-  const loopTexts = texts.length >= 3 ? texts : [...texts, ...texts, ...texts].slice(0, 6);
+  useEffect(() => {
+    if (paused || texts.length < 2) return;
+    const timer = window.setInterval(() => {
+      setActiveIndex((index) => (index + 1) % texts.length);
+    }, 6500);
+    return () => window.clearInterval(timer);
+  }, [paused, texts.length]);
+
+  const next = () => {
+    if (texts.length > 1) setActiveIndex((index) => (index + 1) % texts.length);
+  };
+  const previous = () => {
+    if (texts.length > 1) setActiveIndex((index) => (index - 1 + texts.length) % texts.length);
+  };
+  const currentText = texts[activeIndex] || (locale === 'bn' ? 'এই মুহূর্তে কোনো ব্রেকিং সংবাদ নেই' : 'No breaking news at this time');
 
   return (
-    <div className="group relative flex h-9 overflow-hidden bg-[#CC0000]">
-      <div
-        className="z-20 flex h-full shrink-0 items-center bg-black px-6 shadow-[6px_0_12px_rgba(0,0,0,0.4)]"
-        role="status"
-        aria-label={t(locale, 'breaking_badge')}
-      >
-        <span className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.18em] text-white">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#CC0000]" aria-hidden />
-          {t(locale, 'breaking_badge')}
-        </span>
+    <section className="bv-ticker" aria-label={t(locale, 'marquee_aria')}>
+      <div className="bv-ticker__label">
+        <span className="bv-ticker__dot" aria-hidden="true" />
+        <strong>{t(locale, 'breaking_badge')}</strong>
       </div>
-      <div
-        className="relative h-full flex-1 overflow-hidden bg-[#CC0000]"
-        role="region"
-        aria-label={t(locale, 'marquee_aria')}
-      >
-        <p className="sr-only">{texts[0]}</p>
-        <div className="absolute inset-0 flex items-center">
-          <div className="marquee-track flex items-center whitespace-nowrap will-change-transform animate-[marquee_30s_linear_infinite]">
-            {[0, 1].map((copy) => (
-              <span key={copy} className="flex items-center whitespace-nowrap text-sm font-medium text-white" aria-hidden>
-                {loopTexts.map((text, index) => (
-                  <span key={`${copy}-${index}`} className="flex items-center">
-                    {text}
-                    <span className="mx-8 h-1 w-1 shrink-0 rounded-full bg-white/60" />
-                  </span>
-                ))}
-              </span>
-            ))}
-          </div>
-        </div>
+      <div className="bv-ticker__content">
+        <p className="bv-ticker__visual" aria-hidden="true">{currentText}</p>
+        <p className="sr-only" aria-live="polite" aria-atomic="true">{currentText}</p>
       </div>
-    </div>
+      <div className="bv-ticker__controls">
+        <button type="button" onClick={() => setPaused((value) => !value)} aria-label={paused ? (locale === 'bn' ? 'টিকার চালু করুন' : 'Resume ticker') : (locale === 'bn' ? 'টিকার থামান' : 'Pause ticker')} aria-pressed={paused}>
+          {paused ? (
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z" /></svg>
+          ) : (
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+          )}
+        </button>
+        <button type="button" onClick={previous} disabled={texts.length < 2} aria-label={locale === 'bn' ? 'আগের শিরোনাম' : 'Previous headline'}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+        </button>
+        <button type="button" onClick={next} disabled={texts.length < 2} aria-label={locale === 'bn' ? 'পরের শিরোনাম' : 'Next headline'}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+        </button>
+      </div>
+    </section>
   );
 }
