@@ -30,6 +30,7 @@ function LiveBanglaClock({ locale }: { locale: Locale }) {
   }, []);
 
   if (!now) return null;
+
   const bcp47 = locale === 'en' ? 'en-US' : 'bn-BD';
   const bengaliCalendarDate = formatBanglaCalendarDate(now, locale);
   const gregorianDate = new Intl.DateTimeFormat(bcp47, {
@@ -39,26 +40,40 @@ function LiveBanglaClock({ locale }: { locale: Locale }) {
     month: 'long',
     year: 'numeric',
   }).format(now);
-  const hijriDate = new Intl.DateTimeFormat(bcp47, {
+
+  const timeStr = now.toLocaleTimeString(bcp47, {
     timeZone: 'Asia/Dhaka',
-    calendar: 'islamic-umalqura',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  }).format(now);
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
   return (
-    <time
-      dateTime={now.toISOString()}
-      className="max-w-full text-[10px] font-medium leading-tight text-white/90 sm:text-xs"
-    >
-      <span>{bengaliCalendarDate}</span>
-      <span className="mx-1" aria-hidden="true">•</span>
-      <span>{gregorianDate}</span>
-      <span className="mx-1" aria-hidden="true">•</span>
-      <span>{t(locale, 'hijri_calendar')}: {hijriDate}</span>
-      <span className="mx-1" aria-hidden="true">•</span>
-      {now.toLocaleTimeString(bcp47, { timeZone: 'Asia/Dhaka', hour: 'numeric', minute: '2-digit' })}
-    </time>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-ink/80 dark:text-white/80 sm:text-xs">
+      {/* Date */}
+      <span className="inline-flex items-center gap-1.5">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 opacity-70">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M16 2v4M8 2v4M3 10h18" />
+        </svg>
+        <span>{bengaliCalendarDate}</span>
+      </span>
+
+      {/* Tagline - Desktop only in this row */}
+      <span className="hidden md:inline text-ink/60 dark:text-white/60">
+        {locale === 'bn' ? 'সংবাদ • ভিডিও • পডকাস্ট' : 'News • Video • Podcast'}
+      </span>
+
+      {/* Time + Dhaka */}
+      <span className="inline-flex items-center gap-1.5">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 opacity-70">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 6v6l4 2" />
+        </svg>
+        <span>{timeStr}</span>
+        <span className="text-[#CC0000] font-semibold">•</span>
+        <span>{locale === 'bn' ? 'ঢাকা' : 'Dhaka'}</span>
+      </span>
+    </div>
   );
 }
 
@@ -104,23 +119,13 @@ export function Header({ locale = 'bn' as Locale }: { locale?: Locale }) {
 
   return (
     <>
-      <div className="bg-crimson text-white">
-        <div className="mx-auto flex min-h-8 max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <LiveBanglaClock locale={locale} />
-            <WeatherWidget locale={locale} />
-          </div>
-          <div className="flex items-center gap-2 text-[10px] font-medium sm:gap-4 sm:text-[11px]">
-            <a href="/about" className="hidden hover:underline sm:inline">{t(locale, 'about')}</a>
-            <a href="/contact" className="hidden hover:underline sm:inline">{t(locale, 'contact')}</a>
-            <LanguageToggle locale={locale} />
-          </div>
-        </div>
-      </div>
-
-      <header className="sticky top-0 z-50 border-b border-border/80 bg-paper/85 shadow-glass backdrop-blur-xl supports-[backdrop-filter]:bg-paper/70">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 md:py-4">
-          <div className="flex items-center gap-2">
+      {/* ========== DESKTOP + TABLET HEADER ========== */}
+      <header className="border-b border-border/80 bg-paper dark:bg-ink">
+        {/* Row 1 — Masthead */}
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 md:py-4">
+          {/* Left: Menu + Logo */}
+          <div className="flex items-center gap-2 md:gap-3">
+            {/* Mobile menu button */}
             <button
               type="button"
               ref={triggerRef}
@@ -128,106 +133,132 @@ export function Header({ locale = 'bn' as Locale }: { locale?: Locale }) {
               aria-expanded={menuOpen}
               aria-controls="mobile-menu"
               aria-label={t(locale, menuOpen ? 'menu_close' : 'menu_open')}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border text-ink transition-colors hover:bg-muted md:hidden dark:border-white/20 dark:text-white dark:hover:bg-white/10"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border text-ink transition-colors hover:bg-muted md:hidden dark:border-white/20 dark:text-white"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                {menuOpen ? <path d="M18 6 6 18M6 6l12 12" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+                {menuOpen ? (
+                  <path d="M18 6 6 18M6 6l12 12" />
+                ) : (
+                  <path d="M4 7h16M4 12h16M4 17h16" />
+                )}
               </svg>
             </button>
 
+            {/* Logo */}
             <Link
               href="/"
-              className="inline-flex shrink-0 items-center gap-2 md:gap-2.5"
+              className="inline-flex shrink-0 items-center gap-2.5"
               aria-label={`Banglar Voice 24NEWS — ${t(locale, 'home')}`}
             >
-              <Image
-                src="/banglar-voice-logo.png"
-                alt="Banglar Voice — বাংলার ভয়েস"
-                width={320}
-                height={108}
-                priority
-                className="h-[52px] w-auto object-contain md:h-[68px] lg:h-[72px]"
-              />
-              <span
-                aria-hidden="true"
-                className="relative ml-2 inline-flex items-center rounded-md bg-gradient-to-br from-[#CC0000] to-[#8B0000] px-1.5 py-1 text-[10px] font-black uppercase leading-none tracking-widest text-white shadow-sm ring-1 ring-red-900/20 md:ml-2.5 md:px-2.5 md:py-1.5 md:text-sm"
-              >
-                24NEWS
-                <span className="ml-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-white/90" />
-              </span>
+              {/* Circular mic mark */}
+              <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#CC0000] md:h-12 md:w-12">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" className="text-white">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" fill="currentColor" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  <line x1="12" y1="19" x2="12" y2="23" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  <line x1="8" y1="23" x2="16" y2="23" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </div>
+
+              {/* Wordmark */}
+              <div className="flex flex-col leading-none">
+                <span className="text-[10px] font-bold tracking-[0.15em] text-ink/70 dark:text-white/70 md:text-[11px]">
+                  BANGLAR VOICE
+                </span>
+                <span className="text-[22px] font-bold text-[#CC0000] md:text-[26px] lg:text-[28px]">
+                  বাংলার ভয়েস
+                </span>
+              </div>
             </Link>
           </div>
 
-          <nav className="hidden items-center gap-1 text-sm font-semibold md:flex" aria-label="Main navigation">
+          {/* Right: Language + Theme + 24NEWS */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="hidden sm:block">
+              <LanguageToggle locale={locale} />
+            </div>
+            <ThemeToggle />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#CC0000] px-2.5 py-1 text-[11px] font-black uppercase tracking-wide text-white">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white/90" />
+              24NEWS
+            </span>
+          </div>
+        </div>
+
+        {/* Row 2 — Metadata (date / tagline / time) */}
+        <div className="border-t border-border/60 bg-paper/80 dark:bg-ink/90">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2">
+            <LiveBanglaClock locale={locale} />
+            <div className="hidden items-center gap-3 md:flex">
+              <WeatherWidget locale={locale} />
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop Navigation */}
+        <nav className="hidden border-t border-border/60 md:block" aria-label="Main navigation">
+          <div className="mx-auto flex max-w-6xl items-center gap-1 px-4 py-2">
             {navLinks.map((l) => (
               <a
                 key={l.href}
                 href={l.href}
-                className="rounded-full px-3.5 py-2 text-ink/80 transition-colors hover:bg-muted hover:text-ink"
+                className="rounded-full px-3.5 py-1.5 text-sm font-semibold text-ink/80 transition-colors hover:bg-muted hover:text-ink dark:text-white/80 dark:hover:bg-white/10"
               >
                 {l.label}
               </a>
             ))}
-          </nav>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <a
-              href="/#live"
-              className="hidden rounded-full border border-crimson/30 px-3 py-2 text-xs font-bold text-crimson hover:bg-crimson/5 sm:inline-flex dark:text-red-300"
-            >
-              <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-crimson" aria-hidden="true" />
-              {t(locale, 'live_tv')}
-            </a>
-            <a
-              href="/#latest"
-              className="hidden rounded-full bg-crimson px-4 py-2 text-sm font-bold text-white shadow-sm transition-colors hover:bg-crimson-dark sm:inline-flex"
-            >
-              {t(locale, 'latest')}
-            </a>
-            <a href="/login" aria-label={t(locale, 'account')} title={t(locale, 'account')} className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border text-ink hover:bg-muted dark:border-white/20 dark:text-white dark:hover:bg-white/10">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/></svg>
-            </a>
-            <ThemeToggle />
           </div>
-        </div>
+        </nav>
 
-        {menuOpen && (
-          <>
-            <button
-              type="button"
-              aria-label={t(locale, 'menu_close')}
-              onClick={() => setMenuOpen(false)}
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm md:hidden"
-            />
-            <nav
-              id="mobile-menu"
-              ref={menuRef}
-              tabIndex={-1}
-              className="relative z-50 max-h-[calc(100dvh-56px)] overflow-y-auto border-t border-border bg-paper px-4 py-3 shadow-glass outline-none md:hidden dark:border-white/10 dark:bg-ink"
-              aria-label="Mobile navigation"
-            >
-              <ul className="space-y-1">
-                {navLinks.map((l) => (
-                  <li key={l.href}>
-                    <a
-                      href={l.href}
-                      className="block rounded-lg px-3 py-2.5 text-[15px] font-semibold text-ink/85 hover:bg-muted dark:text-white/85 dark:hover:bg-white/10"
-                    >
-                      {l.label}
-                    </a>
-                  </li>
-                ))}
-                <li className="flex gap-3 pt-2 text-sm font-medium text-ink/70 dark:text-white/70">
-                  <a href="/about" className="hover:underline">{t(locale, 'about')}</a>
-                  <a href="/contact" className="hover:underline">{t(locale, 'contact')}</a>
-                </li>
-              </ul>
-            </nav>
-          </>
-        )}
-
+        {/* Row 3 — Breaking Ticker */}
         <BreakingMarquee locale={locale} />
       </header>
+
+      {/* ========== MOBILE MENU DRAWER ========== */}
+      {menuOpen && (
+        <>
+          <button
+            type="button"
+            aria-label={t(locale, 'menu_close')}
+            onClick={() => setMenuOpen(false)}
+            className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm md:hidden"
+          />
+          <nav
+            id="mobile-menu"
+            ref={menuRef}
+            tabIndex={-1}
+            className="fixed inset-x-0 top-[120px] z-50 max-h-[calc(100dvh-120px)] overflow-y-auto border-t border-border bg-paper px-4 py-4 shadow-xl outline-none md:hidden dark:bg-ink dark:border-white/10"
+            aria-label="Mobile navigation"
+          >
+            <ul className="space-y-1">
+              {navLinks.map((l) => (
+                <li key={l.href}>
+                  <a
+                    href={l.href}
+                    onClick={() => setMenuOpen(false)}
+                    className="block rounded-lg px-3 py-2.5 text-[15px] font-semibold text-ink/85 hover:bg-muted dark:text-white/85 dark:hover:bg-white/10"
+                  >
+                    {l.label}
+                  </a>
+                </li>
+              ))}
+              <li className="flex gap-4 pt-3 text-sm font-medium text-ink/70 dark:text-white/70">
+                <a href="/about" className="hover:underline">
+                  {t(locale, 'about')}
+                </a>
+                <a href="/contact" className="hover:underline">
+                  {t(locale, 'contact')}
+                </a>
+              </li>
+            </ul>
+
+            {/* Mobile language toggle */}
+            <div className="mt-4 border-t border-border pt-4 dark:border-white/10">
+              <LanguageToggle locale={locale} />
+            </div>
+          </nav>
+        </>
+      )}
     </>
   );
 }
