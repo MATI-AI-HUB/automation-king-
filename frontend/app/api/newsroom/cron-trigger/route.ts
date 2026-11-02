@@ -5,6 +5,11 @@ import { NextResponse } from 'next/server'
 import { callAiGateway } from '@/lib/ai-gateway'
 import { fetchReadiness } from '@/lib/social-platforms'
 import {
+  newsroomHttpStatus,
+  newsroomLog,
+  newsroomRequestId,
+} from '@/lib/newsroom-reliability'
+import {
   FEED_403_DISABLE_THRESHOLD,
   PIPELINE_INTERVAL_MINUTES,
   STALE_LOCK_MS,
@@ -1345,6 +1350,7 @@ async function runCronTrigger(request: Request) {
   }
 
   const startedAt = Date.now()
+  const requestId = newsroomRequestId(request)
   const deadline = startedAt + INTERNAL_DEADLINE_MS
   const stats: Stats = {
     sourcesProcessed: 0,
@@ -1372,11 +1378,25 @@ async function runCronTrigger(request: Request) {
 
   const lock = await acquireCronLock(supabase)
   if (!lock.ok) {
+    newsroomLog({
+      request_id: requestId,
+      stage: 'lock',
+      started_at: startedAt,
+      outcome: 'accepted',
+      error_code: lock.reason,
+    })
     return NextResponse.json(
-      { ok: true, skipped: true, reason: lock.reason || 'lock_held' },
+      { ok: true, skipped: true, reason: lock.reason || 'lock_held', request_id: requestId },
       { status: 200 },
     )
   }
+  newsroomLog({
+    request_id: requestId,
+    run_id: lock.runId,
+    stage: 'cron_trigger',
+    started_at: startedAt,
+    outcome: 'accepted',
+  })
 
   const sourceOutcomes: Record<string, SourceFetchOutcome> = {}
   const disabledSources: string[] = []
@@ -2059,6 +2079,7 @@ async function runCronTrigger(request: Request) {
     })
   } finally {
     const details = {
+      request_id: requestId,
       sources_processed: stats.sourcesProcessed,
       fetched: stats.fetched,
       queued: stats.queued,
@@ -2102,9 +2123,13 @@ async function runCronTrigger(request: Request) {
       .eq('id', lock.runId)
 
     if (runUpdateError) {
-      console.error('[newsroom] run logging failed', {
+      newsroomLog({
+        request_id: requestId,
         run_id: lock.runId,
-        message: runUpdateError.message,
+        stage: 'run_persistence',
+        started_at: startedAt,
+        outcome: 'failed',
+        error_code: 'run_logging_failed',
       })
     }
   }
@@ -2137,9 +2162,20 @@ async function runCronTrigger(request: Request) {
     }
   }
 
+  const responseStatus = newsroomHttpStatus(finalStatus)
+  newsroomLog({
+    request_id: requestId,
+    run_id: lock.runId,
+    stage: 'cron_trigger',
+    started_at: startedAt,
+    outcome: finalStatus === 'failed' ? 'failed' : finalStatus === 'partial' ? 'processed' : 'published',
+    ...(errorCodes.size > 0 ? { error_code: [...errorCodes][0] } : {}),
+  })
   return NextResponse.json(
     {
-      ok: true,
+      ok: finalStatus !== 'failed',
+      status: finalStatus,
+      request_id: requestId,
       run_id: lock.runId,
       sources_processed: stats.sourcesProcessed,
       articles_ingested: stats.ingested,
@@ -2151,6 +2187,6 @@ async function runCronTrigger(request: Request) {
       failed: stats.failed,
       duration_ms: durationMs,
     },
-    { status: 200 },
+    { status: responseStatus },
   )
 }
