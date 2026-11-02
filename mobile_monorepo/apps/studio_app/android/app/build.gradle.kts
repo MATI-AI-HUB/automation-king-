@@ -32,7 +32,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.banglarvoice.studio"
+        applicationId = "com.banglarvoice.studio_app"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = 1
