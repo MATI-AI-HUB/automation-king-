@@ -1,20 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FALLBACK_TICKER_TEXT, resolveBreakingTicker } from '../lib/breaking-ticker';
+import { resolveBreakingTicker } from '../lib/breaking-ticker';
 
-const unused = () => vi.fn(async () => ({ data: [], error: null }));
+const empty = () => vi.fn(async () => ({ data: [], error: null }));
 
 describe('resolveBreakingTicker', () => {
-  it('uses active editorial ticker text first and omits the seeded demo line', async () => {
-    const breakingArticles = unused();
-    const recentArticles = unused();
+  it('uses active editorial ticker text first', async () => {
+    const breakingArticles = empty();
+    const recentArticles = empty();
     const result = await resolveBreakingTicker({
-      activeTicker: async () => ({
-        data: [
-          { text_bn: FALLBACK_TICKER_TEXT.bn },
-          { text_bn: 'ঢাকায় নতুন সংবাদ সম্মেলন শুরু হয়েছে' },
-        ],
-        error: null,
-      }),
+      activeTicker: async () => ({ data: [{ text_bn: 'ঢাকায় নতুন সংবাদ সম্মেলন শুরু হয়েছে' }], error: null }),
       breakingArticles,
       recentArticles,
     }, 'bn');
@@ -24,7 +18,7 @@ describe('resolveBreakingTicker', () => {
     expect(recentArticles).not.toHaveBeenCalled();
   });
 
-  it('falls back to marked breaking articles and chooses English headlines', async () => {
+  it('falls back to published breaking articles and chooses English headlines', async () => {
     const activeTicker = vi.fn(async () => ({ data: [{ text_bn: 'শুধু বাংলা টিকার' }], error: null }));
     const result = await resolveBreakingTicker({
       activeTicker,
@@ -35,21 +29,18 @@ describe('resolveBreakingTicker', () => {
         ],
         error: null,
       }),
-      recentArticles: unused(),
+      recentArticles: empty(),
     }, 'en');
 
     expect(result).toEqual(['Headline One', 'শিরোনাম দুই']);
     expect(activeTicker).not.toHaveBeenCalled();
   });
 
-  it('continues to recent published stories if ticker and breaking queries fail', async () => {
-    const recentArticles = vi.fn(async () => ({
-      data: [{ title_bn: 'সর্বশেষ সংবাদ', title_en: 'Latest Story' }],
-      error: null,
-    }));
+  it('uses recent published stories only when no breaking stories exist', async () => {
+    const recentArticles = vi.fn(async () => ({ data: [{ title_bn: 'সর্বশেষ সংবাদ', title_en: 'Latest Story' }], error: null }));
     const result = await resolveBreakingTicker({
-      activeTicker: async () => { throw new Error('ticker relation unavailable'); },
-      breakingArticles: async () => ({ data: null, error: new Error('column unavailable') }),
+      activeTicker: async () => ({ data: [], error: null }),
+      breakingArticles: async () => ({ data: [], error: null }),
       recentArticles,
     }, 'en');
 
@@ -57,13 +48,22 @@ describe('resolveBreakingTicker', () => {
     expect(recentArticles).toHaveBeenCalledOnce();
   });
 
-  it('uses localized static copy when all data sources fail', async () => {
+  it('returns an empty list when all sources fail or contain no published stories', async () => {
     const fail = async () => { throw new Error('offline'); };
     const result = await resolveBreakingTicker({
       activeTicker: fail,
       breakingArticles: fail,
       recentArticles: fail,
     }, 'en');
-    expect(result).toEqual([FALLBACK_TICKER_TEXT.en]);
+    expect(result).toEqual([]);
+  });
+
+  it('does not invent a headline when every source is empty', async () => {
+    const result = await resolveBreakingTicker({
+      activeTicker: async () => ({ data: [], error: null }),
+      breakingArticles: async () => ({ data: [], error: null }),
+      recentArticles: async () => ({ data: [], error: null }),
+    }, 'bn');
+    expect(result).toEqual([]);
   });
 });
