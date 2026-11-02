@@ -41,7 +41,7 @@ export function WeatherWidget({ locale = 'bn' }: { locale?: Locale }) {
   const digits = (value: number) => locale === 'bn' ? String(value).replace(/[0-9]/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]) : String(value);
   const label = locale === 'bn' ? 'ঢাকার আবহাওয়া' : 'Dhaka weather';
   return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-medium text-white/90 sm:text-xs" aria-label={label}>
+    <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-medium text-current sm:text-xs" aria-label={label}>
       <span aria-hidden="true">☀</span>
       <span>{label}</span>
       <span>{digits(temperature)}°C</span>
