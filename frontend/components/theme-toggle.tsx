@@ -18,7 +18,7 @@ function readStoredTheme(): boolean | null {
     if (legacyValue === 'dark') return true;
     if (legacyValue === 'light') return false;
   } catch {
-    // Cookie preferences remain available even when localStorage is blocked.
+    // Cookie preference remains available when localStorage is blocked.
   }
   return null;
 }
@@ -41,7 +41,7 @@ export function ThemeToggle() {
     try {
       localStorage.setItem(THEME_COOKIE, value);
     } catch {
-      // The cookie is the canonical persisted preference.
+      // Cookie is the canonical persisted preference.
     }
   }, [dark, hydrated]);
 
@@ -51,9 +51,13 @@ export function ThemeToggle() {
       onClick={() => setDark((value) => !value)}
       aria-label={dark ? 'হালকা থিম চালু করুন' : 'ডার্ক থিম চালু করুন'}
       aria-pressed={dark}
-      className="rounded-full border border-border px-3 py-1 text-sm"
+      className="bv-header__icon-button bv-header__theme-button"
     >
-      {dark ? '☀️' : '🌙'}
+      {dark ? (
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>
+      ) : (
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.2A8.5 8.5 0 0 1 9.8 3.2 8.7 8.7 0 1 0 20.8 14.2Z" /></svg>
+      )}
     </button>
   );
 }
