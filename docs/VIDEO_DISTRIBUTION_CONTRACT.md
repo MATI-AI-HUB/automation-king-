@@ -2,7 +2,7 @@
 
 ## Scope and safety boundary
 
-This PR adds only `public.video_distribution_jobs` and its narrowly granted RPCs.
+This PR adds `public.video_distribution_jobs`, its narrowly granted RPCs, pgTAP coverage, a PostgreSQL 17 CI harness, and documented two-session concurrency scripts.
 It does not modify `social_posts`, article publishing, existing newsroom worker
 agents, `video_generation_jobs`, `video_generation_assets`,
 `video_generation_events`, `videos`, or the Vercel project/deployment.
@@ -116,22 +116,26 @@ credentials in the queue payload. Store only non-secret publication metadata.
 
 ## Test procedure
 
-Run against a disposable local Supabase database or a dedicated preview
-database only:
+Run the isolated PostgreSQL 17 contract fixture, migration, and pgTAP suite in CI:
 
 ```sh
-supabase test db
+TEST_DATABASE_URL=postgresql:///video_distribution_test \
+  bash scripts/test-video-distribution-pgtap.sh
 ```
+
+The runner is compatible with a disposable local/preview PostgreSQL database. It bootstraps only the minimal Supabase contract needed for this queue migration; it does not replace the later full Supabase preview-branch replay.
 
 The SQL integration test is transactional and rolls back its fixture identity,
 video, generation job, and queue rows. It checks:
 
 - schema/RLS/table grants and function EXECUTE grants
-- feature OFF blocks enqueue and claim
+- unset and explicit false feature flag block enqueue and claim
+- anon and ordinary authenticated users cannot directly read/write the queue or invoke worker RPCs
 - unapproved `needs_review` video is rejected
 - the existing approval RPC enables enqueue via `publishing`
 - repeated enqueue is idempotent
 - sequential workers receive disjoint claims
+- the existing status constraint rejects the non-contract `approved` status
 - wrong worker heartbeat returns false without changing the lease
 - correct worker heartbeat succeeds
 - completion persists `succeeded`
@@ -139,16 +143,14 @@ video, generation job, and queue rows. It checks:
 
 ### Required two-session concurrency check
 
-The SQL integration test verifies the lock state and disjoint sequential claims.
-Before merge, run a two-session test on the preview database:
+The exact setup, Session A, Session B, and cleanup scripts are checked in:
 
-1. Insert at least one eligible test queue row using the authenticated approval
-   flow and enable the feature flag only in the preview DB.
-2. In session A, call `claim_video_distribution_jobs('worker-A', 1, 300)`
-   and keep the transaction open before commit.
-3. In session B, call `claim_video_distribution_jobs('worker-B', 1, 300)`.
-4. Verify B receives a different eligible row or no row, never A's locked row.
-5. Commit both sessions and verify each claimed row has exactly one active owner.
+- `supabase/tests/video_distribution_concurrency_setup.sql`
+- `supabase/tests/video_distribution_concurrency_session_a.sql`
+- `supabase/tests/video_distribution_concurrency_session_b.sql`
+- `supabase/tests/video_distribution_concurrency_cleanup.sql`
+
+Follow `docs/VIDEO_DISTRIBUTION_CONCURRENCY.md`. Session A holds its claimed row lock while Session B calls the same claim RPC. Acceptance is one returned row in A, zero in B, and exactly one persisted owner. This remains a manual two-connection gate; sequential pgTAP checks do not substitute for it.
 
 ## Preview-only migration policy
 
@@ -158,9 +160,14 @@ was used for read-only schema introspection only. Do not run
 `supabase db push`, `apply_migration`, or any DDL against production for
 this PR.
 
+## Migration idempotency
+
+The queue table is created with `CREATE TABLE IF NOT EXISTS`, followed by a fail-closed shape check so an incompatible pre-existing table is not silently accepted. All four indexes use `CREATE INDEX IF NOT EXISTS`; no index uses `CONCURRENTLY`. Functions use `CREATE OR REPLACE FUNCTION`, and privilege statements are repeatable revokes/grants. Idempotent syntax does not replace schema validation: the shape guard is part of the migration contract.
+
 ## Merge gates
 
-- Migration preflight passes against preview schema.
+- PostgreSQL 17 CI harness and pgTAP suite pass.
+- Migration preflight passes against the full Supabase preview schema.
 - SQL integration tests pass.
 - Two-session SKIP LOCKED check passes.
 - Confirm no diff to `social_posts`, article publishing, newsroom worker, or
