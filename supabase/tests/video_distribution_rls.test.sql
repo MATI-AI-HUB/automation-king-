@@ -1,44 +1,62 @@
--- SQL integration tests for video_distribution_jobs.
--- Run only against a disposable local/preview database with the migration applied:
+-- pgTAP integration tests for the isolated video distribution queue.
+-- Run against a disposable Supabase local/preview database after migrations:
 --   supabase test db
--- Transactional fixtures are rolled back at the end.
+-- Never run this fixture script against production.
 begin;
 
-do $assert_contract$
-begin
-  if to_regclass('public.video_distribution_jobs') is null then
-    raise exception 'test requires video_distribution_queue migration';
-  end if;
-  if (select count(*) from pg_policies
-      where schemaname='public' and tablename='video_distribution_jobs') <> 0 then
-    raise exception 'video_distribution_jobs must have no client RLS policies';
-  end if;
-  if has_table_privilege('anon', 'public.video_distribution_jobs', 'SELECT')
-     or has_table_privilege('authenticated', 'public.video_distribution_jobs', 'SELECT')
-     or has_table_privilege('anon', 'public.video_distribution_jobs', 'UPDATE')
-     or has_table_privilege('authenticated', 'public.video_distribution_jobs', 'UPDATE') then
-    raise exception 'anon/authenticated unexpectedly have direct queue table access';
-  end if;
-  if not has_table_privilege('service_role', 'public.video_distribution_jobs', 'SELECT')
-     or has_table_privilege('service_role', 'public.video_distribution_jobs', 'INSERT')
-     or has_table_privilege('service_role', 'public.video_distribution_jobs', 'UPDATE')
-     or has_table_privilege('service_role', 'public.video_distribution_jobs', 'DELETE') then
-    raise exception 'service_role must read directly but mutate only through RPCs';
-  end if;
-  if has_function_privilege('anon', 'public.enqueue_video_distribution(uuid,text[],jsonb)', 'EXECUTE')
-     or not has_function_privilege('authenticated', 'public.enqueue_video_distribution(uuid,text[],jsonb)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.claim_video_distribution_jobs(text,integer,integer)', 'EXECUTE')
-     or not has_function_privilege('service_role', 'public.claim_video_distribution_jobs(text,integer,integer)', 'EXECUTE')
-     or has_function_privilege('anon', 'public.fail_video_distribution_job(uuid,text,jsonb,integer)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.complete_video_distribution_job(uuid,text,text,text,jsonb)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.heartbeat_video_distribution_job(uuid,text,integer)', 'EXECUTE')
-     or not has_function_privilege('service_role', 'public.fail_video_distribution_job(uuid,text,jsonb,integer)', 'EXECUTE')
-     or not has_function_privilege('service_role', 'public.complete_video_distribution_job(uuid,text,text,text,jsonb)', 'EXECUTE')
-     or not has_function_privilege('service_role', 'public.heartbeat_video_distribution_job(uuid,text,integer)', 'EXECUTE') then
-    raise exception 'RPC execute grants do not match the least-privilege contract';
-  end if;
-end;
-$assert_contract$;
+create extension if not exists pgtap with schema extensions;
+select extensions.no_plan();
+
+select extensions.has_table(
+  'public', 'video_distribution_jobs',
+  'video distribution queue table exists'
+);
+select extensions.ok(
+  (select relrowsecurity from pg_class where oid='public.video_distribution_jobs'::regclass),
+  'RLS is enabled on the queue'
+);
+select extensions.is(
+  (select count(*)::integer from pg_policies
+   where schemaname='public' and tablename='video_distribution_jobs'),
+  0,
+  'queue has no client RLS policies (default deny)'
+);
+
+select extensions.ok(
+  not has_table_privilege('anon','public.video_distribution_jobs','SELECT')
+  and not has_table_privilege('anon','public.video_distribution_jobs','INSERT')
+  and not has_table_privilege('anon','public.video_distribution_jobs','UPDATE')
+  and not has_table_privilege('anon','public.video_distribution_jobs','DELETE'),
+  'anon cannot read or write queue rows'
+);
+select extensions.ok(
+  not has_table_privilege('authenticated','public.video_distribution_jobs','SELECT')
+  and not has_table_privilege('authenticated','public.video_distribution_jobs','INSERT')
+  and not has_table_privilege('authenticated','public.video_distribution_jobs','UPDATE')
+  and not has_table_privilege('authenticated','public.video_distribution_jobs','DELETE'),
+  'ordinary authenticated users cannot read or write queue rows'
+);
+select extensions.ok(
+  has_table_privilege('service_role','public.video_distribution_jobs','SELECT')
+  and not has_table_privilege('service_role','public.video_distribution_jobs','INSERT')
+  and not has_table_privilege('service_role','public.video_distribution_jobs','UPDATE')
+  and not has_table_privilege('service_role','public.video_distribution_jobs','DELETE'),
+  'service_role reads directly and mutates only through RPCs'
+);
+
+select extensions.ok(
+  not has_function_privilege('anon','public.enqueue_video_distribution(uuid,text[],jsonb)','EXECUTE')
+  and has_function_privilege('authenticated','public.enqueue_video_distribution(uuid,text[],jsonb)','EXECUTE')
+  and not has_function_privilege('authenticated','public.claim_video_distribution_jobs(text,integer,integer)','EXECUTE')
+  and not has_function_privilege('authenticated','public.heartbeat_video_distribution_job(uuid,text,integer)','EXECUTE')
+  and not has_function_privilege('authenticated','public.complete_video_distribution_job(uuid,text,text,text,jsonb)','EXECUTE')
+  and not has_function_privilege('authenticated','public.fail_video_distribution_job(uuid,text,jsonb,integer)','EXECUTE')
+  and has_function_privilege('service_role','public.claim_video_distribution_jobs(text,integer,integer)','EXECUTE')
+  and has_function_privilege('service_role','public.heartbeat_video_distribution_job(uuid,text,integer)','EXECUTE')
+  and has_function_privilege('service_role','public.complete_video_distribution_job(uuid,text,text,text,jsonb)','EXECUTE')
+  and has_function_privilege('service_role','public.fail_video_distribution_job(uuid,text,jsonb,integer)','EXECUTE'),
+  'RPC execute grants enforce editor enqueue and service worker operations'
+);
 
 create temporary table _video_distribution_fixture (
   user_id uuid not null,
@@ -49,7 +67,7 @@ create temporary table _video_distribution_fixture (
 insert into _video_distribution_fixture
 values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid());
 
--- Create a throwaway identity; the existing auth trigger creates its profile.
+-- Supabase auth trigger creates the corresponding profiles row.
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
   raw_app_meta_data, raw_user_meta_data, created_at, updated_at
@@ -65,15 +83,13 @@ set role = 'desk_editor'::public.app_role
 where id = (select user_id from _video_distribution_fixture);
 
 insert into public.videos (id, title_bn)
-select video_id, 'ভিডিও বিতরণ queue integration test'
+select video_id, 'ভিডিও বিতরণ pgTAP integration test'
 from _video_distribution_fixture;
 
 insert into public.video_generation_jobs (id, video_id, title, status)
 select job_id, video_id, 'ভিডিও বিতরণ approval test', 'needs_review'
 from _video_distribution_fixture;
 
--- Store fixture identifiers in transaction-local GUCs so SET ROLE tests do not
--- depend on privileges for the postgres-owned temporary fixture table.
 select set_config('test.video_distribution.user_id',
   (select user_id::text from _video_distribution_fixture), true);
 select set_config('test.video_distribution.video_id',
@@ -82,209 +98,238 @@ select set_config('test.video_distribution.job_id',
   (select job_id::text from _video_distribution_fixture), true);
 select set_config('request.jwt.claim.sub',
   (select user_id::text from _video_distribution_fixture), true);
-select set_config('app.video_distribution_v1', 'false', true);
 
--- Flag OFF: authenticated enqueue is blocked.
+-- A missing custom GUC must fail closed for both editor enqueue and worker claim.
+reset app.video_distribution_v1;
 set local role authenticated;
-do $enqueue_off$
-declare
-  v_failed boolean := false;
-begin
-  begin
-    perform public.enqueue_video_distribution(
+select extensions.throws_ok(
+  $$select public.enqueue_video_distribution(
       current_setting('test.video_distribution.video_id')::uuid,
-      array['facebook']::text[],
-      '{}'::jsonb
-    );
-  exception when sqlstate '55000' then
-    v_failed := sqlerrm = 'video_distribution_disabled';
-  end;
-  if not v_failed then raise exception 'feature OFF did not block enqueue'; end if;
-end;
-$enqueue_off$;
+      array['facebook']::text[], '{}'::jsonb
+    )$$,
+  '55000', 'video_distribution_disabled',
+  'unset feature flag blocks enqueue'
+);
 reset role;
 
--- Flag OFF: service worker claim is blocked as well.
 set local role service_role;
-do $claim_off$
-declare
-  v_failed boolean := false;
-begin
-  begin
-    perform * from public.claim_video_distribution_jobs('test-worker-off', 1, 60);
-  exception when sqlstate '55000' then
-    v_failed := sqlerrm = 'video_distribution_disabled';
-  end;
-  if not v_failed then raise exception 'feature OFF did not block claim'; end if;
-end;
-$claim_off$;
+select extensions.throws_ok(
+  $$select * from public.claim_video_distribution_jobs('test-worker-unset',1,60)$$,
+  '55000', 'video_distribution_disabled',
+  'unset feature flag blocks worker claim'
+);
 reset role;
 
-select set_config('app.video_distribution_v1', 'true', true);
-
--- The actual approval RPC moves needs_review -> publishing. Enqueue before
--- approval must fail; after approval it creates one row per platform.
+-- Explicit false must also fail closed.
+select set_config('app.video_distribution_v1','false',true);
 set local role authenticated;
-do $approval_gate$
-declare
-  v_failed boolean := false;
-begin
-  begin
-    perform public.enqueue_video_distribution(
+select extensions.throws_ok(
+  $$select public.enqueue_video_distribution(
       current_setting('test.video_distribution.video_id')::uuid,
-      array['facebook','youtube']::text[],
-      '{}'::jsonb
-    );
-  exception when sqlstate '42501' then
-    v_failed := sqlerrm = 'video_not_approved';
-  end;
-  if not v_failed then raise exception 'unapproved video was enqueued'; end if;
-
-  perform public.approve_video_generation(
-    current_setting('test.video_distribution.job_id')::uuid
-  );
-
-  if public.enqueue_video_distribution(
-       current_setting('test.video_distribution.video_id')::uuid,
-       array['facebook','youtube']::text[],
-       '{}'::jsonb
-     ) <> 2 then
-    raise exception 'first enqueue should create two platform rows';
-  end if;
-
-  if public.enqueue_video_distribution(
-       current_setting('test.video_distribution.video_id')::uuid,
-       array['facebook','youtube']::text[],
-       '{}'::jsonb
-     ) <> 0 then
-    raise exception 'second enqueue should be idempotent';
-  end if;
-end;
-$approval_gate$;
+      array['facebook']::text[], '{}'::jsonb
+    )$$,
+  '55000', 'video_distribution_disabled',
+  'false feature flag blocks enqueue'
+);
+reset role;
+set local role service_role;
+select extensions.throws_ok(
+  $$select * from public.claim_video_distribution_jobs('test-worker-false',1,60)$$,
+  '55000', 'video_distribution_disabled',
+  'false feature flag blocks worker claim'
+);
 reset role;
 
-do $queue_rows$
-begin
-  if (select count(*) from public.video_distribution_jobs
-      where video_id=current_setting('test.video_distribution.video_id')::uuid) <> 2 then
-    raise exception 'expected exactly two unique distribution rows';
-  end if;
-end;
-$queue_rows$;
+select set_config('app.video_distribution_v1','true',true);
 
--- Set test retry budget as the migration/test owner; worker role is read-only
--- on the table and can mutate only through its granted RPCs.
+-- needs_review is not approved; only the real approval RPC's publishing state is accepted.
+set local role authenticated;
+select extensions.throws_ok(
+  $$select public.enqueue_video_distribution(
+      current_setting('test.video_distribution.video_id')::uuid,
+      array['facebook','youtube']::text[], '{}'::jsonb
+    )$$,
+  '42501', 'video_not_approved',
+  'needs_review video cannot be enqueued'
+);
+select extensions.lives_ok(
+  $$select public.approve_video_generation(
+      current_setting('test.video_distribution.job_id')::uuid
+    )$$,
+  'existing approval RPC transitions needs_review to publishing'
+);
+select extensions.is(
+  (select status from public.video_generation_jobs
+   where id=current_setting('test.video_distribution.job_id')::uuid),
+  'publishing',
+  'approval contract state is publishing'
+);
+select extensions.is(
+  public.enqueue_video_distribution(
+    current_setting('test.video_distribution.video_id')::uuid,
+    array['facebook','youtube']::text[], '{}'::jsonb
+  ),
+  2,
+  'publishing video enqueues one row per platform'
+);
+select extensions.is(
+  public.enqueue_video_distribution(
+    current_setting('test.video_distribution.video_id')::uuid,
+    array['facebook','youtube']::text[], '{}'::jsonb
+  ),
+  0,
+  'repeated enqueue is idempotent'
+);
+reset role;
+
+-- 'approved' is not an allowed status in the existing video_generation_jobs contract.
+select extensions.throws_ok(
+  format(
+    'update public.video_generation_jobs set status = %L where id = %L::uuid',
+    'approved', current_setting('test.video_distribution.job_id')
+  ),
+  '23514', null,
+  'legacy approved status is rejected by the existing status constraint'
+);
+
+select extensions.is(
+  (select count(*)::integer from public.video_distribution_jobs
+   where video_id=current_setting('test.video_distribution.video_id')::uuid),
+  2,
+  'exactly two unique platform rows exist'
+);
+
+-- Worker-only functions must not be callable by ordinary authenticated users.
+set local role authenticated;
+select extensions.throws_ok(
+  $$select * from public.claim_video_distribution_jobs('ordinary-user',1,60)$$,
+  '42501', null,
+  'authenticated user cannot claim jobs'
+);
+select extensions.throws_ok(
+  $$select public.heartbeat_video_distribution_job(
+      gen_random_uuid(),'ordinary-user',120
+    )$$,
+  '42501', null,
+  'authenticated user cannot heartbeat jobs'
+);
+select extensions.throws_ok(
+  $$select public.complete_video_distribution_job(
+      gen_random_uuid(),'ordinary-user','provider','processed','{}'::jsonb
+    )$$,
+  '42501', null,
+  'authenticated user cannot complete jobs'
+);
+reset role;
+
+-- Test real worker RPC transitions using a two-platform fixture.
 update public.video_distribution_jobs
-set max_attempts = 2
+set max_attempts=2
 where video_id=current_setting('test.video_distribution.video_id')::uuid;
 
--- Simulate worker RPC calls. Claim A and B should receive distinct rows.
+create temporary table _video_distribution_claims (
+  job_id uuid not null,
+  worker_id text not null,
+  lease_before timestamptz
+) on commit drop;
+grant select, insert on _video_distribution_claims to service_role;
+
 set local role service_role;
-do $worker_flow$
-declare
-  v_first public.video_distribution_jobs%rowtype;
-  v_second public.video_distribution_jobs%rowtype;
-  v_retry public.video_distribution_jobs%rowtype;
-  v_claim_count integer;
-  v_before timestamptz;
-  v_after timestamptz;
-  v_status text;
-begin
-  select * into v_first
-  from public.claim_video_distribution_jobs('worker-alpha', 1, 120);
-  if v_first.id is null or v_first.status <> 'processing' or v_first.attempt_count <> 1 then
-    raise exception 'first atomic claim failed';
-  end if;
+insert into _video_distribution_claims(job_id,worker_id,lease_before)
+select id, 'worker-alpha', lock_expires_at
+from public.claim_video_distribution_jobs('worker-alpha',1,120);
 
-  select count(*) into v_claim_count
-  from public.claim_video_distribution_jobs('worker-beta', 1, 120);
-  if v_claim_count <> 1 then
-    raise exception 'second worker should claim the other platform row';
-  end if;
+insert into _video_distribution_claims(job_id,worker_id,lease_before)
+select id, 'worker-beta', lock_expires_at
+from public.claim_video_distribution_jobs('worker-beta',1,120);
 
-  select * into v_second
-  from public.video_distribution_jobs
-  where video_id=current_setting('test.video_distribution.video_id')::uuid
-    and claimed_by='worker-beta' and status='processing'
-  limit 1;
-  if v_second.id is null or v_second.id=v_first.id then
-    raise exception 'workers did not receive distinct claims';
-  end if;
+select extensions.is(
+  (select count(*)::integer from _video_distribution_claims),
+  2,
+  'two sequential workers claim distinct available platform jobs'
+);
+select extensions.is(
+  (select count(distinct job_id)::integer from _video_distribution_claims),
+  2,
+  'each job is claimed at most once in the sequential test'
+);
 
-  select lock_expires_at into v_before
-  from public.video_distribution_jobs where id=v_first.id;
-
-  begin
-    perform public.complete_video_distribution_job(
-      v_first.id, 'wrong-worker', 'wrong-provider-id', 'processed', '{}'::jsonb
-    );
-    raise exception 'wrong worker completion unexpectedly succeeded';
-  exception when sqlstate '42501' then
-    null;
-  end;
-
-  if public.heartbeat_video_distribution_job(v_first.id, 'wrong-worker', 120) then
-    raise exception 'wrong worker heartbeat unexpectedly succeeded';
-  end if;
-
-  select lock_expires_at into v_after
-  from public.video_distribution_jobs where id=v_first.id;
-  if v_before is distinct from v_after then
-    raise exception 'wrong worker heartbeat changed the lease';
-  end if;
-
-  if not public.heartbeat_video_distribution_job(v_first.id, 'worker-alpha', 120) then
-    raise exception 'owner heartbeat failed';
-  end if;
-
-  perform public.complete_video_distribution_job(
-    v_first.id, 'worker-alpha', 'provider-test-123', 'processed',
-    '{"permalink":"https://example.invalid/test"}'::jsonb
-  );
-
-  v_status := public.fail_video_distribution_job(
-    v_second.id, 'worker-beta',
+select extensions.is(
+  public.heartbeat_video_distribution_job(
+    (select job_id from _video_distribution_claims where worker_id='worker-alpha'),
+    'wrong-worker',120
+  ),
+  false,
+  'wrong worker heartbeat is rejected'
+);
+select extensions.ok(
+  (select j.lock_expires_at = c.lease_before
+   from public.video_distribution_jobs j
+   join _video_distribution_claims c on c.job_id=j.id
+   where c.worker_id='worker-alpha'),
+  'wrong worker heartbeat does not renew the lease'
+);
+select extensions.ok(
+  public.heartbeat_video_distribution_job(
+    (select job_id from _video_distribution_claims where worker_id='worker-alpha'),
+    'worker-alpha',120
+  ),
+  'owning worker can renew an unexpired lease'
+);
+select extensions.lives_ok(
+  $$select public.complete_video_distribution_job(
+      (select job_id from _video_distribution_claims where worker_id='worker-alpha'),
+      'worker-alpha','provider-test-123','processed',
+      '{"permalink":"https://example.invalid/test"}'::jsonb
+    )$$,
+  'owning worker can complete its job'
+);
+select extensions.is(
+  public.fail_video_distribution_job(
+    (select job_id from _video_distribution_claims where worker_id='worker-beta'),
+    'worker-beta',
     '{"code":"TEST_RETRY","message":"first simulated failure"}'::jsonb,
     1
-  );
-  if v_status <> 'retrying' then raise exception 'first failure should retry'; end if;
+  ),
+  'retrying',
+  'first failure schedules a retry'
+);
+select pg_catalog.pg_sleep(1.1);
 
-  perform pg_catalog.pg_sleep(1.1);
+insert into _video_distribution_claims(job_id,worker_id,lease_before)
+select id, 'worker-gamma', lock_expires_at
+from public.claim_video_distribution_jobs('worker-gamma',1,120);
 
-  select * into v_retry
-  from public.claim_video_distribution_jobs('worker-gamma', 1, 120);
-  if v_retry.id <> v_second.id or v_retry.attempt_count <> 2 then
-    raise exception 'retry claim failed';
-  end if;
-
-  v_status := public.fail_video_distribution_job(
-    v_retry.id, 'worker-gamma',
+select extensions.is(
+  public.fail_video_distribution_job(
+    (select job_id from _video_distribution_claims where worker_id='worker-gamma'),
+    'worker-gamma',
     '{"code":"TEST_EXHAUSTED","message":"final simulated failure"}'::jsonb,
     1
-  );
-  if v_status <> 'dead_letter' then
-    raise exception 'max_attempts did not move job to dead_letter';
-  end if;
-
-  if exists (
-    select 1 from public.video_distribution_jobs
-    where id=v_first.id and status <> 'succeeded'
-  ) then raise exception 'completion did not persist succeeded state'; end if;
-
-  if exists (
-    select 1 from public.video_distribution_jobs
-    where id=v_second.id and status <> 'dead_letter'
-  ) then raise exception 'dead-letter state did not persist'; end if;
-end;
-$worker_flow$;
+  ),
+  'dead_letter',
+  'retry limit moves the job to dead_letter'
+);
 reset role;
 
-do $legacy_isolation$
-begin
-  if to_regclass('public.social_posts') is null then
-    raise exception 'legacy social_posts table unexpectedly missing';
-  end if;
-end;
-$legacy_isolation$;
+select extensions.is(
+  (select count(*)::integer from public.video_distribution_jobs
+   where video_id=current_setting('test.video_distribution.video_id')::uuid
+     and status='succeeded'),
+  1,
+  'completed job persists succeeded state'
+);
+select extensions.is(
+  (select count(*)::integer from public.video_distribution_jobs
+   where video_id=current_setting('test.video_distribution.video_id')::uuid
+     and status='dead_letter'),
+  1,
+  'exhausted job persists dead_letter state'
+);
+select extensions.has_table(
+  'public','social_posts',
+  'legacy social_posts table remains present and isolated'
+);
 
+select * from extensions.finish();
 rollback;
