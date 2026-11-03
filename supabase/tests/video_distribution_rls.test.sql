@@ -28,7 +28,11 @@ begin
      or has_function_privilege('authenticated', 'public.claim_video_distribution_jobs(text,integer,integer)', 'EXECUTE')
      or not has_function_privilege('service_role', 'public.claim_video_distribution_jobs(text,integer,integer)', 'EXECUTE')
      or has_function_privilege('anon', 'public.fail_video_distribution_job(uuid,text,jsonb,integer)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.complete_video_distribution_job(uuid,text,text,text,jsonb)', 'EXECUTE') then
+     or has_function_privilege('authenticated', 'public.complete_video_distribution_job(uuid,text,text,text,jsonb)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.heartbeat_video_distribution_job(uuid,text,integer)', 'EXECUTE')
+     or not has_function_privilege('service_role', 'public.fail_video_distribution_job(uuid,text,jsonb,integer)', 'EXECUTE')
+     or not has_function_privilege('service_role', 'public.complete_video_distribution_job(uuid,text,text,text,jsonb)', 'EXECUTE')
+     or not has_function_privilege('service_role', 'public.heartbeat_video_distribution_job(uuid,text,integer)', 'EXECUTE') then
     raise exception 'RPC execute grants do not match the least-privilege contract';
   end if;
 end;
@@ -205,6 +209,15 @@ begin
 
   select lock_expires_at into v_before
   from public.video_distribution_jobs where id=v_first.id;
+
+  begin
+    perform public.complete_video_distribution_job(
+      v_first.id, 'wrong-worker', 'wrong-provider-id', 'processed', '{}'::jsonb
+    );
+    raise exception 'wrong worker completion unexpectedly succeeded';
+  exception when sqlstate '42501' then
+    null;
+  end;
 
   if public.heartbeat_video_distribution_job(v_first.id, 'wrong-worker', 120) then
     raise exception 'wrong worker heartbeat unexpectedly succeeded';
