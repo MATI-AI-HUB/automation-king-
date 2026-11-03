@@ -96,7 +96,7 @@ begin
   -- needs_review to publishing and checks the three editorial roles.
   if position('needs_review' in v_approval_def) = 0
      or position('publishing' in v_approval_def) = 0
-     or position('video_id is not null' in lower(v_approval_def)) = 0
+     or position('video_id' in lower(v_approval_def)) = 0
      or position('desk_editor' in v_approval_def) = 0
      or position('chief_editor' in v_approval_def) = 0
      or position('admin' in v_approval_def) = 0
