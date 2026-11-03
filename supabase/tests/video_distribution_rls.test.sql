@@ -1,7 +1,7 @@
 -- SQL integration tests for video_distribution_jobs.
--- Run only against a disposable local/preview database:
+-- Run only against a disposable local/preview database with the migration applied:
 --   supabase test db
--- This file is transactional and rolls back its fixtures.
+-- Transactional fixtures are rolled back at the end.
 begin;
 
 do $assert_contract$
@@ -26,7 +26,9 @@ begin
   if has_function_privilege('anon', 'public.enqueue_video_distribution(uuid,text[],jsonb)', 'EXECUTE')
      or not has_function_privilege('authenticated', 'public.enqueue_video_distribution(uuid,text[],jsonb)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.claim_video_distribution_jobs(text,integer,integer)', 'EXECUTE')
-     or not has_function_privilege('service_role', 'public.claim_video_distribution_jobs(text,integer,integer)', 'EXECUTE') then
+     or not has_function_privilege('service_role', 'public.claim_video_distribution_jobs(text,integer,integer)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.fail_video_distribution_job(uuid,text,jsonb,integer)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.complete_video_distribution_job(uuid,text,text,text,jsonb)', 'EXECUTE') then
     raise exception 'RPC execute grants do not match the least-privilege contract';
   end if;
 end;
@@ -41,7 +43,7 @@ create temporary table _video_distribution_fixture (
 insert into _video_distribution_fixture
 values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid());
 
--- Create an isolated test identity; the existing auth trigger creates profiles.
+-- Create a throwaway identity; the existing auth trigger creates its profile.
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
   raw_app_meta_data, raw_user_meta_data, created_at, updated_at
@@ -64,22 +66,27 @@ insert into public.video_generation_jobs (id, video_id, title, status)
 select job_id, video_id, 'ভিডিও বিতরণ approval test', 'needs_review'
 from _video_distribution_fixture;
 
-select set_config(
-  'request.jwt.claim.sub',
-  (select user_id::text from _video_distribution_fixture),
-  true
-);
+-- Store fixture identifiers in transaction-local GUCs so SET ROLE tests do not
+-- depend on privileges for the postgres-owned temporary fixture table.
+select set_config('test.video_distribution.user_id',
+  (select user_id::text from _video_distribution_fixture), true);
+select set_config('test.video_distribution.video_id',
+  (select video_id::text from _video_distribution_fixture), true);
+select set_config('test.video_distribution.job_id',
+  (select job_id::text from _video_distribution_fixture), true);
+select set_config('request.jwt.claim.sub',
+  (select user_id::text from _video_distribution_fixture), true);
 select set_config('app.video_distribution_v1', 'false', true);
 
--- Flag OFF: enqueue and claim must fail closed.
-do $feature_off$
+-- Flag OFF: authenticated enqueue is blocked.
+set local role authenticated;
+do $enqueue_off$
 declare
-  v_job_id uuid := (select job_id from _video_distribution_fixture);
   v_failed boolean := false;
 begin
   begin
     perform public.enqueue_video_distribution(
-      (select video_id from _video_distribution_fixture),
+      current_setting('test.video_distribution.video_id')::uuid,
       array['facebook']::text[],
       '{}'::jsonb
     );
@@ -87,23 +94,30 @@ begin
     v_failed := sqlerrm = 'video_distribution_disabled';
   end;
   if not v_failed then raise exception 'feature OFF did not block enqueue'; end if;
+end;
+$enqueue_off$;
+reset role;
 
-  execute 'set local role service_role';
-  v_failed := false;
+-- Flag OFF: service worker claim is blocked as well.
+set local role service_role;
+do $claim_off$
+declare
+  v_failed boolean := false;
+begin
   begin
     perform * from public.claim_video_distribution_jobs('test-worker-off', 1, 60);
   exception when sqlstate '55000' then
     v_failed := sqlerrm = 'video_distribution_disabled';
   end;
-  execute 'reset role';
   if not v_failed then raise exception 'feature OFF did not block claim'; end if;
 end;
-$feature_off$;
+$claim_off$;
+reset role;
 
 select set_config('app.video_distribution_v1', 'true', true);
 
--- Authenticated editorial role cannot enqueue until the existing approval RPC
--- performs its real needs_review -> publishing transition.
+-- The actual approval RPC moves needs_review -> publishing. Enqueue before
+-- approval must fail; after approval it creates one row per platform.
 set local role authenticated;
 do $approval_gate$
 declare
@@ -111,7 +125,7 @@ declare
 begin
   begin
     perform public.enqueue_video_distribution(
-      (select video_id from _video_distribution_fixture),
+      current_setting('test.video_distribution.video_id')::uuid,
       array['facebook','youtube']::text[],
       '{}'::jsonb
     );
@@ -121,11 +135,11 @@ begin
   if not v_failed then raise exception 'unapproved video was enqueued'; end if;
 
   perform public.approve_video_generation(
-    (select job_id from _video_distribution_fixture)
+    current_setting('test.video_distribution.job_id')::uuid
   );
 
   if public.enqueue_video_distribution(
-       (select video_id from _video_distribution_fixture),
+       current_setting('test.video_distribution.video_id')::uuid,
        array['facebook','youtube']::text[],
        '{}'::jsonb
      ) <> 2 then
@@ -133,7 +147,7 @@ begin
   end if;
 
   if public.enqueue_video_distribution(
-       (select video_id from _video_distribution_fixture),
+       current_setting('test.video_distribution.video_id')::uuid,
        array['facebook','youtube']::text[],
        '{}'::jsonb
      ) <> 0 then
@@ -146,20 +160,19 @@ reset role;
 do $queue_rows$
 begin
   if (select count(*) from public.video_distribution_jobs
-      where video_id=(select video_id from _video_distribution_fixture)) <> 2 then
+      where video_id=current_setting('test.video_distribution.video_id')::uuid) <> 2 then
     raise exception 'expected exactly two unique distribution rows';
   end if;
 end;
 $queue_rows$;
 
--- Simulate service_role worker calls. The claim function uses SKIP LOCKED;
--- sequential re-claim also proves a processing lease is not claimed twice.
+-- Simulate worker RPC calls. Claim A and B should receive distinct rows.
 set local role service_role;
 do $worker_flow$
 declare
   v_first public.video_distribution_jobs%rowtype;
   v_second public.video_distribution_jobs%rowtype;
-  v_third public.video_distribution_jobs%rowtype;
+  v_retry public.video_distribution_jobs%rowtype;
   v_claim_count integer;
   v_before timestamptz;
   v_after timestamptz;
@@ -167,7 +180,7 @@ declare
 begin
   update public.video_distribution_jobs
   set max_attempts = 2
-  where video_id=(select video_id from _video_distribution_fixture);
+  where video_id=current_setting('test.video_distribution.video_id')::uuid;
 
   select * into v_first
   from public.claim_video_distribution_jobs('worker-alpha', 1, 120);
@@ -178,7 +191,16 @@ begin
   select count(*) into v_claim_count
   from public.claim_video_distribution_jobs('worker-beta', 1, 120);
   if v_claim_count <> 1 then
-    raise exception 'second claim should obtain the other platform job, not the first';
+    raise exception 'second worker should claim the other platform row';
+  end if;
+
+  select * into v_second
+  from public.video_distribution_jobs
+  where video_id=current_setting('test.video_distribution.video_id')::uuid
+    and claimed_by='worker-beta' and status='processing'
+  limit 1;
+  if v_second.id is null or v_second.id=v_first.id then
+    raise exception 'workers did not receive distinct claims';
   end if;
 
   select lock_expires_at into v_before
@@ -203,13 +225,6 @@ begin
     '{"permalink":"https://example.invalid/test"}'::jsonb
   );
 
-  select * into v_second
-  from public.video_distribution_jobs
-  where video_id=(select video_id from _video_distribution_fixture)
-    and status='processing'
-  limit 1;
-  if v_second.id is null then raise exception 'second claimed job missing'; end if;
-
   v_status := public.fail_video_distribution_job(
     v_second.id, 'worker-beta',
     '{"code":"TEST_RETRY","message":"first simulated failure"}'::jsonb,
@@ -221,14 +236,14 @@ begin
   set next_attempt_at = clock_timestamp()
   where id=v_second.id;
 
-  select * into v_third
+  select * into v_retry
   from public.claim_video_distribution_jobs('worker-gamma', 1, 120);
-  if v_third.id <> v_second.id or v_third.attempt_count <> 2 then
+  if v_retry.id <> v_second.id or v_retry.attempt_count <> 2 then
     raise exception 'retry claim failed';
   end if;
 
   v_status := public.fail_video_distribution_job(
-    v_third.id, 'worker-gamma',
+    v_retry.id, 'worker-gamma',
     '{"code":"TEST_EXHAUSTED","message":"final simulated failure"}'::jsonb,
     1
   );
@@ -249,7 +264,6 @@ end;
 $worker_flow$;
 reset role;
 
--- Confirm legacy article distribution is outside this migration's scope.
 do $legacy_isolation$
 begin
   if to_regclass('public.social_posts') is null then
