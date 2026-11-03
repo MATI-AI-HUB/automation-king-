@@ -1,6 +1,9 @@
 name: Build ARM64 validation APKs
 
 on:
+  push:
+    branches:
+      - fix/tv-localizations
   workflow_dispatch:
 
 permissions:
