@@ -246,9 +246,8 @@ begin
   end if;
 
   foreach v_platform in array (
-    select distinct p
+    select pg_catalog.array_agg(distinct p order by p)
     from pg_catalog.unnest(p_platforms) as requested(p)
-    order by p
   )
   loop
     insert into public.video_distribution_jobs (
