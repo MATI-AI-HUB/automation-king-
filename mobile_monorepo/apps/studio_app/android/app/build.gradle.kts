@@ -79,3 +79,7 @@ dependencies {
 dependencies {
     implementation("androidx.concurrent:concurrent-futures:1.2.0")
 }
+
+configurations.all {
+    exclude(group = "com.android.support", module = "versionedparcelable")
+}
