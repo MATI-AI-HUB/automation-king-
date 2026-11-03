@@ -7,6 +7,8 @@ environment:
   sdk: ^3.8.1
 
 dependencies:
+  rtmp_broadcaster: ^2.3.0
+  permission_handler: ^11.3.1
   flutter:
     sdk: flutter
   bv_shared:

@@ -1,5 +1,10 @@
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Real camera/mic are added when the camera + live plugins are pinned
          (see pubspec NOTE); INTERNET alone keeps this build stock-toolchain safe. -->
         <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
