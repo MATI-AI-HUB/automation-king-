@@ -1,4 +1,3 @@
-// Root Gradle build — forces compileSdk 36 project-wide.
 extra.apply {
     set("compileSdkVersion", 36)
     set("targetSdkVersion", 34)
@@ -12,45 +11,33 @@ allprojects {
     }
 }
 
-val newBuildDir: Directory = rootProject.layout.buildDirectory
-    .dir("../../build")
-    .get()
+val newBuildDir: Directory = rootProject.layout.buildDirectory.dir("../../build").get()
 rootProject.layout.buildDirectory.value(newBuildDir)
 
 subprojects {
-    val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
-    project.layout.buildDirectory.value(newSubprojectBuildDir)
+    project.layout.buildDirectory.value(newBuildDir.dir(project.name))
+}
 
+subprojects {
     afterEvaluate {
         val androidExt = extensions.findByName("android") ?: return@afterEvaluate
         try {
             androidExt.javaClass
                 .getMethod("setCompileSdkVersion", Int::class.javaPrimitiveType)
                 .invoke(androidExt, 36)
-        } catch (_: NoSuchMethodException) {
-            try {
-                androidExt.javaClass
-                    .getMethod("compileSdkVersion", Int::class.javaPrimitiveType)
-                    .invoke(androidExt, 36)
-            } catch (_: Exception) {}
         } catch (_: Exception) {}
+        if (project.name == "camera_android_camerax") {
+            project.dependencies.add("implementation", "androidx.concurrent:concurrent-futures:1.2.0")
+        }
     }
 }
 
 subprojects {
-    project.evaluationDependsOn(":app")
+    if (name != "app") {
+        evaluationDependsOn(":app")
+    }
 }
 
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
-}
-
-subprojects {
-    afterEvaluate {
-        if (project.name == "camera_android_camerax") {
-            project.dependencies {
-                add("implementation", "androidx.concurrent:concurrent-futures:1.2.0")
-            }
-        }
-    }
 }

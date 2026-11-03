@@ -75,5 +75,7 @@ flutter {
 
 
 dependencies {
+}
+dependencies {
     implementation("androidx.concurrent:concurrent-futures:1.2.0")
 }

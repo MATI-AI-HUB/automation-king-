@@ -33,7 +33,7 @@ android {
 
     defaultConfig {
         applicationId = "com.banglarvoice.studio_app"
-        minSdk = 21
+        minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
@@ -74,6 +74,8 @@ flutter {
 }
 
 
+dependencies {
+}
 dependencies {
     implementation("androidx.concurrent:concurrent-futures:1.2.0")
 }

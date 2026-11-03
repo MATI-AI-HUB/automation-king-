@@ -10,7 +10,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [admin_app, reporter_app, tv_app, studio_app]
+        include:
+          - app: admin_app
+            target: lib/main_admin.dart
+          - app: reader_app
+            target: lib/main.dart
+          - app: reporter_app
+            target: lib/main.dart
+          - app: tv_app
+            target: lib/main.dart
+          - app: studio_app
+            target: lib/main_studio.dart
     defaults:
       run:
         working-directory: mobile_monorepo/apps/${{ matrix.app }}
@@ -25,7 +35,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build apk --release
+      - run: flutter build apk --release -t ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.app }}-apk
