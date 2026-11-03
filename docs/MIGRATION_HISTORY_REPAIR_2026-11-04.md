@@ -4,7 +4,8 @@
 
 - Target: production Supabase project `fqqdpngmftoddffvdukn` (PostgreSQL 17.6.1).
 - This audit used read-only database queries and GitHub file inspection.
-- No production DDL, data writes, migration repair, branch creation, or deployment was performed.
+- No production DDL, data writes, migration repair, or deployment was performed.
+- A GitHub repair branch was created for the two restored files and this report: `fix/restore-remote-migration-history-2026-11-04`.
 - Supabase preview branch creation remains deferred.
 
 ## Findings
