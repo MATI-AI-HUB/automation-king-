@@ -27,3 +27,10 @@ scripts/pipeline/output/
 .scratch/
 gitleaks-baseline.json
 .scratch/
+
+# Flutter generated
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+mobile_monorepo/**/build/
+**/local.properties
