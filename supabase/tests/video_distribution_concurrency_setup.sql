@@ -7,11 +7,11 @@ do $guard$
 begin
   if exists (
     select 1 from public.video_distribution_jobs
-    where id='52000000-0000-4000-8000-000000000001'::uuid
+    where id=md5('pgtap-concurrency-job-fixture')::uuid
        or idempotency_key='pgtap-concurrency-fixture-5201'
   ) or exists (
     select 1 from public.videos
-    where id='52000000-0000-4000-8000-000000000002'::uuid
+    where id=md5('pgtap-concurrency-video-fixture')::uuid
   ) then
     raise exception 'concurrency_fixture_id_collision';
   end if;
@@ -20,7 +20,7 @@ $guard$;
 
 insert into public.videos(id,title_bn)
 values (
-  '52000000-0000-4000-8000-000000000002'::uuid,
+  md5('pgtap-concurrency-video-fixture')::uuid,
   'Disposable queue concurrency fixture'
 );
 
@@ -29,8 +29,8 @@ insert into public.video_distribution_jobs(
   idempotency_key,payload
 )
 values (
-  '52000000-0000-4000-8000-000000000001'::uuid,
-  '52000000-0000-4000-8000-000000000002'::uuid,
+  md5('pgtap-concurrency-job-fixture')::uuid,
+  md5('pgtap-concurrency-video-fixture')::uuid,
   'facebook','queued',0,3,clock_timestamp(),
   'pgtap-concurrency-fixture-5201','{}'::jsonb
 );
@@ -39,4 +39,4 @@ commit;
 
 select id, status, idempotency_key
 from public.video_distribution_jobs
-where id='52000000-0000-4000-8000-000000000001'::uuid;
+where id=md5('pgtap-concurrency-job-fixture')::uuid;
