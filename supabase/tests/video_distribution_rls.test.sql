@@ -100,7 +100,7 @@ select set_config('request.jwt.claim.sub',
   (select user_id::text from _video_distribution_fixture), true);
 
 -- A missing custom GUC must fail closed for both editor enqueue and worker claim.
-reset app.video_distribution_v1;
+-- No setting has been assigned in this fresh test transaction; this is the unset case.
 set local role authenticated;
 select extensions.throws_ok(
   $$select public.enqueue_video_distribution(
