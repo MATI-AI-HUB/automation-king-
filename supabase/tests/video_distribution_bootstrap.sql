@@ -62,6 +62,11 @@ create trigger test_auth_user_profile
 after insert on auth.users
 for each row execute function public.test_create_profile();
 
+create table public.social_posts (
+  id uuid primary key default gen_random_uuid(),
+  content text
+);
+
 create table public.videos (
   id uuid primary key,
   title_bn text not null
