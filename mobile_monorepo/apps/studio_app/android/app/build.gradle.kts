@@ -83,3 +83,7 @@ dependencies {
 configurations.all {
     exclude(group = "com.android.support", module = "versionedparcelable")
 }
+
+configurations.all {
+    exclude(group = "com.android.support")
+}
