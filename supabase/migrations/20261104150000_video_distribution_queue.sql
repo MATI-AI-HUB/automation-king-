@@ -119,7 +119,7 @@ begin
 end;
 $preflight$;
 
-create table public.video_distribution_jobs (
+create table if not exists public.video_distribution_jobs (
   id uuid primary key default gen_random_uuid(),
   video_id uuid not null references public.videos(id) on delete cascade,
   platform text not null,
@@ -160,18 +160,18 @@ create table public.video_distribution_jobs (
   )
 );
 
-create index video_distribution_jobs_claim_idx
+create index if not exists video_distribution_jobs_claim_idx
   on public.video_distribution_jobs(status, next_attempt_at, created_at, id)
   where status in ('queued', 'retrying');
 
-create index video_distribution_jobs_expired_lock_idx
+create index if not exists video_distribution_jobs_expired_lock_idx
   on public.video_distribution_jobs(lock_expires_at, created_at, id)
   where status = 'processing';
 
-create index video_distribution_jobs_video_idx
+create index if not exists video_distribution_jobs_video_idx
   on public.video_distribution_jobs(video_id);
 
-create index video_distribution_jobs_platform_status_idx
+create index if not exists video_distribution_jobs_platform_status_idx
   on public.video_distribution_jobs(platform, status);
 
 alter table public.video_distribution_jobs enable row level security;
