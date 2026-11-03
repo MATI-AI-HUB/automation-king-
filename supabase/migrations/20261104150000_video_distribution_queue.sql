@@ -179,7 +179,7 @@ alter table public.video_distribution_jobs enable row level security;
 -- No policies are intentionally created. RLS is default-deny.
 -- The table is not directly readable or writable by anon/authenticated.
 revoke all on table public.video_distribution_jobs from public, anon, authenticated;
-grant select, insert, update, delete on table public.video_distribution_jobs to service_role;
+grant select on table public.video_distribution_jobs to service_role; -- writes are RPC-only
 
 -- ---------------------------------------------------------------------------
 -- Approval-gated enqueue.
