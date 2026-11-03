@@ -174,7 +174,7 @@ export function Header({ locale = 'bn' as Locale }: { locale?: Locale }) {
 
           {/* Right: Language + Theme + 24NEWS */}
           <div className="flex items-center gap-2 sm:gap-3">
-            <div className="">
+            <div className="hidden sm:block">
               <LanguageToggle locale={locale} />
             </div>
             <ThemeToggle />
