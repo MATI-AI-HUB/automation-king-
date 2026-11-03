@@ -74,6 +74,11 @@ jobs:
       - name: Explain advisory result
         if: steps.gitleaks.outcome == 'failure'
         run: echo 'Historical Gitleaks findings are non-blocking for isolated video-distribution PR-1. Review the redacted report separately; do not suppress unverified findings.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Summarize redacted finding metadata
+        if: always() && hashFiles('gitleaks-report.json') != ''
+        run: |
+          jq '[.[] | {RuleID, File, Commit, StartLine, Fingerprint}]' gitleaks-report.json | tee gitleaks-metadata.json
+          cat gitleaks-metadata.json >> "$GITHUB_STEP_SUMMARY"
       - name: Upload redacted Gitleaks report
         if: always() && hashFiles('gitleaks-report.json') != ''
         uses: actions/upload-artifact@v4
