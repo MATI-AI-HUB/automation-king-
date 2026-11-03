@@ -160,6 +160,48 @@ create table if not exists public.video_distribution_jobs (
   )
 );
 
+-- CREATE TABLE IF NOT EXISTS is intentionally paired with a contract check:
+-- it must never silently accept a pre-existing table with an incompatible shape.
+do $queue_shape$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='id' and data_type='uuid'
+  ) or not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='video_id' and data_type='uuid'
+  ) or not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='platform' and data_type='text'
+  ) or not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='status' and data_type='text'
+  ) or not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='next_attempt_at' and data_type='timestamp with time zone'
+  ) or not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='idempotency_key' and data_type='text'
+  ) or not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='claimed_by' and data_type='text'
+  ) or not exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='video_distribution_jobs'
+      and column_name='lock_expires_at' and data_type='timestamp with time zone'
+  ) then
+    raise exception 'video_distribution_queue_existing_table_shape_drift';
+  end if;
+end;
+$queue_shape$;
+
 create index if not exists video_distribution_jobs_claim_idx
   on public.video_distribution_jobs(status, next_attempt_at, created_at, id)
   where status in ('queued', 'retrying');
