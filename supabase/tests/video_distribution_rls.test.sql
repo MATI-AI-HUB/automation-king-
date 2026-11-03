@@ -20,8 +20,10 @@ begin
     raise exception 'anon/authenticated unexpectedly have direct queue table access';
   end if;
   if not has_table_privilege('service_role', 'public.video_distribution_jobs', 'SELECT')
-     or not has_table_privilege('service_role', 'public.video_distribution_jobs', 'UPDATE') then
-    raise exception 'service_role is missing worker table privileges';
+     or has_table_privilege('service_role', 'public.video_distribution_jobs', 'INSERT')
+     or has_table_privilege('service_role', 'public.video_distribution_jobs', 'UPDATE')
+     or has_table_privilege('service_role', 'public.video_distribution_jobs', 'DELETE') then
+    raise exception 'service_role must read directly but mutate only through RPCs';
   end if;
   if has_function_privilege('anon', 'public.enqueue_video_distribution(uuid,text[],jsonb)', 'EXECUTE')
      or not has_function_privilege('authenticated', 'public.enqueue_video_distribution(uuid,text[],jsonb)', 'EXECUTE')
@@ -170,6 +172,12 @@ begin
 end;
 $queue_rows$;
 
+-- Set test retry budget as the migration/test owner; worker role is read-only
+-- on the table and can mutate only through its granted RPCs.
+update public.video_distribution_jobs
+set max_attempts = 2
+where video_id=current_setting('test.video_distribution.video_id')::uuid;
+
 -- Simulate worker RPC calls. Claim A and B should receive distinct rows.
 set local role service_role;
 do $worker_flow$
@@ -182,10 +190,6 @@ declare
   v_after timestamptz;
   v_status text;
 begin
-  update public.video_distribution_jobs
-  set max_attempts = 2
-  where video_id=current_setting('test.video_distribution.video_id')::uuid;
-
   select * into v_first
   from public.claim_video_distribution_jobs('worker-alpha', 1, 120);
   if v_first.id is null or v_first.status <> 'processing' or v_first.attempt_count <> 1 then
@@ -245,9 +249,7 @@ begin
   );
   if v_status <> 'retrying' then raise exception 'first failure should retry'; end if;
 
-  update public.video_distribution_jobs
-  set next_attempt_at = clock_timestamp()
-  where id=v_second.id;
+  perform pg_catalog.pg_sleep(1.1);
 
   select * into v_retry
   from public.claim_video_distribution_jobs('worker-gamma', 1, 120);
