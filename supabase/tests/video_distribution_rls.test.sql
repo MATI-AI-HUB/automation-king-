@@ -294,7 +294,7 @@ select extensions.is(
   'retrying',
   'first failure schedules a retry'
 );
-select pg_catalog.pg_sleep(1.1);
+select pg_catalog.pg_sleep(1.5);
 
 insert into _video_distribution_claims(job_id,worker_id,lease_before)
 select id, 'worker-gamma', lock_expires_at
