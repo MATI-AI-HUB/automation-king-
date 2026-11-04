@@ -68,6 +68,8 @@ jobs:
       - name: Render Bengali MP4
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           ARTICLE_ID: ${{ steps.target.outputs.article_id }}
         run: node scripts/pipeline/generate-video.js "$ARTICLE_ID"
