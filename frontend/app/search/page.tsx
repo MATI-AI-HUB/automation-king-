@@ -130,7 +130,7 @@ export default async function SearchPage({ searchParams }: PageProps) {
                 <button type="submit" className="rounded-lg bg-ink px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-ink">{locale === 'en' ? 'Apply' : 'প্রয়োগ'}</button>
               </div>
             </details>
-            <label className="ml-auto text-xs font-semibold text-neutral-500"><span className="sr-only">{locale === 'en' ? 'Category' : 'বিভাগ'}</span><select name="category" defaultValue={category} onChange={(event) => event.currentTarget.form?.requestSubmit()} className="rounded-full border border-border bg-white px-3 py-1.5 text-xs font-bold text-ink dark:border-white/15 dark:bg-neutral-900 dark:text-white"><option value="">{locale === 'en' ? 'All sections' : 'সব বিভাগ'}</option>{CATEGORIES.map(([value, bn]) => <option key={value} value={value}>{locale === 'en' ? value : bn}</option>)}</select><input type="hidden" name="period" value={period} /></label>
+            <label className="ml-auto text-xs font-semibold text-neutral-500"><span className="sr-only">{locale === 'en' ? 'Category' : 'বিভাগ'}</span><select name="category" defaultValue={category} className="rounded-full border border-border bg-white px-3 py-1.5 text-xs font-bold text-ink dark:border-white/15 dark:bg-neutral-900 dark:text-white"><option value="">{locale === 'en' ? 'All sections' : 'সব বিভাগ'}</option>{CATEGORIES.map(([value, bn]) => <option key={value} value={value}>{locale === 'en' ? value : bn}</option>)}</select><input type="hidden" name="period" value={period} /></label>
           </div>
         </form>
       </div>
