@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream, statSync } from "node:fs";
 
-const required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "VIDEO_UPLOAD_TOKEN", "VIDEO_JOB_ID", "ARTICLE_ID", "VIDEO_FILE"];
+const required = ["SUPABASE_URL", "VIDEO_UPLOAD_TOKEN", "VIDEO_JOB_ID", "ARTICLE_ID", "VIDEO_FILE"];
 for (const key of required) if (!process.env[key]) throw new Error(`Missing environment variable: ${key}`);
 
 const base = process.env.SUPABASE_URL.replace(/\/$/, "");
@@ -32,7 +32,7 @@ async function endpoint(body) {
 const grant = await endpoint({ action: "authorize", job_id: jobId, article_id: articleId });
 const signedUrl = grant.signed_url.startsWith("http") ? grant.signed_url : `${base}/storage/v1${grant.signed_url}`;
 const uploadResponse = await fetch(signedUrl, {
-  method: "PUT",
+  method: "POST",
   headers: { "content-type": "video/mp4", "x-upsert": "false" },
   body: createReadStream(file),
   duplex: "half",
