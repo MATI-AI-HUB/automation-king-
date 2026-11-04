@@ -143,6 +143,6 @@ jobs:
       - name: Replay isolated contract fixture, migration, and pgTAP suite
         run: sudo -u postgres env TEST_DATABASE_URL="postgresql:///video_distribution_test?port=${PG17_PORT}" bash scripts/test-video-distribution-pgtap.sh
       - name: Reapply migration to verify idempotency
-        run: sudo -u postgres psql "postgresql:///video_distribution_test?port=${PG17_PORT}" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261104150000_video_distribution_queue.sql
+        run: sudo -u postgres psql "postgresql:///video_distribution_test?port=${PG17_PORT}" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261104022251_video_distribution_queue_v1.sql
       - name: Re-run pgTAP after idempotent migration replay
         run: sudo -u postgres psql "postgresql:///video_distribution_test?port=${PG17_PORT}" -X -v ON_ERROR_STOP=1 -f supabase/tests/video_distribution_rls.test.sql

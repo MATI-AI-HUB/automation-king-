@@ -11,6 +11,7 @@ import { listAgents } from "./agents/registry.js";
 import { runEpaperCycle, CRON_EXPRESSION } from "./agents/epaper-cron.js";
 import { lastSuccessfulRunAt, isStale, HEALTH_STALE_HOURS } from "./lib/pipeline.js";
 import { sendTelegramAlert } from "./agents/supervisor.js";
+import { runVideoDistributionBatch } from "./agents/video-distribution.js";
 
 async function tick(): Promise<void> {
   const cfg = loadConfig();
@@ -64,6 +65,21 @@ async function main(): Promise<void> {
     console.log(`[epaper] next run ${next.toISOString()} (cron ${CRON_EXPRESSION})`);
   };
   scheduleEpaper();
+
+  // Independent video distribution consumer; disabled unless explicitly enabled.
+  if ((process.env.VIDEO_DISTRIBUTION_WORKER_ENABLED || "").toLowerCase() === "true") {
+    const dispatchTick = async () => {
+      try {
+        const claimed = await runVideoDistributionBatch(loadConfig(), 2);
+        if (claimed) console.log(`[video-distribution] claimed=${claimed}`);
+      } catch (error) {
+        console.error("[video-distribution] cycle failed:", error);
+      }
+    };
+    await dispatchTick();
+    setInterval(() => void dispatchTick(), 60_000);
+    console.log("[video-distribution] consumer enabled; polling every 60 seconds");
+  }
 }
 
 main().catch((e) => {
