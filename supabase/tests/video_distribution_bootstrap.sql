@@ -1,3 +1,24 @@
+-- ============================================================
+-- TEST-ONLY ISOLATED FIXTURES
+-- Do not use in production migrations.
+-- These minimal tables allow the pgTAP suite to run against an
+-- empty PostgreSQL 17 CI database without requiring the full
+-- production schema.
+-- ============================================================
+
+create table if not exists public.videos (
+  id uuid primary key,
+  title text,
+  status text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.video_generation_jobs (
+  id uuid primary key,
+  video_id uuid references public.videos(id) on delete cascade,
+  status text not null,
+  created_at timestamptz not null default now()
+);
 -- Minimal PostgreSQL 17 contract fixture for isolated queue CI tests.
 -- This is not a production schema dump and must only run in a disposable database.
 begin;
