@@ -155,16 +155,24 @@ select extensions.throws_ok(
 );
 select extensions.lives_ok(
   $$select public.approve_video_generation(
-      current_setting('test.video_distribution.job_id')::uuid
-    )$$,
+    current_setting('test.video_distribution.job_id')::uuid
+  )$$,
   'existing approval RPC transitions needs_review to publishing'
 );
+
+-- Inspect internal state using the privileged test role.
+reset role;
+
 select is(
   (select status from public.video_generation_jobs
    where id=current_setting('test.video_distribution.job_id')::uuid),
   'publishing',
   'approval contract state is publishing'
 );
+
+-- Verify enqueue permissions and behavior as authenticated.
+set local role authenticated;
+
 select is(
   public.enqueue_video_distribution(
     current_setting('test.video_distribution.video_id')::uuid,
