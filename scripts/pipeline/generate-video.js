@@ -164,8 +164,13 @@ function composeVideo(images, voicePath, outPath, title, subtitlePath) {
   fs.writeFileSync(titlePath, lines.slice(0, 2).join('\\n'), 'utf8');
   const fontPath = '/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf';
 
+  const motion = [
+    "x='iw/2-(iw/zoom/2)+12*sin(on/55)':y='ih/2-(ih/zoom/2)'",
+    "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+10*sin(on/60)'",
+    "x='iw/2-(iw/zoom/2)-10*sin(on/65)':y='ih/2-(ih/zoom/2)'",
+  ];
   const filterParts = images.map((_, i) =>
-    `[${i}:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,zoompan=z='min(zoom+0.00035,1.12)':x='iw/2-(iw/zoom/2)+8*sin(on/70)':y='ih/2-(ih/zoom/2)':d=1:s=1280x720:fps=25,setsar=1[v${i}]`
+    `[${i}:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,zoompan=z='min(zoom+0.00045,1.14)':${motion[i % motion.length]}:d=1:s=1280x720:fps=25,setsar=1[v${i}]`
   ).join(';');
   const concatInputs = images.map((_, i) => `[v${i}]`).join('');
   const overlay = `subtitles='${subtitlePath}':fontsdir='/usr/share/fonts/truetype/noto':force_style='FontName=Noto Sans Bengali,FontSize=24,Outline=2,Shadow=1,Alignment=2,MarginV=36',drawbox=x=0:y=0:w=iw:h=150:color=black@0.48:t=fill,drawtext=fontfile='${fontPath}':textfile='${titlePath}':fontcolor=white:fontsize=36:line_spacing=8:x=48:y=32`;
