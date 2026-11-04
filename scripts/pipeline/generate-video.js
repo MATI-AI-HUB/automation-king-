@@ -77,6 +77,21 @@ function synthesizeVoice(script, outPath) {
 // ─── Helper: Pexels → background images ───
 async function fetchImages(article, count = 3) {
   console.log('🖼️  Fetching ' + count + ' background images...');
+  // Prefer Pexels stock imagery when configured. If the key is unavailable,
+  // use the article's already-published thumbnail rather than failing the job
+  // or inventing a visual that could misrepresent the report.
+  if (!PEXELS_KEY) {
+    if (!article.thumbnail_url) throw new Error('PEXELS_API_KEY is missing and article has no published thumbnail fallback');
+    const response = await fetch(article.thumbnail_url);
+    if (!response.ok) throw new Error(`Published article thumbnail fetch failed (${response.status})`);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length < 1024) throw new Error('Published article thumbnail is empty or invalid');
+    const imagePath = path.join(TMP, 'article-thumbnail.jpg');
+    fs.writeFileSync(imagePath, buffer);
+    console.log('   ⚠️  Using the published article thumbnail as a representative visual fallback');
+    return Array.from({ length: count }, () => imagePath);
+  }
+
   const query = encodeURIComponent(
     article.category_key === 'sports' ? 'bangladesh cricket'
     : article.category_key === 'politics' ? 'bangladesh parliament'
@@ -85,26 +100,37 @@ async function fetchImages(article, count = 3) {
     : 'bangladesh news'
   );
 
-  const res = await fetch(
-    `https://api.pexels.com/v1/search?query=${query}&orientation=landscape&per_page=${count}`,
-    { headers: { Authorization: PEXELS_KEY } }
-  );
-  const j = await res.json();
-  if (!j.photos || j.photos.length === 0) {
-    throw new Error('Pexels returned no photos');
+  try {
+    const res = await fetch(
+      `https://api.pexels.com/v1/search?query=${query}&orientation=landscape&per_page=${count}`,
+      { headers: { Authorization: PEXELS_KEY } }
+    );
+    if (!res.ok) throw new Error(`Pexels HTTP ${res.status}`);
+    const j = await res.json();
+    if (!j.photos || j.photos.length === 0) throw new Error('Pexels returned no photos');
+    const paths = [];
+    for (let i = 0; i < Math.min(count, j.photos.length); i++) {
+      const url = j.photos[i].src.large2x || j.photos[i].src.large;
+      const imgPath = path.join(TMP, `bg-${i}.jpg`);
+      const imgRes = await fetch(url);
+      if (!imgRes.ok) throw new Error(`Pexels image fetch failed (${imgRes.status})`);
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      fs.writeFileSync(imgPath, buf);
+      paths.push(imgPath);
+      console.log('   ✅ Image ' + (i + 1) + ': ' + (buf.length / 1024).toFixed(0) + ' KB');
+    }
+    return paths;
+  } catch (error) {
+    if (!article.thumbnail_url) throw error;
+    console.log('   ⚠️  Pexels unavailable; using published article thumbnail: ' + error.message);
+    const response = await fetch(article.thumbnail_url);
+    if (!response.ok) throw new Error(`Published article thumbnail fallback failed (${response.status})`);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length < 1024) throw new Error('Published article thumbnail fallback is invalid');
+    const imagePath = path.join(TMP, 'article-thumbnail.jpg');
+    fs.writeFileSync(imagePath, buffer);
+    return Array.from({ length: count }, () => imagePath);
   }
-
-  const paths = [];
-  for (let i = 0; i < Math.min(count, j.photos.length); i++) {
-    const url = j.photos[i].src.large2x || j.photos[i].src.large;
-    const imgPath = path.join(TMP, `bg-${i}.jpg`);
-    const imgRes = await fetch(url);
-    const buf = Buffer.from(await imgRes.arrayBuffer());
-    fs.writeFileSync(imgPath, buf);
-    paths.push(imgPath);
-    console.log('   ✅ Image ' + (i + 1) + ': ' + (buf.length / 1024).toFixed(0) + ' KB');
-  }
-  return paths;
 }
 
 // ─── Helper: ffmpeg → slideshow MP4 ───
