@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const required = ["SUPABASE_URL", "VIDEO_UPLOAD_TOKEN", "VIDEO_JOB_ID", "ARTICLE_ID", "VIDEO_FILE"];
 for (const key of required) if (!process.env[key]) throw new Error(`Missing environment variable: ${key}`);
@@ -29,30 +30,39 @@ async function endpoint(body) {
   return result;
 }
 
-const grant = await endpoint({ action: "authorize", job_id: jobId, article_id: articleId });
-const signedUrl = grant.signed_url.startsWith("http") ? grant.signed_url : `${base}/storage/v1${grant.signed_url}`;
-const uploadResponse = await fetch(signedUrl, {
+const durationSec = Number(execFileSync("ffprobe", [
+  "-v", "error", "-show_entries", "format=duration",
+  "-of", "default=noprint_wrappers=1:nokey=1", file,
+], { encoding: "utf8" }).trim());
+if (!Number.isFinite(durationSec) || durationSec < 1) throw new Error("Unable to read MP4 duration");
+
+const uploadResponse = await fetch(`${base}/functions/v1/video-upload-authorize?action=upload`, {
   method: "POST",
   headers: {
-    "authorization": `Bearer ${grant.token}`,
+    authorization: auth,
     "content-type": "video/mp4",
-    "x-upsert": "false",
+    "x-video-job-id": jobId,
+    "x-video-article-id": articleId,
+    "x-video-sha256": sha256,
   },
   body: createReadStream(file),
   duplex: "half",
 });
-if (!uploadResponse.ok) {
-  const detail = await uploadResponse.text();
-  throw new Error(`Storage upload failed (${uploadResponse.status}): ${detail.slice(0, 500)}`);
+const uploaded = await uploadResponse.json().catch(() => ({}));
+if (!uploadResponse.ok || !uploaded.uploaded || uploaded.sha256 !== sha256) {
+  throw new Error(`Server-side Storage upload failed (${uploadResponse.status}): ${uploaded.error ?? "unknown"}`);
 }
 
 const verified = await endpoint({
   action: "finalize",
   job_id: jobId,
   article_id: articleId,
-  path: grant.path,
+  path: uploaded.path,
   size_bytes: size,
+  duration_sec: durationSec,
   sha256,
 });
 console.log(JSON.stringify(verified, null, 2));
-if (!verified.verified || verified.sha256 !== sha256) throw new Error("Storage verification did not pass");
+if (!verified.verified || verified.sha256 !== sha256 || verified.path !== uploaded.path) {
+  throw new Error("Storage verification did not pass");
+}
