@@ -44,7 +44,6 @@ jobs:
       - name: Upload and verify in private Supabase Storage
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           VIDEO_UPLOAD_TOKEN: ${{ secrets.VIDEO_UPLOAD_TOKEN }}
           ARTICLE_ID: ${{ inputs.article_id }}
           VIDEO_JOB_ID: ${{ inputs.job_id }}
