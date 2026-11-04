@@ -91,7 +91,6 @@ async function getVideo(client: SupabaseClient, job: QueueJob): Promise<{ video:
         .maybeSingle();
       mediaUrl = typeof asset?.url === "string" ? asset.url : "";
     }
-  }
   if (!mediaUrl && typeof video.video_url === "string") mediaUrl = video.video_url;
   if (!mediaUrl || !isSafePublicMediaUrl(mediaUrl)) throw new Error("APPROVED_VIDEO_HAS_NO_SAFE_HTTPS_MEDIA_URL");
   const head = await fetch(mediaUrl, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(30_000) });
