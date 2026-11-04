@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
+import { isIP } from "node:net";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { WorkerConfig } from "../config.js";
 import { supabaseAdmin } from "../lib/pipeline.js";
@@ -40,7 +41,7 @@ function isSafePublicMediaUrl(raw: string): boolean {
     const url = new URL(raw);
     if (url.protocol !== "https:" || url.username || url.password) return false;
     const host = url.hostname.toLowerCase();
-    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "metadata.google.internal") return false;
+    if (!host || isIP(host) !== 0 || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "metadata.google.internal") return false;
     if (/^(127\.|10\.|192\.168\.|169\.254\.)/.test(host) || host === "::1") return false;
     return true;
   } catch {
@@ -71,8 +72,7 @@ async function getVideo(client: SupabaseClient, job: QueueJob): Promise<{ video:
   if (error || !video) throw new Error("VIDEO_RECORD_NOT_FOUND");
   if (video.status !== "published") throw new Error("VIDEO_NOT_EDITORIALLY_PUBLISHED");
 
-  let mediaUrl = typeof video.video_url === "string" ? video.video_url : "";
-  if (!mediaUrl) {
+  let mediaUrl = "";
     const { data: generation } = await client.from("video_generation_jobs")
       .select("id,status,caption_bn")
       .eq("video_id", job.video_id)
@@ -92,7 +92,14 @@ async function getVideo(client: SupabaseClient, job: QueueJob): Promise<{ video:
       mediaUrl = typeof asset?.url === "string" ? asset.url : "";
     }
   }
+  if (!mediaUrl && typeof video.video_url === "string") mediaUrl = video.video_url;
   if (!mediaUrl || !isSafePublicMediaUrl(mediaUrl)) throw new Error("APPROVED_VIDEO_HAS_NO_SAFE_HTTPS_MEDIA_URL");
+  const head = await fetch(mediaUrl, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(30_000) });
+  const mediaType = head.headers.get("content-type") || "";
+  const mediaLength = Number(head.headers.get("content-length") || 0);
+  if (!head.ok || !mediaType.toLowerCase().startsWith("video/") || !mediaLength || mediaLength > MAX_VIDEO_BYTES) {
+    throw new Error("VIDEO_SOURCE_NOT_A_PUBLIC_DIRECT_VIDEO_FILE");
+  }
   const caption = typeof job.payload?.caption === "string" ? job.payload.caption : video.description_bn;
   return { video: video as VideoRow, mediaUrl, caption };
 }
@@ -162,7 +169,7 @@ async function youtubeUpload(
   const source = await fetch(mediaUrl, { signal: AbortSignal.timeout(120_000) });
   if (!source.ok || !source.body) throw new Error(`VIDEO_SOURCE_FETCH_FAILED:${source.status}`);
   const contentLength = Number(source.headers.get("content-length") || 0);
-  if (!contentLength || contentLength > MAX_VIDEO_BYTES) throw new Error("VIDEO_SIZE_MISSING_OR_OVER_2GB");
+  if (!contentLength || contentLength > MAX_VIDEO_BYTES || !(source.headers.get("content-type") || "").toLowerCase().startsWith("video/")) throw new Error("VIDEO_SIZE_OR_CONTENT_TYPE_INVALID");
   const metadata = {
     snippet: {
       title: video.title_bn.slice(0, 100),
