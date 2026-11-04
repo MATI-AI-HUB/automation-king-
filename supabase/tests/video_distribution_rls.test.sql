@@ -5,44 +5,39 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
--- Make pgTAP functions visible for internal calls like plan()
-select set_config('search_path', 'extensions,' || current_setting('search_path'), false);
-set search_path to extensions, public, auth;
--- Make pgTAP functions visible for internal calls like plan()
-select set_config('search_path', 'extensions,' || current_setting('search_path'), false);
-set search_path to extensions, public, auth;
-select extensions.no_plan();
+set local search_path to extensions, public, auth;
+select no_plan();
 
-select extensions.has_table(
+select has_table(
   'public', 'video_distribution_jobs',
   'video distribution queue table exists'
 );
-select extensions.ok(
+select ok(
   (select relrowsecurity from pg_class where oid='public.video_distribution_jobs'::regclass),
   'RLS is enabled on the queue'
 );
-select extensions.is(
+select is(
   (select count(*)::integer from pg_policies
    where schemaname='public' and tablename='video_distribution_jobs'),
   0,
   'queue has no client RLS policies (default deny)'
 );
 
-select extensions.ok(
+select ok(
   not has_table_privilege('anon','public.video_distribution_jobs','SELECT')
   and not has_table_privilege('anon','public.video_distribution_jobs','INSERT')
   and not has_table_privilege('anon','public.video_distribution_jobs','UPDATE')
   and not has_table_privilege('anon','public.video_distribution_jobs','DELETE'),
   'anon cannot read or write queue rows'
 );
-select extensions.ok(
+select ok(
   not has_table_privilege('authenticated','public.video_distribution_jobs','SELECT')
   and not has_table_privilege('authenticated','public.video_distribution_jobs','INSERT')
   and not has_table_privilege('authenticated','public.video_distribution_jobs','UPDATE')
   and not has_table_privilege('authenticated','public.video_distribution_jobs','DELETE'),
   'ordinary authenticated users cannot read or write queue rows'
 );
-select extensions.ok(
+select ok(
   has_table_privilege('service_role','public.video_distribution_jobs','SELECT')
   and not has_table_privilege('service_role','public.video_distribution_jobs','INSERT')
   and not has_table_privilege('service_role','public.video_distribution_jobs','UPDATE')
@@ -50,7 +45,7 @@ select extensions.ok(
   'service_role reads directly and mutates only through RPCs'
 );
 
-select extensions.ok(
+select ok(
   not has_function_privilege('anon','public.enqueue_video_distribution(uuid,text[],jsonb)','EXECUTE')
   and has_function_privilege('authenticated','public.enqueue_video_distribution(uuid,text[],jsonb)','EXECUTE')
   and not has_function_privilege('authenticated','public.claim_video_distribution_jobs(text,integer,integer)','EXECUTE')
@@ -164,13 +159,13 @@ select extensions.lives_ok(
     )$$,
   'existing approval RPC transitions needs_review to publishing'
 );
-select extensions.is(
+select is(
   (select status from public.video_generation_jobs
    where id=current_setting('test.video_distribution.job_id')::uuid),
   'publishing',
   'approval contract state is publishing'
 );
-select extensions.is(
+select is(
   public.enqueue_video_distribution(
     current_setting('test.video_distribution.video_id')::uuid,
     array['facebook','youtube']::text[], '{}'::jsonb
@@ -178,7 +173,7 @@ select extensions.is(
   2,
   'publishing video enqueues one row per platform'
 );
-select extensions.is(
+select is(
   public.enqueue_video_distribution(
     current_setting('test.video_distribution.video_id')::uuid,
     array['facebook','youtube']::text[], '{}'::jsonb
@@ -198,7 +193,7 @@ select extensions.throws_ok(
   'legacy approved status is rejected by the existing status constraint'
 );
 
-select extensions.is(
+select is(
   (select count(*)::integer from public.video_distribution_jobs
    where video_id=current_setting('test.video_distribution.video_id')::uuid),
   2,
@@ -249,18 +244,18 @@ insert into _video_distribution_claims(job_id,worker_id,lease_before)
 select id, 'worker-beta', lock_expires_at
 from public.claim_video_distribution_jobs('worker-beta',1,120);
 
-select extensions.is(
+select is(
   (select count(*)::integer from _video_distribution_claims),
   2,
   'two sequential workers claim distinct available platform jobs'
 );
-select extensions.is(
+select is(
   (select count(distinct job_id)::integer from _video_distribution_claims),
   2,
   'each job is claimed at most once in the sequential test'
 );
 
-select extensions.is(
+select is(
   public.heartbeat_video_distribution_job(
     (select job_id from _video_distribution_claims where worker_id='worker-alpha'),
     'wrong-worker',120
@@ -268,14 +263,14 @@ select extensions.is(
   false,
   'wrong worker heartbeat is rejected'
 );
-select extensions.ok(
+select ok(
   (select j.lock_expires_at = c.lease_before
    from public.video_distribution_jobs j
    join _video_distribution_claims c on c.job_id=j.id
    where c.worker_id='worker-alpha'),
   'wrong worker heartbeat does not renew the lease'
 );
-select extensions.ok(
+select ok(
   public.heartbeat_video_distribution_job(
     (select job_id from _video_distribution_claims where worker_id='worker-alpha'),
     'worker-alpha',120
@@ -290,7 +285,7 @@ select extensions.lives_ok(
     )$$,
   'owning worker can complete its job'
 );
-select extensions.is(
+select is(
   public.fail_video_distribution_job(
     (select job_id from _video_distribution_claims where worker_id='worker-beta'),
     'worker-beta',
@@ -306,7 +301,7 @@ insert into _video_distribution_claims(job_id,worker_id,lease_before)
 select id, 'worker-gamma', lock_expires_at
 from public.claim_video_distribution_jobs('worker-gamma',1,120);
 
-select extensions.is(
+select is(
   public.fail_video_distribution_job(
     (select job_id from _video_distribution_claims where worker_id='worker-gamma'),
     'worker-gamma',
@@ -318,21 +313,21 @@ select extensions.is(
 );
 reset role;
 
-select extensions.is(
+select is(
   (select count(*)::integer from public.video_distribution_jobs
    where video_id=current_setting('test.video_distribution.video_id')::uuid
      and status='succeeded'),
   1,
   'completed job persists succeeded state'
 );
-select extensions.is(
+select is(
   (select count(*)::integer from public.video_distribution_jobs
    where video_id=current_setting('test.video_distribution.video_id')::uuid
      and status='dead_letter'),
   1,
   'exhausted job persists dead_letter state'
 );
-select extensions.has_table(
+select has_table(
   'public','social_posts',
   'legacy social_posts table remains present and isolated'
 );
