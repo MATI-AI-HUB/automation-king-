@@ -135,6 +135,7 @@ jobs:
           sudo service postgresql start
           pg_lsclusters
           sudo -u postgres createdb video_distribution_test
+          sudo chmod -R a+rX .
       - name: Replay isolated contract fixture, migration, and pgTAP suite
         run: sudo -u postgres env TEST_DATABASE_URL=postgresql:///video_distribution_test bash scripts/test-video-distribution-pgtap.sh
       - name: Reapply migration to verify idempotency
