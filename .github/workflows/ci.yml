@@ -134,6 +134,8 @@ jobs:
           sudo apt-get install -y postgresql-17 postgresql-17-pgtap
           sudo service postgresql start
           pg_lsclusters
+          pg_lsclusters --no-header | awk '$1==17 {f=1} END {exit !f}' || sudo pg_createcluster 17 main --port=5433 --start
+          pg_lsclusters
           PG17_PORT=$(pg_lsclusters --no-header | awk '$1==17 {print $3; exit}')
           echo "PG17_PORT=$PG17_PORT" >> "$GITHUB_ENV"
           sudo -u postgres createdb -p "$PG17_PORT" video_distribution_test
