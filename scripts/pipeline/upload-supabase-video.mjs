@@ -33,7 +33,11 @@ const grant = await endpoint({ action: "authorize", job_id: jobId, article_id: a
 const signedUrl = grant.signed_url.startsWith("http") ? grant.signed_url : `${base}/storage/v1${grant.signed_url}`;
 const uploadResponse = await fetch(signedUrl, {
   method: "POST",
-  headers: { "content-type": "video/mp4", "x-upsert": "false" },
+  headers: {
+    "authorization": `Bearer ${grant.token}`,
+    "content-type": "video/mp4",
+    "x-upsert": "false",
+  },
   body: createReadStream(file),
   duplex: "half",
 });
