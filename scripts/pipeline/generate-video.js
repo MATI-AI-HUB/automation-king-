@@ -81,6 +81,7 @@ async function fetchImages(article, count = 3) {
     article.category_key === 'sports' ? 'bangladesh cricket'
     : article.category_key === 'politics' ? 'bangladesh parliament'
     : article.category_key === 'economy' ? 'dhaka city business'
+    : article.category_key === 'international' ? 'middle east city skyline'
     : 'bangladesh news'
   );
 
@@ -108,23 +109,31 @@ async function fetchImages(article, count = 3) {
 
 // ─── Helper: ffmpeg → slideshow MP4 ───
 function composeVideo(images, voicePath, outPath) {
-  console.log('🎬 Composing MP4 (slideshow)...');
-  const durationPerImage = 4;
+  console.log('🎬 Composing MP4 (voice-length synchronized slideshow)...');
+  const audioDuration = Number(execSync(
+    `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${voicePath}"`,
+    { encoding: 'utf8' }
+  ).trim());
+  if (!Number.isFinite(audioDuration) || audioDuration < 1) {
+    throw new Error('Unable to determine Bengali narration duration');
+  }
+  // Add a short visual tail and pad the narration rather than truncating it.
+  const totalDuration = Math.ceil((audioDuration + 1.25) * 100) / 100;
+  const durationPerImage = totalDuration / images.length;
   const args = [];
 
   for (const img of images) {
-    args.push(`-loop 1 -t ${durationPerImage} -i "${img}"`);
+    args.push(`-loop 1 -framerate 25 -t ${durationPerImage.toFixed(3)} -i "${img}"`);
   }
   args.push(`-i "${voicePath}"`);
 
-  // Filter: scale images, concat, then overlay on audio length
   const filterParts = images.map((_, i) =>
     `[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25[v${i}]`
   ).join(';');
   const concatInputs = images.map((_, i) => `[v${i}]`).join('');
   const filter = `${filterParts};${concatInputs}concat=n=${images.length}:v=1:a=0[outv]`;
 
-  const cmd = `ffmpeg -y ${args.join(' ')} -filter_complex "${filter}" -map "[outv]" -map ${images.length}:a -c:v ${VIDEO_CODEC} ${CODEC_OPTS} -c:a aac -b:a 128k -pix_fmt yuv420p -shortest "${outPath}" 2>&1 | tail -3`;
+  const cmd = `ffmpeg -y ${args.join(' ')} -filter_complex "${filter}" -map "[outv]" -map ${images.length}:a -af "apad=pad_dur=1.25" -t ${totalDuration.toFixed(2)} -c:v ${VIDEO_CODEC} ${CODEC_OPTS} -c:a aac -b:a 128k -pix_fmt yuv420p "${outPath}" 2>&1 | tail -5`;
 
   try {
     execSync(cmd, { stdio: 'inherit', shell: cfg.shell() });
@@ -133,7 +142,14 @@ function composeVideo(images, voicePath, outPath) {
   }
 
   const size = fs.statSync(outPath).size;
-  console.log('   ✅ Video: ' + (size / 1024 / 1024).toFixed(2) + ' MB');
+  const renderedDuration = Number(execSync(
+    `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${outPath}"`,
+    { encoding: 'utf8' }
+  ).trim());
+  if (!Number.isFinite(renderedDuration) || renderedDuration + 0.25 < audioDuration) {
+    throw new Error(`Rendered video (${renderedDuration}s) is shorter than narration (${audioDuration}s)`);
+  }
+  console.log(`   ✅ Video: ${(size / 1024 / 1024).toFixed(2)} MB; narration ${audioDuration.toFixed(2)}s; render ${renderedDuration.toFixed(2)}s`);
   return outPath;
 }
 
