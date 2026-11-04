@@ -3,6 +3,7 @@ import type { LiveEntry } from '../components/live-blog';
 import type { VideoItem } from '../components/video-hub';
 import { createClient } from '@supabase/supabase-js';
 import type { Locale } from './i18n';
+import { searchPublishedArticles } from './supabase/published-articles';
 
 /**
  * Banglar Voice — typed API client.
@@ -264,6 +265,39 @@ export const api = {
     return {
       items: sourceItems.slice(0, limit).map(publicFeedItemToArticle),
     };
+  },
+
+  async searchArticles(options: {
+    query?: string;
+    from?: string;
+    to?: string;
+    category?: string;
+    page?: number;
+    pageSize?: number;
+  }, locale: Locale = 'bn'): Promise<ArticleResponse & { total: number; page: number; pageSize: number }> {
+    if (supabase) {
+      const result = await searchPublishedArticles(options, supabase);
+      return {
+        items: (result.items as SupabaseArticle[])
+          .map(mapArticle)
+          .filter((item): item is FeedArticle => item !== null),
+        total: result.total,
+        page: result.page,
+        pageSize: result.pageSize,
+      };
+    }
+
+    // Keep a graceful degraded mode for local previews without Supabase.
+    const fallback = await this.articles(Math.max(30, options.pageSize || 12), locale);
+    const needle = (options.query || '').trim().toLowerCase();
+    const items = needle
+      ? fallback.items.filter((item) =>
+          [item.title_bn, item.title_en, item.dek_bn, item.dek_en, item.category, item.source_name]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(needle)),
+        )
+      : fallback.items;
+    return { items, total: items.length, page: 1, pageSize: items.length };
   },
 
   async article(slug: string): Promise<Record<string, unknown>> {
