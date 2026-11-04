@@ -34,3 +34,4 @@ gitleaks-baseline.json
 .flutter-plugins-dependencies
 mobile_monorepo/**/build/
 **/local.properties
+.audit/
