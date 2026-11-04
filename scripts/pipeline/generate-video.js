@@ -53,25 +53,26 @@ const { generateScript } = require('./lib-generate-script');
 
 // ─── Helper: edge-tts → Bengali voice ───
 function synthesizeVoice(script, outPath) {
-  console.log('🎙️  Synthesizing Bengali voice via edge-tts...');
+  console.log('🎙️  Synthesizing Bengali voice with timed captions...');
   const textFile = path.join(TMP, 'script.txt');
+  const subtitlePath = path.join(TMP, 'voice.vtt');
   fs.writeFileSync(textFile, script, 'utf8');
+  const runVoice = (voice) => execSync(
+    `edge-tts --voice ${voice} --rate=+5% --file "${textFile}" --write-media "${outPath}" --write-subtitles "${subtitlePath}"`,
+    { stdio: 'pipe' }
+  );
   try {
-    execSync(
-      `edge-tts --voice bn-BD-PradeepNeural --rate=+5% --file "${textFile}" --write-media "${outPath}"`,
-      { stdio: 'pipe' }
-    );
+    runVoice('bn-BD-PradeepNeural');
   } catch (e) {
-    // Fallback: try female voice
-    console.log('   ⚠️  Male voice failed, trying female...');
-    execSync(
-      `edge-tts --voice bn-BD-NabanitaNeural --rate=+5% --file "${textFile}" --write-media "${outPath}"`,
-      { stdio: 'pipe' }
-    );
+    console.log('   ⚠️  Primary Bangla neural voice failed; switching to Nabanita...');
+    runVoice('bn-BD-NabanitaNeural');
+  }
+  if (!fs.existsSync(subtitlePath) || fs.statSync(subtitlePath).size < 20) {
+    throw new Error('Timed Bengali captions were not produced by edge-tts');
   }
   const size = fs.statSync(outPath).size;
-  console.log('   ✅ Voice: ' + (size / 1024).toFixed(1) + ' KB');
-  return outPath;
+  console.log('   ✅ Voice: ' + (size / 1024).toFixed(1) + ' KB; timed captions ready');
+  return { voicePath: outPath, subtitlePath };
 }
 
 // ─── Helper: Pexels → background images ───
@@ -134,32 +135,42 @@ async function fetchImages(article, count = 3) {
 }
 
 // ─── Helper: ffmpeg → slideshow MP4 ───
-function composeVideo(images, voicePath, outPath) {
-  console.log('🎬 Composing MP4 (voice-length synchronized slideshow)...');
+function composeVideo(images, voicePath, outPath, title, subtitlePath) {
+  console.log('🎬 Composing animated, captioned Bengali MP4...');
   const audioDuration = Number(execSync(
     `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${voicePath}"`,
     { encoding: 'utf8' }
   ).trim());
-  if (!Number.isFinite(audioDuration) || audioDuration < 1) {
-    throw new Error('Unable to determine Bengali narration duration');
-  }
-  // Add a short visual tail and pad the narration rather than truncating it.
+  if (!Number.isFinite(audioDuration) || audioDuration < 1) throw new Error('Unable to determine Bengali narration duration');
+  if (!fs.existsSync(subtitlePath)) throw new Error('Timed Bengali subtitle file is missing');
+
   const totalDuration = Math.ceil((audioDuration + 1.25) * 100) / 100;
   const durationPerImage = totalDuration / images.length;
   const args = [];
-
-  for (const img of images) {
-    args.push(`-loop 1 -framerate 25 -t ${durationPerImage.toFixed(3)} -i "${img}"`);
-  }
+  for (const img of images) args.push(`-loop 1 -framerate 25 -t ${durationPerImage.toFixed(3)} -i "${img}"`);
   args.push(`-i "${voicePath}"`);
 
+  // Break the Bengali headline at word boundaries to keep it readable on mobile.
+  const words = String(title || '').split(/\\s+/);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? line + ' ' + word : word;
+    if (next.length > 32 && line) { lines.push(line); line = word; }
+    else line = next;
+  }
+  if (line) lines.push(line);
+  const titlePath = path.join(TMP, 'headline.txt');
+  fs.writeFileSync(titlePath, lines.slice(0, 2).join('\\n'), 'utf8');
+  const fontPath = '/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf';
+
   const filterParts = images.map((_, i) =>
-    `[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25[v${i}]`
+    `[${i}:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,zoompan=z='min(zoom+0.00035,1.12)':x='iw/2-(iw/zoom/2)+8*sin(on/70)':y='ih/2-(ih/zoom/2)':d=1:s=1280x720:fps=25,setsar=1[v${i}]`
   ).join(';');
   const concatInputs = images.map((_, i) => `[v${i}]`).join('');
-  const filter = `${filterParts};${concatInputs}concat=n=${images.length}:v=1:a=0[outv]`;
-
-  const cmd = `ffmpeg -y ${args.join(' ')} -filter_complex "${filter}" -map "[outv]" -map ${images.length}:a -af "apad=pad_dur=1.25" -t ${totalDuration.toFixed(2)} -c:v ${VIDEO_CODEC} ${CODEC_OPTS} -c:a aac -b:a 128k -pix_fmt yuv420p "${outPath}" 2>&1 | tail -5`;
+  const overlay = `subtitles='${subtitlePath}':fontsdir='/usr/share/fonts/truetype/noto':force_style='FontName=Noto Sans Bengali,FontSize=24,Outline=2,Shadow=1,Alignment=2,MarginV=36',drawbox=x=0:y=0:w=iw:h=150:color=black@0.48:t=fill,drawtext=fontfile='${fontPath}':textfile='${titlePath}':fontcolor=white:fontsize=36:line_spacing=8:x=48:y=32`;
+  const filter = `${filterParts};${concatInputs}concat=n=${images.length}:v=1:a=0,${overlay}[outv]`;
+  const cmd = `ffmpeg -y ${args.join(' ')} -filter_complex "${filter}" -map "[outv]" -map ${images.length}:a -af "loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=1.25" -t ${totalDuration.toFixed(2)} -c:v ${VIDEO_CODEC} ${CODEC_OPTS} -c:a aac -b:a 128k -pix_fmt yuv420p "${outPath}" 2>&1 | tail -8`;
 
   try {
     execSync(cmd, { stdio: 'inherit', shell: cfg.shell() });
@@ -212,7 +223,7 @@ async function main() {
 
   // 3. Synthesize voice
   const voicePath = path.join(TMP, 'voice.mp3');
-  synthesizeVoice(script, voicePath);
+  const voice = synthesizeVoice(script, voicePath);
   console.log('');
 
   // 4. Fetch images
@@ -222,7 +233,7 @@ async function main() {
   // 5. Compose video
   const slug = article.id.slice(0, 8);
   const outPath = path.join(OUTPUT, `video-${slug}.mp4`);
-  composeVideo(images, voicePath, outPath);
+  composeVideo(images, voice.voicePath, outPath, article.title_bn, voice.subtitlePath);
 
   // 6. Save metadata
   const metaPath = path.join(OUTPUT, `video-${slug}.json`);
