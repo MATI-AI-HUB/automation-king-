@@ -1,0 +1,56 @@
+name: Render and upload MP4 to Supabase Storage
+
+on:
+  workflow_dispatch:
+    inputs:
+      article_id:
+        description: Published article UUID
+        required: true
+        type: string
+      job_id:
+        description: Existing video_generation_jobs UUID linked to article_id
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-render-upload-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  render-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-pip
+          python3 -m pip install --user --break-system-packages edge-tts
+      - name: Install project dependencies
+        run: npm ci
+      - name: Render Bengali MP4
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          ARTICLE_ID: ${{ inputs.article_id }}
+        run: node scripts/pipeline/generate-video.js "$ARTICLE_ID"
+      - name: Upload and verify in private Supabase Storage
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VIDEO_UPLOAD_TOKEN: ${{ secrets.VIDEO_UPLOAD_TOKEN }}
+          ARTICLE_ID: ${{ inputs.article_id }}
+          VIDEO_JOB_ID: ${{ inputs.job_id }}
+          VIDEO_FILE: scripts/pipeline/output/video-${{ inputs.article_id }}
+        run: |
+          set -euo pipefail
+          FILE="scripts/pipeline/output/video-${ARTICLE_ID:0:8}.mp4"
+          test -s "$FILE"
+          VIDEO_FILE="$FILE" node scripts/pipeline/upload-supabase-video.mjs
