@@ -56,3 +56,66 @@ export async function fetchPublishedArticleBySlug(slug: string, supabase?: Supab
 export async function fetchPublishedArticles(supabase?: SupabaseClient, limit=30) {
   return fetchPublishedArticlesFeed(supabase, limit);
 }
+
+export type PublishedArticleSearchOptions = {
+  query?: string;
+  from?: string;
+  to?: string;
+  category?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export type PublishedArticleSearchResult = {
+  items: any[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+/**
+ * Search the complete published archive rather than the short homepage feed.
+ * The query stays server-side so old articles are searchable without exposing
+ * the full database to the browser or making the client download every story.
+ */
+export async function searchPublishedArticles(
+  options: PublishedArticleSearchOptions = {},
+  supabase?: SupabaseClient,
+): Promise<PublishedArticleSearchResult> {
+  const client = supabase || createPublicSupabase();
+  const pageSize = Math.min(24, Math.max(1, options.pageSize || 12));
+  const page = Math.max(1, options.page || 1);
+  const query = (options.query || '').trim().slice(0, 120);
+  let builder = client
+    .from('articles')
+    .select(PUBLISHED_ARTICLE_COLUMNS, { count: 'exact' })
+    .eq('status', 'published')
+    .not('published_at', 'is', null);
+
+  if (query) {
+    const escaped = query.replace(/[(),]/g, ' ').replace(/[*]/g, '');
+    if (escaped) {
+      builder = builder.or(
+        [
+          `title_bn.ilike.%${escaped}%`,
+          `title_en.ilike.%${escaped}%`,
+          `excerpt_bn.ilike.%${escaped}%`,
+          `content_bn.ilike.%${escaped}%`,
+          `content_en.ilike.%${escaped}%`,
+          `category.ilike.%${escaped}%`,
+          `source_name.ilike.%${escaped}%`,
+        ].join(','),
+      );
+    }
+  }
+  if (options.from) builder = builder.gte('published_at', options.from);
+  if (options.to) builder = builder.lt('published_at', options.to);
+  if (options.category) builder = builder.eq('category', options.category);
+
+  const { data, count, error } = await builder
+    .order('published_at', { ascending: false })
+    .range((page - 1) * pageSize, page * pageSize - 1);
+  if (error) throw error;
+
+  return { items: data || [], total: count || 0, page, pageSize };
+}
