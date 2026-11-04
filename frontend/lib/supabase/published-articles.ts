@@ -93,7 +93,7 @@ export async function searchPublishedArticles(
     .not('published_at', 'is', null);
 
   if (query) {
-    const escaped = query.replace(/[(),]/g, ' ').replace(/[*]/g, '');
+    const escaped = query.replace(/[(),]/g, ' ').replace(/[*]/g, '').replace(/[%_]/g, '\\$&');
     if (escaped) {
       builder = builder.or(
         [
