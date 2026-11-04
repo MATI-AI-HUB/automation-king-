@@ -8,6 +8,9 @@ create extension if not exists pgtap with schema extensions;
 -- Make pgTAP functions visible for internal calls like plan()
 select set_config('search_path', 'extensions,' || current_setting('search_path'), false);
 set search_path to extensions, public, auth;
+-- Make pgTAP functions visible for internal calls like plan()
+select set_config('search_path', 'extensions,' || current_setting('search_path'), false);
+set search_path to extensions, public, auth;
 select extensions.no_plan();
 
 select extensions.has_table(
