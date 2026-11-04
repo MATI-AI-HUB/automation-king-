@@ -88,7 +88,18 @@ function timeAgoBn(iso: string | null | undefined): string {
 
 async function safeFetch<T>(url: string, timeoutMs = 4000, empty: T): Promise<T> {
   try {
-    const r = await fetch(url, {
+    // Server Components cannot fetch a relative URL: resolve same-origin API
+    // requests against the current Vercel deployment before calling fetch().
+    const requestUrl =
+      typeof window === 'undefined' && url.startsWith('/')
+        ? new URL(
+            url,
+            process.env.VERCEL_URL
+              ? `https://${process.env.VERCEL_URL}`
+              : process.env.NEXT_PUBLIC_SITE_URL || 'https://www.banglarvoice24news.com',
+          ).toString()
+        : url;
+    const r = await fetch(requestUrl, {
       next: { revalidate: 60 },
       signal: AbortSignal.timeout(timeoutMs),
     });
