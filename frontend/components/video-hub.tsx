@@ -60,15 +60,16 @@ function Player({ video }: { video?: VideoItem }) {
     );
   }
 
-  // Prefer the privacy-enhanced nocookie domain for real YouTube IDs; only
-  // fall back to a stored embed_url (e.g. Facebook/Vimeo) when we have no ID.
+  // Private Supabase Storage videos use short-lived signed MP4 URLs.
+  // Existing YouTube and external embeds keep their privacy-friendly iframe.
   const src = video.youtube_id
     ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.youtube_id)}?autoplay=1&rel=0&modestbranding=1&playsinline=1`
     : video.embed_url || null;
+  const hasDirectVideo = Boolean(video.video_url);
   const poster = video.thumbnail_url || youtubeHqThumbnail(video.youtube_id);
   const posterFallback = youtubeHqThumbnail(video.youtube_id);
 
-  if (!src) {
+  if (!src && !hasDirectVideo) {
     return (
       <div className="relative overflow-hidden rounded-2xl border border-white/10">
         <Thumb src={poster} fallbackSrc={posterFallback} alt={video.title_bn || 'ভিডিও'} />
@@ -98,15 +99,14 @@ function Player({ video }: { video?: VideoItem }) {
 
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black">
-      <iframe
-        key={video.id || src}
-        src={src}
-        title={video.title_bn || 'ভিডিও'}
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        allowFullScreen
-        loading="lazy"
-        className="h-full w-full"
-      />
+      {hasDirectVideo ? (
+        <video key={video.id || video.video_url} src={video.video_url} poster={poster || undefined}
+          controls autoPlay playsInline preload="metadata" className="h-full w-full" />
+      ) : (
+        <iframe key={video.id || src} src={src || undefined} title={video.title_bn || 'ভিডিও'}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowFullScreen loading="lazy" className="h-full w-full" />
+      )}
     </div>
   );
 }
@@ -238,6 +238,16 @@ export function VideoHub({ videos }: { videos: VideoItem[] }) {
           })}
         </div>
       </div>
+    </section>
+  );
+}
+
+/** Inline player for an approved video attached to a news article. */
+export function ArticleVideoPlayer({ video }: { video: VideoItem }) {
+  return (
+    <section className="my-8 rounded-2xl bg-neutral-950 p-4 text-white md:p-6">
+      <h2 className="mb-3 font-serifbn text-xl font-extrabold">এই সংবাদের ভিডিও</h2>
+      <Player video={video} />
     </section>
   );
 }

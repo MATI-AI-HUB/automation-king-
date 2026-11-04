@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-export const PUBLISHED_ARTICLE_COLUMNS = 'id, slug, title_bn, title_en, content_bn, content_en, excerpt_bn, thumbnail_url, featured_image, category, status, published_at, source_name, source_url, canonical_url, created_at';
+export const PUBLISHED_ARTICLE_COLUMNS = 'id, slug, title_bn, title_en, content_bn, content_en, excerpt_bn, thumbnail_url, featured_image, category, status, published_at, source_name, source_url, canonical_url, created_at, video_id';
 
 function taggedArticleFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const method = (init?.method || 'GET').toUpperCase();
