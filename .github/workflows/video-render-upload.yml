@@ -18,6 +18,7 @@ on:
       - "video-render/*.json"
       - ".github/workflows/video-render-upload.yml"
       - "scripts/pipeline/generate-video.js"
+      - "scripts/pipeline/upload-supabase-video.mjs"
 
 permissions:
   contents: read
