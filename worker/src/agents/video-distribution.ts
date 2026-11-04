@@ -115,6 +115,12 @@ async function facebookUpload(
     vaultSecret(client, ["SOCIAL_FACEBOOK_PAGE_TOKEN", "FACEBOOK_PAGE_ACCESS_TOKEN", "FACEBOOK_PAGE_TOKEN"]),
   ]);
   if (!pageId || !token) throw new Error("FACEBOOK_PAGE_CREDENTIALS_MISSING");
+  const identity = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(pageId)}?fields=id`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  const identityData = await identity.json().catch(() => ({})) as { id?: string };
+  if (!identity.ok || identityData.id !== pageId) throw new Error("FACEBOOK_PAGE_IDENTITY_MISMATCH");
   const form = new URLSearchParams({
     file_url: mediaUrl,
     title: video.title_bn.slice(0, 255),
@@ -155,6 +161,10 @@ async function youtubeAccessToken(client: SupabaseClient): Promise<{ token: stri
   const channelData = await channelResponse.json().catch(() => ({})) as { items?: Array<{ id?: string }> };
   const actualChannel = channelData.items?.[0]?.id;
   if (!channelResponse.ok || !actualChannel || actualChannel !== expectedChannel) throw new Error("YOUTUBE_CHANNEL_IDENTITY_MISMATCH");
+  const { error: readinessError } = await client.from("social_platforms")
+    .update({ names_verified: true, updated_at: new Date().toISOString() })
+    .eq("platform", "youtube");
+  if (readinessError) console.error("[video-distribution] YouTube identity verified; readiness metadata update failed:", readinessError.message);
   return { token: data.access_token, expectedChannel };
 }
 
@@ -212,6 +222,11 @@ async function youtubeUpload(
 }
 
 async function processJob(client: SupabaseClient, job: QueueJob): Promise<void> {
+  const { data: platform, error: platformError } = await client.from("social_platforms")
+    .select("enabled")
+    .eq("platform", job.platform)
+    .maybeSingle();
+  if (platformError || !platform?.enabled) throw new Error(`VIDEO_PLATFORM_DISABLED:${job.platform}`);
   const { video, mediaUrl, caption } = await getVideo(client, job);
   let published: { id: string; url: string; channelId?: string };
   if (job.platform === "facebook") {
