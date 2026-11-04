@@ -59,6 +59,18 @@ jobs:
           node -e "for (const v of [process.env.ARTICLE_ID,process.env.JOB_ID]) if (!/^[0-9a-f-]{36}$/i.test(v||'')) process.exit(1)" || true
           echo "article_id=$ARTICLE_ID" >> "$GITHUB_OUTPUT"
           echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            export ARTICLE_ID JOB_ID
+            node <<'NODE'
+          const fs = require('node:fs');
+          const config = require(`./video-render/${process.env.JOB_ID}.json`);
+          if (config.script_bn) {
+            const delimiter = 'BENGALI_SCRIPT_OVERRIDE';
+            fs.appendFileSync(process.env.GITHUB_ENV,
+              `VIDEO_SCRIPT_OVERRIDE<<${delimiter}\n${config.script_bn}\n${delimiter}\n`);
+          }
+          NODE
+          fi
       - name: Install rendering tools
         run: |
           sudo apt-get update
