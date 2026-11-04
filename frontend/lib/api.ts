@@ -302,13 +302,13 @@ export const api = {
   },
 
   async videos(): Promise<VideosResponse> {
-    return safeFetch<VideosResponse>('/api/public/videos.json', 8000, { videos: [] });
+    return safeFetch<VideosResponse>('/api/public/videos', 8000, { videos: [] });
   },
 
   async videoForArticle(articleId: string): Promise<VideoItem | null> {
     if (!UUID_RE.test(articleId)) return null;
     const result = await safeFetch<{ video: VideoItem | null }>(
-      `/api/public/videos.json?article_id=${encodeURIComponent(articleId)}`,
+      `/api/public/videos?article_id=${encodeURIComponent(articleId)}`,
       8000,
       { video: null },
     );
