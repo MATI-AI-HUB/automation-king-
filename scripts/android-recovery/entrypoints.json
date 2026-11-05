@@ -1,0 +1,7 @@
+{
+  "admin_app": "lib/main_admin.dart",
+  "reader_app": "lib/main.dart",
+  "reporter_app": "lib/main_reporter.dart",
+  "studio_app": "lib/main_studio.dart",
+  "tv_app": "lib/main_tv.dart"
+}

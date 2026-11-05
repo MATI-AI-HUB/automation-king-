@@ -33,10 +33,7 @@ jobs:
       - name: Build AAB
         working-directory: mobile_monorepo/apps/${{ matrix.app }}
         run: |
-          flutter pub get
-          TARGET="lib/main_${{ matrix.app }}.dart"
-          if [ ! -f "$TARGET" ]; then TARGET="lib/main.dart"; fi
-          flutter build appbundle --release --target "$TARGET"
+          bash "$GITHUB_WORKSPACE/scripts/android-recovery/build-app.sh" "${{ matrix.app }}"
       - name: Upload AAB
         uses: actions/upload-artifact@v4
         with:
