@@ -40,3 +40,7 @@ automation-king-backup.git/
 *.zip
 *.pack
 gitleaks.tar.gz
+
+ALLM/
+*.backup
+worker/allm-openai-bridge.py
