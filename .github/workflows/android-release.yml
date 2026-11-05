@@ -12,10 +12,7 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
-        with: 
-          flutter-version: '3.35.1'
-          channel: stable
-          cache: true
+        with: { flutter-version: '3.35.1', channel: stable, cache: true }
       - name: Restore signing
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.BANGLARVOICE_KEYSTORE_B64 }}
@@ -30,15 +27,12 @@ jobs:
       - name: Build AAB
         working-directory: mobile_monorepo/apps/${{ matrix.app }}
         run: |
-          flutter pub get
-          APP=${{ matrix.app }}; BASE=${APP%_app}; TARGET="lib/main_${BASE}.dart"
-          [ -f "$TARGET" ] || TARGET="lib/main.dart"
+          flutter --version
+          # Use lock file if exists - don't resolve new versions
+          if [ -f pubspec.lock ]; then flutter pub get --enforce-lockfile || flutter pub get; else flutter pub get; fi
+          TARGET="lib/main_${{ matrix.app }}.dart"; [ -f "$TARGET" ] || TARGET="lib/main.dart"
           flutter build appbundle --release --target "$TARGET"
       - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.app }}-release
-          path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/bundle/release/app-release.aab
-          retention-days: 3
-          compression-level: 9
+        with: { name: ${{ matrix.app }}-release, path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/bundle/release/app-release.aab, retention-days: 3, compression-level: 9 }
       - if: always()
         run: rm -f mobile_monorepo/apps/${{ matrix.app }}/android/key.properties mobile_monorepo/apps/${{ matrix.app }}/android/app/keystore/*.jks
