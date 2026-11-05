@@ -35,3 +35,8 @@ gitleaks-baseline.json
 mobile_monorepo/**/build/
 **/local.properties
 .audit/
+automation-king-backup.git/
+*.bundle
+*.zip
+*.pack
+gitleaks.tar.gz
