@@ -13,18 +13,9 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
         with: 
-          flutter-version: '3.35.4'
+          flutter-version: '3.35.1'
           channel: stable
           cache: true
-      - name: Fix SDK constraint if needed
-        run: |
-          flutter --version
-          dart --version
-          # যদি pubspec এ ^3.8.1 থাকে কিন্তু dependency 3.47.9 চায়, তাহলে flutter downgrade নয়, pubspec fix করতে হবে
-          # temporary: allow any Dart 3.8+
-          sed -i 's/sdk: \^3\.8\.1/sdk: ">=3.8.1 <4.0.0"/' mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml || true
-          sed -i 's/sdk: \^3\.9\.0/sdk: ">=3.8.1 <4.0.0"/' mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml || true
-          cat mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml | grep sdk -A1 -B1
       - name: Restore signing
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.BANGLARVOICE_KEYSTORE_B64 }}
@@ -39,12 +30,15 @@ jobs:
       - name: Build AAB
         working-directory: mobile_monorepo/apps/${{ matrix.app }}
         run: |
-          flutter pub get --verbose || flutter pub get
-          flutter build appbundle --release --target lib/main_${{ matrix.app }}.dart 2>&1 || flutter build appbundle --release --target lib/main.dart
+          flutter pub get
+          APP=${{ matrix.app }}; BASE=${APP%_app}; TARGET="lib/main_${BASE}.dart"
+          [ -f "$TARGET" ] || TARGET="lib/main.dart"
+          flutter build appbundle --release --target "$TARGET"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.app }}-release
           path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/bundle/release/app-release.aab
           retention-days: 3
+          compression-level: 9
       - if: always()
         run: rm -f mobile_monorepo/apps/${{ matrix.app }}/android/key.properties mobile_monorepo/apps/${{ matrix.app }}/android/app/keystore/*.jks

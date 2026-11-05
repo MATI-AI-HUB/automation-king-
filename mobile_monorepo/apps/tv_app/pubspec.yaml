@@ -9,7 +9,7 @@ environment:
 dependencies:
   flutter_localizations:
     sdk: flutter
-  camera_android_camerax: ^0.7.6+1
+  camera_android_camerax: ^0.7.2
   flutter:
     sdk: flutter
 

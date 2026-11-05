@@ -7,7 +7,7 @@ environment:
   sdk: ^3.8.1
 
 dependencies:
-  camera_android_camerax: ^0.7.6+1
+  camera_android_camerax: ^0.7.2
   rtmp_broadcaster: ^2.3.0
   permission_handler: ^11.3.1
   flutter:

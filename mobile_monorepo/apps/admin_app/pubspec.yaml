@@ -7,7 +7,7 @@ environment:
   sdk: ^3.8.1
 
 dependencies:
-  camera_android_camerax: ^0.7.6+1
+  camera_android_camerax: ^0.7.2
   flutter:
     sdk: flutter
   bv_shared:
