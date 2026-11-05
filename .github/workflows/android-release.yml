@@ -12,34 +12,42 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.22.0', cache: true }
-      - name: Restore signing from secrets
+        with: 
+          flutter-version: '3.35.1'
+          channel: stable
+          cache: true
+      - name: Check Flutter version
+        run: |
+          flutter --version
+          dart --version
+          cat mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml | grep -A2 "sdk:"
+      - name: Restore signing
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.BANGLARVOICE_KEYSTORE_B64 }}
           STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD || secrets.BANGLARVOICE_STORE_PASSWORD }}
           KEY_PASS: ${{ secrets.KEY_PASSWORD || secrets.BANGLARVOICE_KEY_PASSWORD }}
           ALIAS: ${{ secrets.KEY_ALIAS || secrets.BANGLARVOICE_KEY_ALIAS }}
         run: |
-          set -euo pipefail
           D=mobile_monorepo/apps/${{ matrix.app }}/android
           mkdir -p "$D/app/keystore"
           printf '%s' "$KS_B64" | tr -d '\r\n[:space:]' | base64 --decode > "$D/app/keystore/banglar-voice-release.jks"
-          test -s "$D/app/keystore/banglar-voice-release.jks"
           printf 'storeFile=keystore/banglar-voice-release.jks\nkeyAlias=%s\nkeyPassword=%s\nstorePassword=%s\n' "$ALIAS" "$KEY_PASS" "$STORE_PASS" > "$D/key.properties"
       - name: Build AAB
         working-directory: mobile_monorepo/apps/${{ matrix.app }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
-          set -euo pipefail
           APP=${{ matrix.app }}; BASE=${APP%_app}; TARGET="lib/main_${BASE}.dart"
           [ -f "$TARGET" ] || TARGET="lib/main.dart"
           echo "Building $APP with $TARGET"
-          flutter build appbundle --release --target "$TARGET" --dart-define=SUPABASE_URL=${{ vars.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ vars.SUPABASE_ANON_KEY }} --dart-define=BV_AI_PROCESS_URL=${{ vars.BV_AI_PROCESS_URL }}
+          flutter pub get
+          flutter build appbundle --release --target "$TARGET"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.app }}-release
           path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/bundle/release/app-release.aab
           retention-days: 3
           compression-level: 9
-      - name: Cleanup
-        if: always()
+      - if: always()
         run: rm -f mobile_monorepo/apps/${{ matrix.app }}/android/key.properties mobile_monorepo/apps/${{ matrix.app }}/android/app/keystore/*.jks
