@@ -12,3 +12,4 @@
 - [ ] Learning Hub must retain source relevance, provider telemetry, and safe degraded responses; persistent agent tools and memory require scoped permissions and retention policy before implementation.
 - [ ] Five APKs must be rebuilt/released only with verified source commit, production signature, artifact checksums, and release asset evidence.
 - [ ] Every production deployment must include typecheck, tests, lint/build evidence, clean Git state, deployment READY evidence, and live endpoint smoke evidence.
+- [ ] The public search page must default to the last 30 days, offer a one-tap full published archive, support keyword/category/date filtering, preserve URL-shareable state, and paginate server-side results so a story published a month earlier remains easy to find.

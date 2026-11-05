@@ -32,6 +32,18 @@
 - `worker/src/agents`: collector, rewriter, quality/editor, media, broadcast, and supervisor agents.
 - `.github/workflows`: validation, deploy, APK, video, and diagnostic automation.
 
+## Archive search design
+
+- **Design movement:** International newsroom archive console—editorial red, quiet paper surfaces, dense but readable result cards, and a clearly separated archive scope control.
+- **Core principles:** server-side retrieval, newest-first ordering, Bengali-first labels, and a fast path for the last 30 days without limiting the full archive.
+- **Color philosophy:** the existing crimson masthead remains the action color; soft paper/ink surfaces keep search controls legible and make the archive feel trustworthy rather than promotional.
+- **Layout paradigm:** a search command panel above a responsive editorial result stream, with scope pills, optional custom dates, section filtering, and compact pagination.
+- **Signature elements:** “গত ৩০ দিন” as the default scope, “সম্পূর্ণ আর্কাইভ” as a one-tap escape hatch, and result-count feedback beside the archive heading.
+- **Interaction philosophy:** search remains bookmarkable through URL parameters; filtering and paging preserve the query and date scope so users can return to a precise archive view.
+- **Brand essence:** a Bengali-first newsroom that makes current and historic reporting equally findable; clear, credible, useful.
+
+The frontend `/search` route delegates full-archive retrieval to the server-side Supabase query layer in `frontend/lib/supabase/published-articles.ts`. It searches published titles, summaries, bodies, categories, and sources with exact pagination, while the default 30-day window is encoded as a date range. The degraded local-preview path keeps the existing public-feed behavior when Supabase credentials are unavailable.
+
 ## Delivery order
 
 1. Apply and verify secret-only e-paper cron authentication and edge JWT enforcement.

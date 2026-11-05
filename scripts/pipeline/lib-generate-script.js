@@ -70,6 +70,11 @@ function staticTemplate(article) {
 }
 
 async function generateScript(article) {
+  const override = (process.env.VIDEO_SCRIPT_OVERRIDE || '').trim();
+  if (override) {
+    console.log('   ✅ Using editorially corrected Bengali script override');
+    return override;
+  }
   const errors = [];
 
   // Provider credentials never enter this runner; the Supabase Gateway owns routing and failover.

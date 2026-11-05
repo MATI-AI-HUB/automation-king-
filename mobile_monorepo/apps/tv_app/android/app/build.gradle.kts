@@ -32,7 +32,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.banglarvoice.tv_app"
+        applicationId = "com.banglarvoice.tv"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = 1
@@ -55,7 +55,6 @@ android {
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             } else {
-                signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = false
             isShrinkResources = false
