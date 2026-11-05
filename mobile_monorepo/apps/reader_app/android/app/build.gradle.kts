@@ -55,7 +55,6 @@ android {
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             } else {
-                signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = false
             isShrinkResources = false
@@ -81,3 +80,9 @@ flutter {
     source = "../.."
 }
 
+
+dependencies {
+}
+dependencies {
+    implementation("androidx.concurrent:concurrent-futures:1.2.0")
+}

@@ -13,14 +13,30 @@ bun.lockb
 frontend/lib/supabase/server.ts.backup
 mobile_monorepo/apps/reader_app/android/app/keystore/*.jks
 keystore.b64
-mobile_monorepo/apps/reader_app/android/app/keystore/*.jks
-keystore.b64
-node_modules/
 .vercel/
 .env.local
 worker/node_modules/
 
 mobile_monorepo/apps/*/android/app/keystore/
-
 # Generated media stays local/private unless explicitly reviewed for release.
 scripts/pipeline/output/
+.scratch/
+gitleaks-baseline.json
+# Flutter generated
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+mobile_monorepo/**/build/
+**/local.properties
+.audit/
+automation-king-backup.git/
+*.bundle
+*.zip
+*.pack
+gitleaks.tar.gz
+ALLM/
+*.backup
+worker/allm-openai-bridge.py
+# Flutter & Keystore (canonical)
+*.jks
+key.properties

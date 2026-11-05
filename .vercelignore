@@ -1,0 +1,13 @@
+# Vercel project root is the repository; frontend is configured as the project root.
+frontend/node_modules
+frontend/.next
+frontend/out
+node_modules
+.next
+.vercel
+.git
+.git/**
+*.log
+coverage
+.tmp
+.DS_Store

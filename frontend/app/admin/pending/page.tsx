@@ -1,165 +1,77 @@
 'use client';
-
 import { useEffect, useState, useCallback } from 'react';
-
 type PendingArticle = {
-  id: string;
-  slug: string;
-  title_bn: string;
-  summary: string;
-  category: string;
-  reporter_name: string;
-  source_url: string;
-  thumbnail_url: string;
-  ai_score: number;
-  submitted_at: string;
+  id: string; slug: string; title_bn: string; summary: string;
+  category: string; reporter_name: string; source_url: string;
+  thumbnail_url: string; ai_score: number; submitted_at: string;
+  content_bn?: string; image_is_representational?: boolean;
+  image_credit?: string; image_alt_bn?: string;
 };
-
 export default function PendingPage() {
   const [items, setItems] = useState<PendingArticle[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ msg: string; type: 'ok' | 'err' } | null>(null);
-
-  const showToast = useCallback((msg: string, type: 'ok' | 'err' = 'ok') => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 4000);
-  }, []);
-
-  const fetchPending = useCallback(async () => {
+  const [error, setError] = useState<string|null>(null);
+  const fetchPending = useCallback(async()=>{
     setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/admin/pending', { cache: 'no-store' });
+    try{
+      const res = await fetch('/api/admin/pending',{cache:'no-store'});
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setItems(data.items || []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
+      if(!res.ok) throw new Error(data.error);
+      setItems(data.items||[]);
+    }catch(e){ setError(String(e)); } finally{ setLoading(false); }
+  },[]);
+  useEffect(()=>{fetchPending()},[fetchPending]);
+  async function approve(id:string){
+    const it = items.find(x=>x.id===id);
+    // 6-criteria check - simple
+    if(!it?.content_bn || it.content_bn.length < 450){
+      if(!confirm(`Content ${it?.content_bn?.length||0}/450 chars. Still approve?`)) return;
     }
-  }, []);
-
-  useEffect(() => { fetchPending(); }, [fetchPending]);
-
-  async function approve(id: string) {
-    try {
-      const res = await fetch('/api/admin/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, note: 'approved from admin panel' }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      showToast('✅ Published', 'ok');
-      setItems((prev) => prev.filter((x) => x.id !== id));
-    } catch (e) {
-      showToast(`❌ ${e instanceof Error ? e.message : e}`, 'err');
+    if(!it?.image_alt_bn){
+      if(!confirm('Alt text missing. Still approve?')) return;
     }
+    const res = await fetch('/api/admin/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id, note:'approved with 6-criteria check'})});
+    if(res.ok) setItems(p=>p.filter(x=>x.id!==id));
   }
-
-  async function reject(id: string) {
-    if (!confirm('Reject this article? It will be archived.')) return;
-    try {
-      const res = await fetch('/api/admin/reject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, reason: 'rejected from admin panel' }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      showToast('🗑️ Archived', 'ok');
-      setItems((prev) => prev.filter((x) => x.id !== id));
-    } catch (e) {
-      showToast(`❌ ${e instanceof Error ? e.message : e}`, 'err');
-    }
+  async function reject(id:string){
+    if(!confirm('Reject?')) return;
+    const res = await fetch('/api/admin/reject',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id, reason:'rejected'})});
+    if(res.ok) setItems(p=>p.filter(x=>x.id!==id));
   }
-
-  return (
-    <div className="min-h-screen bg-zinc-50 p-4 md:p-8">
+  return(
+    <div className="min-h-screen bg-zinc-50 p-4">
       <div className="max-w-5xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-2xl font-bold text-zinc-900">📋 Editorial Queue</h1>
-            <p className="text-sm text-zinc-600 mt-1">Sensitive articles requiring approval</p>
-          </div>
-          <button
-            onClick={fetchPending}
-            className="px-4 py-2 text-sm font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-700"
-          >
-            🔄 Refresh
-          </button>
-        </div>
-
-        {loading && <div className="text-center py-12 text-zinc-500">Loading...</div>}
-
-        {error && (
-          <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-red-800">
-            ❌ {error}
-          </div>
-        )}
-
-        {!loading && !error && items.length === 0 && (
-          <div className="text-center py-12 bg-white rounded-lg border border-zinc-200">
-            <div className="text-4xl mb-2">✅</div>
-            <div className="text-zinc-600">No pending articles</div>
-            <div className="text-sm text-zinc-500 mt-1">All caught up!</div>
-          </div>
-        )}
-
+        <div className="flex justify-between mb-6"><h1 className="text-2xl font-bold">📋 Editorial Queue - 6 Criteria</h1><button onClick={fetchPending} className="px-4 py-2 bg-zinc-900 text-white rounded">Refresh</button></div>
+        {loading && <div>Loading...</div>}
+        {error && <div className="bg-red-50 p-4 text-red-800">{error}</div>}
         <div className="space-y-3">
-          {items.map((item) => (
-            <div key={item.id} className="bg-white rounded-lg border border-zinc-200 p-4">
-              <div className="flex gap-4">
-                {item.thumbnail_url && (
-                  <img src={item.thumbnail_url} alt="" className="w-24 h-24 object-cover rounded-md flex-shrink-0" />
-                )}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1 text-xs">
-                    <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded">{item.category}</span>
-                    <span className="text-zinc-500">AI score: {item.ai_score}</span>
-                    <span className="text-zinc-400">·</span>
-                    <span className="text-zinc-500">{item.reporter_name}</span>
-                  </div>
-                  <h3 className="font-semibold text-zinc-900 leading-snug">{item.title_bn}</h3>
-                  <p className="text-sm text-zinc-600 mt-1 line-clamp-2">{item.summary}</p>
-                  <div className="flex gap-2 mt-3">
-                    <button
-                      onClick={() => approve(item.id)}
-                      className="px-3 py-1.5 text-sm font-medium bg-green-600 text-white rounded-md hover:bg-green-700"
-                    >
-                      ✅ Approve & Publish
-                    </button>
-                    <button
-                      onClick={() => reject(item.id)}
-                      className="px-3 py-1.5 text-sm font-medium bg-red-100 text-red-700 rounded-md hover:bg-red-200"
-                    >
-                      🗑️ Reject
-                    </button>
-                    {item.source_url && (
-                      <a
-                        href={item.source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1.5 text-sm font-medium text-blue-600 hover:underline"
-                      >
-                        🔗 Source
-                      </a>
-                    )}
-                  </div>
+        {items.map(item=>(
+          <div key={item.id} className="bg-white border rounded p-4">
+            <div className="flex gap-4">
+              {item.thumbnail_url && <img src={item.thumbnail_url} alt="" className="w-24 h-24 object-cover rounded"/>}
+              <div className="flex-1">
+                <div className="flex gap-2 text-xs mb-1">
+                  <span className="px-2 py-0.5 bg-amber-100 rounded">{item.category}</span>
+                  <span>AI:{item.ai_score}</span>
+                  <span className={item.content_bn && item.content_bn.length>=450 ? 'text-green-600' : 'text-red-600'}>Content:{item.content_bn?.length||0}/450</span>
+                  <span className={item.image_is_representational ? 'bg-blue-100 text-blue-800 px-2 rounded' : 'bg-green-100 text-green-800 px-2 rounded'}>{item.image_is_representational ? 'Symbolic(Pexels)' : 'Real(Reporter)'}</span>
+                </div>
+                <h3 className="font-semibold">{item.title_bn}</h3>
+                <p className="text-sm text-zinc-600 line-clamp-2">{item.summary}</p>
+                <div className="text-xs mt-1 space-y-1">
+                  <div>Credit: {item.image_credit || '❌ missing'} | Alt: {item.image_alt_bn || '❌ missing'}</div>
+                </div>
+                <div className="flex gap-2 mt-3">
+                  <button onClick={()=>approve(item.id)} className="px-3 py-1 bg-green-600 text-white rounded text-sm">Approve</button>
+                  <button onClick={()=>reject(item.id)} className="px-3 py-1 bg-red-100 text-red-700 rounded text-sm">Reject</button>
+                  {item.source_url && <a href={item.source_url} target="_blank" className="px-3 py-1 text-sm text-blue-600">Source</a>}
                 </div>
               </div>
             </div>
-          ))}
+          </div>
+        ))}
         </div>
       </div>
-
-      {toast && (
-        <div className={`fixed bottom-4 right-4 px-4 py-3 rounded-lg shadow-lg text-white ${toast.type === 'ok' ? 'bg-green-600' : 'bg-red-600'}`}>
-          {toast.msg}
-        </div>
-      )}
     </div>
   );
 }

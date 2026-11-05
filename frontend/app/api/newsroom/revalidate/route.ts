@@ -1,7 +1,8 @@
 import { revalidatePath, revalidateTag } from 'next/cache';
-import { after, NextResponse } from 'next/server';
-import { sendManagerShadowEvent } from '../../../../lib/manager-shadow';
+import { NextResponse } from 'next/server';
 import { categorySlug, isKnownCategorySlug } from '../../../../lib/category';
+import { canonicalSiteUrl } from '../../../../lib/site';
+import { submitIndexNow } from '../../../../lib/indexnow';
 import {
   extractProvidedKey,
   ingestConfigured,
@@ -14,6 +15,7 @@ export const revalidate = 0;
 
 const MAX_WEBHOOK_BYTES = 64 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SITE = canonicalSiteUrl();
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, {
@@ -99,14 +101,15 @@ export async function POST(req: Request) {
   for (const path of paths) revalidatePath(path);
   revalidateTag('articles');
 
-  // Run after the response so shadow delivery cannot delay or break revalidation.
-  after(async () => {
-    await sendManagerShadowEvent(isPublished ? record : (oldRecord ?? record), isPublished ? 'article.published' : 'article.unpublished');
-  });
+  // Search notification is best-effort and never blocks publication or cache
+  // invalidation. The helper fails closed when IndexNow is not configured.
+  const indexNowUrls = [...articleSegments].map((segment) => `${SITE}/article/${segment}`);
+  const indexNow = await submitIndexNow(indexNowUrls);
 
   return json({
     ok: true,
     revalidated: [...paths, 'tag:articles'],
     event: isPublished ? 'published' : 'unpublished',
+    indexNow,
   });
 }

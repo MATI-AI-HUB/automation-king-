@@ -15,6 +15,7 @@ import { ArticleComments } from '../../../components/article-comments';
 import { ShareButtons } from '../../../components/share-buttons';
 import { canonicalSiteUrl } from '../../../lib/site';
 import { sanitizeHtml } from '../../../lib/sanitize-html';
+import { ArticleVideoPlayer } from '../../../components/video-hub';
 
 export const revalidate = 60;
 
@@ -23,6 +24,7 @@ const BASE = canonicalSiteUrl();
 type PageProps = { params: Promise<{ slug: string }> };
 
 type ArticleData = {
+  id?: string;
   slug: string;
   title_bn: string;
   title_en?: string;
@@ -160,6 +162,7 @@ export default async function ArticlePage({ params }: PageProps) {
 
   const sanitizedBody = sanitizeHtml(displayBody || '');
   const narrateText = `${displayTitle}। ${displayDek || ''} ${toPlainText(displayBody || '')}`;
+  const articleVideo = a.id ? await api.videoForArticle(a.id) : null;
 
   const newsArticleLd = {
     '@context': 'https://schema.org',
@@ -230,6 +233,7 @@ export default async function ArticlePage({ params }: PageProps) {
       {a.image_credit ? (
         <p className="mt-2 text-xs text-neutral-500">ছবি: {a.image_credit}</p>
       ) : null}
+      {articleVideo ? <ArticleVideoPlayer video={articleVideo} /> : null}
       <div
         className="prose mt-8 max-w-none whitespace-pre-wrap font-serifbn text-lg leading-[1.9]"
         dangerouslySetInnerHTML={{ __html: sanitizedBody }}
