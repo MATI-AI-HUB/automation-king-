@@ -172,7 +172,7 @@ export function Header({ locale = 'bn' as Locale }: { locale?: Locale }) {
             </Link>
           </div>
 
-          {/* Right: Language + Theme + 24NEWS */}
+          {/* Right: Language + theme + 24NEWS */}
           <div className="flex items-center gap-2 sm:gap-3">
             <div className="hidden sm:block">
               <LanguageToggle locale={locale} />
@@ -189,8 +189,21 @@ export function Header({ locale = 'bn' as Locale }: { locale?: Locale }) {
         <div className="border-t border-border/60 bg-paper/80 dark:bg-ink/90">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2">
             <LiveBanglaClock locale={locale} />
-            <div className="hidden items-center gap-3 md:flex">
-              <WeatherWidget locale={locale} />
+            <div className="flex items-center gap-3">
+              <Link
+                href="/search"
+                aria-label={locale === 'en' ? 'Search news' : 'সংবাদ খুঁজুন'}
+                title={locale === 'en' ? 'Search news' : 'সংবাদ খুঁজুন'}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border text-ink transition-colors hover:border-[#CC0000] hover:bg-[#CC0000]/5 hover:text-[#CC0000] md:hidden dark:border-white/20 dark:text-white dark:hover:border-[#CC0000] dark:hover:bg-[#CC0000]/15"
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6.5" />
+                  <path d="m16 16 4.25 4.25" />
+                </svg>
+              </Link>
+              <div className="hidden items-center gap-3 md:flex">
+                <WeatherWidget locale={locale} />
+              </div>
             </div>
           </div>
         </div>

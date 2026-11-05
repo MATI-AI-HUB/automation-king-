@@ -1415,7 +1415,7 @@ async function runCronTrigger(request: Request) {
       ),
     )
     const selectedSources = rankSourcesForRun(
-      dueSources.length > 0 ? dueSources : ((sources ?? []) as Source[]),
+      dueSources,
       MAX_SOURCES_PER_RUN,
     )
     await runPool(selectedSources, SOURCE_FETCH_CONCURRENCY, async (source) => {
