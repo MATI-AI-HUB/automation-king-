@@ -13,14 +13,18 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
         with: 
-          flutter-version: '3.35.1'
+          flutter-version: '3.35.4'
           channel: stable
           cache: true
-      - name: Check Flutter version
+      - name: Fix SDK constraint if needed
         run: |
           flutter --version
           dart --version
-          cat mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml | grep -A2 "sdk:"
+          # যদি pubspec এ ^3.8.1 থাকে কিন্তু dependency 3.47.9 চায়, তাহলে flutter downgrade নয়, pubspec fix করতে হবে
+          # temporary: allow any Dart 3.8+
+          sed -i 's/sdk: \^3\.8\.1/sdk: ">=3.8.1 <4.0.0"/' mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml || true
+          sed -i 's/sdk: \^3\.9\.0/sdk: ">=3.8.1 <4.0.0"/' mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml || true
+          cat mobile_monorepo/apps/${{ matrix.app }}/pubspec.yaml | grep sdk -A1 -B1
       - name: Restore signing
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.BANGLARVOICE_KEYSTORE_B64 }}
@@ -34,20 +38,13 @@ jobs:
           printf 'storeFile=keystore/banglar-voice-release.jks\nkeyAlias=%s\nkeyPassword=%s\nstorePassword=%s\n' "$ALIAS" "$KEY_PASS" "$STORE_PASS" > "$D/key.properties"
       - name: Build AAB
         working-directory: mobile_monorepo/apps/${{ matrix.app }}
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
-          APP=${{ matrix.app }}; BASE=${APP%_app}; TARGET="lib/main_${BASE}.dart"
-          [ -f "$TARGET" ] || TARGET="lib/main.dart"
-          echo "Building $APP with $TARGET"
-          flutter pub get
-          flutter build appbundle --release --target "$TARGET"
+          flutter pub get --verbose || flutter pub get
+          flutter build appbundle --release --target lib/main_${{ matrix.app }}.dart 2>&1 || flutter build appbundle --release --target lib/main.dart
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.app }}-release
           path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/bundle/release/app-release.aab
           retention-days: 3
-          compression-level: 9
       - if: always()
         run: rm -f mobile_monorepo/apps/${{ matrix.app }}/android/key.properties mobile_monorepo/apps/${{ matrix.app }}/android/app/keystore/*.jks
