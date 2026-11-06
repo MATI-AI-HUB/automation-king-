@@ -52,19 +52,28 @@ class _CaptureScreenState extends State<CaptureScreen> {
     // Real flow: start camera/mic recording via CaptureService. Until the
     // native plugin is present this marks the UI state and captures a stub.
     final result = await CaptureService.instance.capture(_mode);
+    if (_mode == CaptureMode.photo && result.filePath == null) {
+      // Camera cancelled or unavailable: say why and stay on this screen.
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(result.label)));
+      }
+      return;
+    }
     setState(() {
       _recording = _mode != CaptureMode.photo && _mode != CaptureMode.text;
       _lastCapture = result;
     });
     if (_mode == CaptureMode.photo || _mode == CaptureMode.text) {
-      // Photo/text are single-shot: jump straight into the draft with a stub
-      // media path so the reporter can type the story.
+      // Photo/text are single-shot: jump straight into the draft. A photo
+      // carries its real file path; text starts with an empty story.
       if (mounted) {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => DraftScreen(
               prefillMode: _mode,
-              prefillMediaLabel: result.label,
+              prefillMediaPath: result.filePath,
             ),
           ),
         );
@@ -503,9 +512,8 @@ class _ModeToggle extends StatelessWidget {
                     Text(
                       m.label,
                       style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.6,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
                         color: selected
                             ? kBrandRed
                             : Theme.of(context).colorScheme.onSurfaceVariant,

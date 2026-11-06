@@ -1,9 +1,10 @@
 /// Draft screen — Bangla title, description, category dropdown, source info,
 /// media preview, offline indicator, upload progress to the backend queue.
-/// Accepts an optional prefill from the Capture screen (media label/mode).
+/// Accepts an optional prefill from the Capture screen (media path/mode).
 library;
 
 import 'dart:async';
+import 'dart:io' show File;
 
 import 'package:flutter/material.dart';
 
@@ -14,10 +15,10 @@ import '../services/reporter_session.dart';
 import '../theme.dart';
 
 class DraftScreen extends StatefulWidget {
-  const DraftScreen({super.key, this.prefillMode, this.prefillMediaLabel});
+  const DraftScreen({super.key, this.prefillMode, this.prefillMediaPath});
 
   final CaptureMode? prefillMode;
-  final String? prefillMediaLabel;
+  final String? prefillMediaPath;
 
   @override
   State<DraftScreen> createState() => _DraftScreenState();
@@ -31,7 +32,10 @@ class _DraftScreenState extends State<DraftScreen> {
   final _location = TextEditingController();
   String _category = kCategories.first;
   CaptureMode? _mode;
-  String? _mediaLabel;
+  String? _mediaPath;
+
+  /// Text shown next to the photo preview.
+  String? get _mediaLabel => _mediaPath == null ? null : 'ছবি সংযুক্ত হয়েছে';
   bool _sending = false;
   double _progress = 0;
 
@@ -39,16 +43,12 @@ class _DraftScreenState extends State<DraftScreen> {
   void initState() {
     super.initState();
     _mode = widget.prefillMode;
-    _mediaLabel = widget.prefillMediaLabel;
-    if (_mediaLabel != null) {
-      _body.text = _mediaLabel! + '\n';
-    }
+    _mediaPath = widget.prefillMediaPath;
     final s = SessionStore.current;
     if (s != null) {
       _sourceName.text = s.name;
       _sourcePhone.text = s.phone;
     }
-    _location.text = 'ঘোড়াঘাট, দিনাজপুর'; // sample; replaced by GPS when wired
     OfflineQueue.instance.addListener(_onQueue);
   }
 
@@ -99,7 +99,7 @@ class _DraftScreenState extends State<DraftScreen> {
           ? 'অজানা অবস্থান'
           : _location.text.trim(),
       placeLabel: _location.text.trim().isEmpty ? null : _location.text.trim(),
-      mediaPath: _mediaLabel,
+      mediaPath: _mediaPath,
       mediaType: _mode,
       capturedAt: DateTime.now(),
       updatedAt: DateTime.now(),
@@ -184,6 +184,21 @@ class _DraftScreenState extends State<DraftScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_mediaPath != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.file(
+                  File(_mediaPath!),
+                  height: 200,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stack) =>
+                      const SizedBox.shrink(),
+                ),
+              ),
+            ),
           if (_mediaLabel != null)
             Container(
               margin: const EdgeInsets.only(bottom: 12),
