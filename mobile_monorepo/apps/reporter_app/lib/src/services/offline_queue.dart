@@ -1,9 +1,9 @@
 /// Offline-first report queue with Supabase submission.
-/// Schema-aware: matches the actual `field_reports` table columns.
 library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -28,6 +28,8 @@ Future<bool> _defaultProbe() async {
 
 class OfflineQueue extends ChangeNotifier {
   OfflineQueue._();
+
+  final Map<String, String> _uploaded = {};
   static final OfflineQueue instance = OfflineQueue._();
 
   static const _storageKey = 'bv_reporter_queue_v1';
@@ -103,6 +105,7 @@ class OfflineQueue extends ChangeNotifier {
     _online = await probe();
     notifyListeners();
     if (!_online || ReporterConfig.forceOffline) return 0;
+    if (!await SessionStore.ensureFresh()) return 0;
 
     var sent = 0;
     for (final r in _reports.toList()) {
@@ -128,7 +131,58 @@ class OfflineQueue extends ChangeNotifier {
     return sent;
   }
 
-  /// POST to Supabase `field_reports`.
+  Future<String?> _uploadMedia(
+    FieldReport r,
+    String userId,
+    String token,
+  ) async {
+    final local = r.mediaPath;
+    if (local == null || local.isEmpty) return '';
+    final cached = _uploaded[r.id];
+    if (cached != null) return cached;
+    try {
+      final file = File(local);
+      if (!await file.exists()) return '';
+      final bytes = await file.readAsBytes();
+      final dot = local.lastIndexOf('.');
+      var ext = dot >= 0 ? local.substring(dot + 1).toLowerCase() : 'jpg';
+      if (ext == 'jpeg') ext = 'jpg';
+      if (ext != 'jpg' && ext != 'png' && ext != 'webp') ext = 'jpg';
+      final mime = ext == 'png'
+          ? 'image/png'
+          : ext == 'webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+      final objectPath =
+          '$userId/${DateTime.now().microsecondsSinceEpoch}.$ext';
+      final res = await http
+          .post(
+            Uri.parse(
+              '${ReporterConfig.supabaseUrl}/storage/v1/object/field-media/$objectPath',
+            ),
+            headers: {
+              'apikey': ReporterConfig.supabaseAnonKey,
+              'Authorization': 'Bearer $token',
+              'Content-Type': mime,
+              'x-upsert': 'false',
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(seconds: 90));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        _uploaded[r.id] = objectPath;
+        return objectPath;
+      }
+      debugPrint(
+        '[offline_queue] media upload rejected: ${res.statusCode} ${res.body}',
+      );
+      return null;
+    } catch (e) {
+      debugPrint('[offline_queue] media upload failed: $e');
+      return null;
+    }
+  }
+
   Future<bool> _postReport(FieldReport r) async {
     if (!ReporterConfig.supabaseConfigured) return false;
 
@@ -144,11 +198,14 @@ class OfflineQueue extends ChangeNotifier {
         '${ReporterConfig.supabaseUrl}/rest/v1/field_reports',
       );
 
+      final mediaPath = await _uploadMedia(r, userId, token);
+      if (mediaPath == null) return false;
+
       final body = <String, dynamic>{
         'reporter_id': userId,
         'title': r.title,
         'description': r.body,
-        'media_urls': r.mediaPath == null ? <String>[] : <String>[r.mediaPath!],
+        'media_urls': mediaPath.isEmpty ? <String>[] : <String>[mediaPath],
         'location': r.placeLabel ?? r.locationTag,
         if (r.lat != null) 'lat': r.lat,
         if (r.lng != null) 'lng': r.lng,

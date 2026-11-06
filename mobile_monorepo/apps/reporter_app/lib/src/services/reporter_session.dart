@@ -2,6 +2,8 @@
 library;
 
 import 'dart:convert';
+
+import 'package:bv_shared/bv_shared.dart' show JwtRefresh, JwtRefreshOutcome;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,6 +19,7 @@ class ReporterSession {
   static const _kRole = 'reporter_role';
   static const _kVerified = 'reporter_verified';
   static const _kDesk = 'reporter_desk';
+  static const _kRefresh = 'reporter_refresh';
 
   final String userId;
   final String email;
@@ -56,6 +59,8 @@ class SessionStore {
   static String? _token;
   static String? _email;
   static String? _userId;
+  static String? _refreshToken;
+  static Future<bool>? _inflight;
 
   static ReporterSession? get current => _current;
   static String? get token => _token;
@@ -68,6 +73,7 @@ class SessionStore {
       _email = sp.getString(ReporterSession._kEmail);
       _token = sp.getString(ReporterSession._kToken);
       _userId = sp.getString(ReporterSession._kUserId);
+      _refreshToken = sp.getString(ReporterSession._kRefresh);
       final name = sp.getString(ReporterSession._kName);
       if (_email == null || _token == null || _userId == null || name == null) {
         _current = null;
@@ -86,9 +92,13 @@ class SessionStore {
     } catch (_) {
       _current = null;
     }
+    if (_current != null) await ensureFresh();
   }
 
   static Future<String?> login(String email, String password) async {
+    if (!ReporterConfig.supabaseConfigured) {
+      return 'অ্যাপ কনফিগার করা নেই (Supabase সেটিং ছাড়া বিল্ড) — নতুন APK বিল্ড করুন';
+    }
     try {
       final url = Uri.parse(
         '${ReporterConfig.supabaseUrl}/auth/v1/token?grant_type=password',
@@ -101,9 +111,17 @@ class SessionStore {
         },
         body: jsonEncode({'email': email, 'password': password}),
       );
-      if (res.statusCode != 200) return 'ভুল ইমেইল বা পাসওয়ার্ড';
+      if (res.statusCode == 400 ||
+          res.statusCode == 401 ||
+          res.statusCode == 422) {
+        return 'ভুল ইমেইল বা পাসওয়ার্ড';
+      }
+      if (res.statusCode != 200) {
+        return 'সার্ভার সমস্যা (${res.statusCode}) — একটু পরে আবার চেষ্টা করুন';
+      }
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       final token = data['access_token'] as String?;
+      final refresh = data['refresh_token'] as String?;
       final user = data['user'] as Map<String, dynamic>?;
       if (token == null || user == null) return 'লগইন ব্যর্থ';
       final userId = user['id'] as String?;
@@ -140,6 +158,7 @@ class SessionStore {
       _userId = userId;
       _email = email;
       _token = token;
+      _refreshToken = refresh;
       _current = ReporterSession(
         userId: userId,
         email: email,
@@ -154,6 +173,9 @@ class SessionStore {
       await sp.setString(ReporterSession._kUserId, userId);
       await sp.setString(ReporterSession._kEmail, email);
       await sp.setString(ReporterSession._kToken, token);
+      if (refresh != null) {
+        await sp.setString(ReporterSession._kRefresh, refresh);
+      }
       await sp.setString(ReporterSession._kName, fullName);
       await sp.setString(ReporterSession._kPhone, phone);
       await sp.setString(ReporterSession._kRole, roleCode);
@@ -164,6 +186,57 @@ class SessionStore {
     }
   }
 
+  static Future<bool> ensureFresh({bool force = false}) {
+    if (_current == null) return Future.value(false);
+    if (!force && !JwtRefresh.isExpiring(_token)) return Future.value(true);
+    return _inflight ??= _renew().whenComplete(() => _inflight = null);
+  }
+
+  static Future<bool> _renew() async {
+    final rt = _refreshToken;
+    if (rt == null || rt.isEmpty) {
+      if (JwtRefresh.isExpiring(_token, within: Duration.zero)) {
+        await logout();
+        return false;
+      }
+      return true;
+    }
+    final r = await JwtRefresh.refresh(
+      supabaseUrl: ReporterConfig.supabaseUrl,
+      anonKey: ReporterConfig.supabaseAnonKey,
+      refreshToken: rt,
+    );
+    if (r.outcome == JwtRefreshOutcome.ok && r.tokens != null) {
+      final t = r.tokens!;
+      _token = t.accessToken;
+      _refreshToken = t.refreshToken;
+      final c = _current;
+      if (c != null) {
+        _current = ReporterSession(
+          userId: c.userId,
+          email: c.email,
+          token: t.accessToken,
+          name: c.name,
+          phone: c.phone,
+          roleCode: c.roleCode,
+          verified: c.verified,
+          desk: c.desk,
+        );
+      }
+      try {
+        final sp = await SharedPreferences.getInstance();
+        await sp.setString(ReporterSession._kToken, t.accessToken);
+        await sp.setString(ReporterSession._kRefresh, t.refreshToken);
+      } catch (_) {}
+      return true;
+    }
+    if (r.outcome == JwtRefreshOutcome.rejected) {
+      await logout();
+      return false;
+    }
+    return !JwtRefresh.isExpiring(_token, within: Duration.zero);
+  }
+
   static Future<void> clear() => logout();
 
   static Future<void> logout() async {
@@ -171,6 +244,7 @@ class SessionStore {
     _token = null;
     _email = null;
     _userId = null;
+    _refreshToken = null;
     try {
       final sp = await SharedPreferences.getInstance();
       await sp.remove(ReporterSession._kUserId);
@@ -181,6 +255,7 @@ class SessionStore {
       await sp.remove(ReporterSession._kRole);
       await sp.remove(ReporterSession._kVerified);
       await sp.remove(ReporterSession._kDesk);
+      await sp.remove(ReporterSession._kRefresh);
     } catch (_) {}
   }
 }
