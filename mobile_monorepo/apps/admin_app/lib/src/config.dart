@@ -27,6 +27,7 @@ class AdminConfig {
   static const String sessionKey = 'bv_admin_session';
   static const String emailKey = 'bv_admin_email';
   static const String tokenKey = 'bv_admin_token';
+  static const String refreshKey = 'bv_admin_refresh';
 
   static String trimBase(String b) =>
       b.endsWith('/') ? b.substring(0, b.length - 1) : b;
