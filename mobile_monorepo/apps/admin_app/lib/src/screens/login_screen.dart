@@ -25,13 +25,16 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
 
-    final ok = await AdminSession.login(_email.text.trim(), _password.text);
+    final err = await AdminSession.loginWithReason(
+      _email.text.trim(),
+      _password.text,
+    );
 
     if (!mounted) return;
     setState(() => _loading = false);
 
-    if (!ok) {
-      setState(() => _error = 'ভুল ইমেইল/পাসওয়ার্ড বা অনুমতি নেই');
+    if (err != null) {
+      setState(() => _error = err);
       return;
     }
 
