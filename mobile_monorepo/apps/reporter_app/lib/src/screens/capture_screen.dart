@@ -1,10 +1,6 @@
 /// Capture screen — top 60% viewfinder (with rule-of-thirds grid overlay),
 /// bottom 40% controls: PHOTO|VIDEO|AUDIO|TEXT toggle, big red record button,
 /// auto location + timestamp tag, AI helper buttons (transcribe / summary).
-///
-/// The viewfinder area is a styled placeholder until the `camera` plugin is
-/// wired (CaptureService.capture documents the exact production swap); the
-/// rest of the UI is real and functional.
 library;
 
 import 'package:flutter/material.dart';
@@ -49,22 +45,26 @@ class _CaptureScreenState extends State<CaptureScreen> {
       setState(() => _recording = false);
       return;
     }
-    // Real flow: start camera/mic recording via CaptureService. Until the
-    // native plugin is present this marks the UI state and captures a stub.
     final result = await CaptureService.instance.capture(_mode);
+    if (_mode == CaptureMode.photo && result.filePath == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(result.label)));
+      }
+      return;
+    }
     setState(() {
       _recording = _mode != CaptureMode.photo && _mode != CaptureMode.text;
       _lastCapture = result;
     });
     if (_mode == CaptureMode.photo || _mode == CaptureMode.text) {
-      // Photo/text are single-shot: jump straight into the draft with a stub
-      // media path so the reporter can type the story.
       if (mounted) {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => DraftScreen(
               prefillMode: _mode,
-              prefillMediaLabel: result.label,
+              prefillMediaPath: result.filePath,
             ),
           ),
         );
@@ -139,7 +139,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       ),
       body: Column(
         children: [
-          // ---- Top 60%: viewfinder + grid overlay ----
           Expanded(
             flex: 3,
             child: Container(
@@ -147,7 +146,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
               color: const Color(0xFF0A0E14),
               child: Stack(
                 children: [
-                  // Placeholder viewfinder. Production: CameraPreview widget.
                   Positioned.fill(
                     child: Center(
                       child: Icon(
@@ -163,9 +161,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       ),
                     ),
                   ),
-                  // Rule-of-thirds grid
                   const _GridOverlay(),
-                  // Recording / LIVE indicator
                   if (_recording)
                     Positioned(
                       top: 16,
@@ -179,12 +175,12 @@ class _CaptureScreenState extends State<CaptureScreen> {
                           color: Colors.red.shade700,
                           borderRadius: BorderRadius.circular(20),
                         ),
-                        child: Row(
+                        child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(Icons.circle, size: 10, color: Colors.white),
-                            const SizedBox(width: 6),
-                            const Text(
+                            SizedBox(width: 6),
+                            Text(
                               'REC',
                               style: TextStyle(
                                 color: Colors.white,
@@ -196,7 +192,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         ),
                       ),
                     ),
-                  // Mode chip top-right
                   Positioned(
                     top: 16,
                     right: 16,
@@ -221,7 +216,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       ),
                     ),
                   ),
-                  // Location + timestamp bottom-left of the viewfinder
                   Positioned(
                     left: 14,
                     right: 14,
@@ -240,7 +234,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         const SizedBox(height: 4),
                         Row(
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.schedule,
                               size: 13,
                               color: Colors.white70,
@@ -262,7 +256,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
               ),
             ),
           ),
-          // ---- Bottom 40%: mode toggle + record + AI ----
           Expanded(
             flex: 2,
             child: Container(
@@ -270,13 +263,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
               child: Column(
                 children: [
-                  // Media-type segmented toggle
                   _ModeToggle(
                     value: _mode,
                     onChanged: (m) => setState(() => _mode = m),
                   ),
                   const SizedBox(height: 12),
-                  // Location pill + record row
                   Row(
                     children: [
                       Expanded(
@@ -305,7 +296,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
                           ],
                         ),
                       ),
-                      // Big record button
                       GestureDetector(
                         onTap: _toggleRecord,
                         child: Container(
@@ -368,7 +358,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  // AI row
                   Row(
                     children: [
                       Expanded(
@@ -425,25 +414,25 @@ class _GridOverlay extends StatelessWidget {
       child: Column(
         children: [
           const Spacer(),
-          Row(
+          const Row(
             children: [
-              const Spacer(),
+              Spacer(),
               Expanded(child: Divider(color: Colors.white24, height: 1)),
-              const Spacer(),
+              Spacer(),
               Expanded(child: Divider(color: Colors.white24, height: 1)),
-              const Spacer(),
+              Spacer(),
             ],
           ),
           const Spacer(),
           Container(color: Colors.white12, height: 1),
           const Spacer(),
-          Row(
+          const Row(
             children: [
-              const Spacer(),
+              Spacer(),
               Expanded(child: Divider(color: Colors.white24, height: 1)),
-              const Spacer(),
+              Spacer(),
               Expanded(child: Divider(color: Colors.white24, height: 1)),
-              const Spacer(),
+              Spacer(),
             ],
           ),
           const Spacer(),
@@ -503,9 +492,8 @@ class _ModeToggle extends StatelessWidget {
                     Text(
                       m.label,
                       style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.6,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
                         color: selected
                             ? kBrandRed
                             : Theme.of(context).colorScheme.onSurfaceVariant,
