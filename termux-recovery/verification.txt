@@ -1,0 +1,22 @@
+test_aab_format (test_audit.AuditTests.test_aab_format) ... ok
+test_api_is_get_paginated (test_audit.AuditTests.test_api_is_get_paginated) ... ok
+test_apk_format_only_not_signature (test_audit.AuditTests.test_apk_format_only_not_signature) ... ok
+test_archive_without_manifest (test_audit.AuditTests.test_archive_without_manifest) ... ok
+test_backend_mocked_integration (test_audit.AuditTests.test_backend_mocked_integration) ... ok
+test_backend_sql_readonly (test_audit.AuditTests.test_backend_sql_readonly) ... ok
+test_bad_archive (test_audit.AuditTests.test_bad_archive) ... ok
+test_github_mocked_failed_run_and_empty_artifacts (test_audit.AuditTests.test_github_mocked_failed_run_and_empty_artifacts) ... ok
+test_inventory_hash_and_duplicates (test_audit.AuditTests.test_inventory_hash_and_duplicates) ... ok
+test_matching_versions_not_schema_proof (test_audit.AuditTests.test_matching_versions_not_schema_proof) ... ok
+test_missing_directory (test_audit.AuditTests.test_missing_directory) ... ok
+test_no_shell_execution (test_audit.AuditTests.test_no_shell_execution) ... ok
+test_nonstandard_file (test_audit.AuditTests.test_nonstandard_file) ... ok
+test_private_unique_evidence (test_audit.AuditTests.test_private_unique_evidence) ... ok
+test_reject_weak_tls (test_audit.AuditTests.test_reject_weak_tls) ... ok
+test_symlink_rejected (test_audit.AuditTests.test_symlink_rejected) ... ok
+test_version_differences (test_audit.AuditTests.test_version_differences) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.007s
+
+OK

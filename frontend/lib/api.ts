@@ -3,6 +3,7 @@ import type { LiveEntry } from '../components/live-blog';
 import type { VideoItem } from '../components/video-hub';
 import { createClient } from '@supabase/supabase-js';
 import type { Locale } from './i18n';
+import { searchPublishedArticles } from './supabase/published-articles';
 
 /**
  * Banglar Voice — typed API client.
@@ -87,7 +88,18 @@ function timeAgoBn(iso: string | null | undefined): string {
 
 async function safeFetch<T>(url: string, timeoutMs = 4000, empty: T): Promise<T> {
   try {
-    const r = await fetch(url, {
+    // Server Components cannot fetch a relative URL: resolve same-origin API
+    // requests against the current Vercel deployment before calling fetch().
+    const requestUrl =
+      typeof window === 'undefined' && url.startsWith('/')
+        ? new URL(
+            url,
+            process.env.VERCEL_URL
+              ? `https://${process.env.VERCEL_URL}`
+              : process.env.NEXT_PUBLIC_SITE_URL || 'https://www.banglarvoice24news.com',
+          ).toString()
+        : url;
+    const r = await fetch(requestUrl, {
       next: { revalidate: 60 },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -266,6 +278,39 @@ export const api = {
     };
   },
 
+  async searchArticles(options: {
+    query?: string;
+    from?: string;
+    to?: string;
+    category?: string;
+    page?: number;
+    pageSize?: number;
+  }, locale: Locale = 'bn'): Promise<ArticleResponse & { total: number; page: number; pageSize: number }> {
+    if (supabase) {
+      const result = await searchPublishedArticles(options, supabase);
+      return {
+        items: (result.items as SupabaseArticle[])
+          .map(mapArticle)
+          .filter((item): item is FeedArticle => item !== null),
+        total: result.total,
+        page: result.page,
+        pageSize: result.pageSize,
+      };
+    }
+
+    // Keep a graceful degraded mode for local previews without Supabase.
+    const fallback = await this.articles(Math.max(30, options.pageSize || 12), locale);
+    const needle = (options.query || '').trim().toLowerCase();
+    const items = needle
+      ? fallback.items.filter((item) =>
+          [item.title_bn, item.title_en, item.dek_bn, item.dek_en, item.category, item.source_name]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(needle)),
+        )
+      : fallback.items;
+    return { items, total: items.length, page: 1, pageSize: items.length };
+  },
+
   async article(slug: string): Promise<Record<string, unknown>> {
     if (!supabase) {
       return {};
@@ -302,36 +347,16 @@ export const api = {
   },
 
   async videos(): Promise<VideosResponse> {
-    if (!supabase) return { videos: [] };
-    try {
-      const { data, error } = await supabase
-        .from('videos')
-        .select('id, title_bn, title_en, description_bn, category_key, thumbnail_url, video_url, embed_url, youtube_id, duration_sec, is_live, view_count, published_at')
-        .in('status', ['published', 'live'])
-        .order('is_live', { ascending: false })
-        .order('published_at', { ascending: false })
-        .limit(20);
-      if (error) throw error;
-      return {
-        videos: (data || []).map((v) => ({
-          id: v.id,
-          title_bn: v.title_bn,
-          title_en: v.title_en || undefined,
-          description: v.description_bn || '',
-          category: v.category_key || '',
-          thumbnail_url: v.thumbnail_url || null,
-          video_url: v.video_url || undefined,
-          embed_url: v.embed_url || null,
-          youtube_id: v.youtube_id || undefined,
-          duration_sec: typeof v.duration_sec === 'number' ? v.duration_sec : 0,
-          is_live: Boolean(v.is_live),
-          view_count: typeof v.view_count === 'number' ? v.view_count : 0,
-          published_at: v.published_at || undefined,
-        })),
-      };
-    } catch (e) {
-      console.warn('[api.videos] Supabase failed:', e);
-      return { videos: [] };
-    }
+    return safeFetch<VideosResponse>('/api/public/videos', 8000, { videos: [] });
+  },
+
+  async videoForArticle(articleId: string): Promise<VideoItem | null> {
+    if (!UUID_RE.test(articleId)) return null;
+    const result = await safeFetch<{ video: VideoItem | null }>(
+      `/api/public/videos?article_id=${encodeURIComponent(articleId)}`,
+      8000,
+      { video: null },
+    );
+    return result.video || null;
   },
 };

@@ -81,3 +81,15 @@ Railway-তে:
 ## টেস্ট
 
     npx vitest run
+
+
+## ভিডিও ডিস্ট্রিবিউশন Queue (Facebook / YouTube)
+
+- Queue consumer: `src/agents/video-distribution.ts`; worker process প্রতি ৬০ সেকেন্ডে সর্বোচ্চ ২টি approved job claim করে।
+- কেবল `video_generation_jobs.status = publishing` approval state থেকে তৈরি queue job process হয়।
+- Facebook Page native video upload: Graph API `/{page-id}/videos`; public HTTPS direct video file URL প্রয়োজন।
+- YouTube upload: OAuth refresh token, configured channel identity verification, resumable upload; approved job public publish করে।
+- Credentials Supabase Vault / `api_vault` থেকে runtime-এ resolve হয়; source code বা logs-এ secret রাখা হয় না।
+- `VIDEO_DISTRIBUTION_WORKER_ENABLED=true` এবং DB flag `app.video_distribution_v1=true` দুটোই প্রয়োজন।
+- GitHub Actions workflow `.github/workflows/video-distribution.yml` প্রতি ৫ মিনিটে one-shot consumer চালায়; Repository Actions secrets `SUPABASE_URL` ও `SUPABASE_SERVICE_ROLE_KEY` লাগবে।
+- Existing YouTube watch/embed URLs direct media file নয়; worker কেবল verified `video/*` direct file URL গ্রহণ করে। Existing 11 YouTube catalogue rows পুনরায় upload করবে না।

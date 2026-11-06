@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { callAiGateway } from '@/lib/ai-gateway'
 import { fetchReadiness } from '@/lib/social-platforms'
+import { sideEffectBudgetMs } from '@/lib/newsroom-time-budget'
 import {
   FEED_403_DISABLE_THRESHOLD,
   PIPELINE_INTERVAL_MINUTES,
@@ -1414,7 +1415,7 @@ async function runCronTrigger(request: Request) {
       ),
     )
     const selectedSources = rankSourcesForRun(
-      dueSources.length > 0 ? dueSources : ((sources ?? []) as Source[]),
+      dueSources,
       MAX_SOURCES_PER_RUN,
     )
     await runPool(selectedSources, SOURCE_FETCH_CONCURRENCY, async (source) => {
@@ -2113,22 +2114,31 @@ async function runCronTrigger(request: Request) {
   let socialDispatched = 0
   if (stats.ingested > 0) {
     try {
-      const ingestKey = await vaultSecret('NEWSROOM_INGEST_KEY')
-      const cronSecret = await vaultSecret('CRON_SECRET')
-      const token = ingestKey || cronSecret
-      if (token) {
-        const origin = new URL(request.url).origin
-        const dispatch = await fetch(`${origin}/api/social/dispatch`, {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/json',
-          },
-          body: '{}',
-          cache: 'no-store',
+      const dispatchTimeoutMs = sideEffectBudgetMs(deadline)
+      if (dispatchTimeoutMs === null) {
+        console.warn('[newsroom] social dispatch deferred; request budget exhausted', {
+          run_id: lock.runId,
+          remaining_ms: Math.max(0, remainingUntilDeadline(deadline)),
         })
-        const payload = await dispatch.json().catch(() => ({})) as { processed?: number }
-        socialDispatched = Number(payload.processed || 0)
+      } else {
+        const ingestKey = await vaultSecret('NEWSROOM_INGEST_KEY')
+        const cronSecret = await vaultSecret('CRON_SECRET')
+        const token = ingestKey || cronSecret
+        if (token) {
+          const origin = new URL(request.url).origin
+          const dispatch = await fetch(`${origin}/api/social/dispatch`, {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${token}`,
+              'content-type': 'application/json',
+            },
+            body: '{}',
+            cache: 'no-store',
+            signal: AbortSignal.timeout(dispatchTimeoutMs),
+          })
+          const payload = await dispatch.json().catch(() => ({})) as { processed?: number }
+          socialDispatched = Number(payload.processed || 0)
+        }
       }
     } catch (error) {
       console.error('[newsroom] social dispatch after publish failed', {

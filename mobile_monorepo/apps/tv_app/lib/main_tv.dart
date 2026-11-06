@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:bv_shared/bv_shared.dart';
 import 'package:supabase_core/supabase_core.dart';
 
@@ -32,6 +33,11 @@ class BvTvApp extends StatelessWidget {
           title: localeNotifier.t('nav_live'),
           debugShowCheckedModeBanner: false,
           locale: Locale(localeCode),
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           supportedLocales: const [Locale('bn'), Locale('en')],
           theme: ThemeData(
             colorSchemeSeed: const Color(0xFFC41E1E),
