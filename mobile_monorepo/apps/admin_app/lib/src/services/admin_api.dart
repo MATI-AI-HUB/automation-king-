@@ -24,11 +24,24 @@ class AdminApi {
     };
   }
 
+  /// Runs [call] with a valid access token: renews it first when it is about
+  /// to expire, and retries once if the server still answers 401.
+  Future<http.Response> _send(Future<http.Response> Function() call) async {
+    await AdminSession.ensureFresh();
+    var res = await call();
+    if (res.statusCode == 401 && await AdminSession.ensureFresh(force: true)) {
+      res = await call();
+    }
+    return res;
+  }
+
   Future<DashboardStats> fetchStats() async {
     try {
-      final res = await _client
-          .get(AdminConfig.uri(AdminConfig.statsPath), headers: _headers)
-          .timeout(_timeout);
+      final res = await _send(
+        () => _client
+            .get(AdminConfig.uri(AdminConfig.statsPath), headers: _headers)
+            .timeout(_timeout),
+      );
       if (res.statusCode != 200) return DashboardStats.empty;
       return DashboardStats.fromJson(
         jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>,
@@ -40,9 +53,11 @@ class AdminApi {
 
   Future<List<PendingArticle>> fetchPending() async {
     try {
-      final res = await _client
-          .get(AdminConfig.uri(AdminConfig.pendingPath), headers: _headers)
-          .timeout(_timeout);
+      final res = await _send(
+        () => _client
+            .get(AdminConfig.uri(AdminConfig.pendingPath), headers: _headers)
+            .timeout(_timeout),
+      );
       if (res.statusCode != 200) return [];
       final json = jsonDecode(utf8.decode(res.bodyBytes));
       final items = json is Map ? json['items'] : json;
@@ -58,9 +73,11 @@ class AdminApi {
 
   Future<List<Reporter>> fetchReporters() async {
     try {
-      final res = await _client
-          .get(AdminConfig.uri(AdminConfig.reportersPath), headers: _headers)
-          .timeout(_timeout);
+      final res = await _send(
+        () => _client
+            .get(AdminConfig.uri(AdminConfig.reportersPath), headers: _headers)
+            .timeout(_timeout),
+      );
       if (res.statusCode != 200) return [];
       final json = jsonDecode(utf8.decode(res.bodyBytes));
       final items = json is Map ? json['reporters'] : json;
@@ -88,13 +105,15 @@ class AdminApi {
 
   Future<bool> _postJson(String path, Map<String, dynamic> body) async {
     try {
-      final res = await _client
-          .post(
-            AdminConfig.uri(path),
-            headers: _headers,
-            body: jsonEncode(body),
-          )
-          .timeout(_timeout);
+      final res = await _send(
+        () => _client
+            .post(
+              AdminConfig.uri(path),
+              headers: _headers,
+              body: jsonEncode(body),
+            )
+            .timeout(_timeout),
+      );
       return res.statusCode == 200 || res.statusCode == 201;
     } catch (_) {
       return false;
