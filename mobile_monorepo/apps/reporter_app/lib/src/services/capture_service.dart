@@ -6,6 +6,11 @@
 /// Until then they return graceful defaults (no crash, honest message).
 library;
 
+import 'dart:io' show File;
+
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+
 import '../models.dart';
 
 class CaptureResult {
@@ -26,10 +31,7 @@ class CaptureService {
   Future<CaptureResult> capture(CaptureMode mode) async {
     switch (mode) {
       case CaptureMode.photo:
-        return const CaptureResult(
-          label: 'ছবি তোলা হবে (ক্যামেরা প্লাগইন লাগবে)',
-          mode: CaptureMode.photo,
-        );
+        return _takePhoto();
       case CaptureMode.video:
         return const CaptureResult(
           label: 'ভিডিও রেকর্ড (ক্যামেরা প্লাগইন লাগবে)',
@@ -45,6 +47,44 @@ class CaptureService {
           label: 'টেক্সট নোট — সরাসরি লিখুন',
           mode: CaptureMode.text,
         );
+    }
+  }
+
+  /// Opens the camera and keeps a copy of the photo in the app folder, so the
+  /// file is still there when the offline queue sends it later.
+  Future<CaptureResult> _takePhoto() async {
+    try {
+      final shot = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 80,
+        maxWidth: 1920,
+      );
+      if (shot == null) {
+        return const CaptureResult(
+          label: 'ছবি তোলা বাতিল হয়েছে',
+          mode: CaptureMode.photo,
+        );
+      }
+      var path = shot.path;
+      try {
+        final dir = await getApplicationDocumentsDirectory();
+        final dest =
+            '${dir.path}/report_${DateTime.now().microsecondsSinceEpoch}.jpg';
+        await File(shot.path).copy(dest);
+        path = dest;
+      } catch (_) {
+        // keep the picker's temporary file
+      }
+      return CaptureResult(
+        filePath: path,
+        label: 'ছবি তোলা হয়েছে',
+        mode: CaptureMode.photo,
+      );
+    } catch (e) {
+      return CaptureResult(
+        label: 'ক্যামেরা খোলা যায়নি: $e',
+        mode: CaptureMode.photo,
+      );
     }
   }
 
