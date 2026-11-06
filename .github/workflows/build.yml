@@ -27,15 +27,15 @@ jobs:
           cache: true
           
       - name: Install dependencies
-        working-directory: ./apps/${{ matrix.app }}
+        working-directory: ./mobile_monorepo/apps/${{ matrix.app }}
         run: flutter pub get
         
       - name: Build APK
-        working-directory: ./apps/${{ matrix.app }}
+        working-directory: ./mobile_monorepo/apps/${{ matrix.app }}
         run: flutter build apk --release --split-per-abi
         
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.app }}-apks
-          path: apps/${{ matrix.app }}/build/app/outputs/flutter-apk/*.apk
+          path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/flutter-apk/*.apk
