@@ -113,7 +113,7 @@ async function getVideo(client: SupabaseClient, job: QueueJob): Promise<{ video:
     !objectPath.split("/")[1].startsWith(generation.id + "-") ||
     !objectPath.split("/")[1].endsWith(".mp4") ||
     objectPath.split("/").some((part: string) => !part || part === "." || part === "..")
-  ) {{
+  ) {
     throw new Error("APPROVED_VIDEO_RENDER_STORAGE_PATH_INVALID");
   }
 
