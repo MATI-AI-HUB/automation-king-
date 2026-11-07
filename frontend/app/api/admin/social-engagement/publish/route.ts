@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
+import { createServerClient } from '@supabase/ssr'
+import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 
 export const runtime = 'nodejs'
@@ -12,13 +14,20 @@ function admin() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
-async function actor(request: Request, supabase: ReturnType<typeof admin>) {
-  const auth = request.headers.get('authorization') || ''
-  if (!auth.startsWith('Bearer ')) return null
-  const { data } = await supabase.auth.getUser(auth.slice(7))
+async function actor(_request: Request, _supabase: ReturnType<typeof admin>) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!url || !anonKey) return null
+  const cookieStore = await cookies()
+  const sessionClient = createServerClient(url, anonKey, {
+    cookies: {
+      getAll() { return cookieStore.getAll() },
+      setAll() { /* Middleware owns session cookie refresh. */ },
+    },
+  })
+  const { data } = await sessionClient.auth.getUser()
   return data.user?.id || null
 }
-
 async function vaultSecret(supabase: ReturnType<typeof admin>, name: string) {
   const { data: row } = await supabase.from('api_vault').select('key_encrypted')
     .eq('service_name', name).eq('environment', 'prod').eq('is_active', true).maybeSingle()
