@@ -1,0 +1,36 @@
+name: Video factory tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/video-factory/**"
+      - "media-library/**"
+      - "tests/video-factory/**"
+      - ".github/workflows/video-factory-tests.yml"
+  push:
+    branches:
+      - "feat/video-factory-render-qc-2026-11-07"
+    paths:
+      - "scripts/video-factory/**"
+      - "media-library/**"
+      - "tests/video-factory/**"
+      - ".github/workflows/video-factory-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  manifest-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run manifest validation tests
+        run: node --test tests/video-factory/manifest.test.mjs
+      - name: Check shell syntax
+        run: bash -n scripts/video-factory/render.sh scripts/video-factory/qc.sh
+      - name: Check validator syntax
+        run: node --check scripts/video-factory/validate-media-manifest.mjs
