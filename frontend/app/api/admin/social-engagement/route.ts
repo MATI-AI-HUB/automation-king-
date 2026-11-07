@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
+import { createServerClient } from '@supabase/ssr'
+import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 
 export const runtime = 'nodejs'
@@ -11,19 +13,20 @@ function admin() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
-async function actor(request: Request, supabase: ReturnType<typeof admin>) {
-  const auth = request.headers.get('authorization') || ''
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null
-  if (token) {
-    const { data } = await supabase.auth.getUser(token)
-    if (data.user) return data.user.id
-  }
-  // Middleware has already verified the cookie session and allowed newsroom roles.
-  // The request actor is resolved from the trusted middleware-injected header only
-  // if the deployment config explicitly supplies it; otherwise require bearer auth.
-  return null
+async function actor(_request: Request, _supabase: ReturnType<typeof admin>) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!url || !anonKey) return null
+  const cookieStore = await cookies()
+  const sessionClient = createServerClient(url, anonKey, {
+    cookies: {
+      getAll() { return cookieStore.getAll() },
+      setAll() { /* Middleware owns session cookie refresh. */ },
+    },
+  })
+  const { data } = await sessionClient.auth.getUser()
+  return data.user?.id || null
 }
-
 const targetUrl = (value: unknown) =>
   typeof value === 'string' && /^https:\/\/(www\.)?facebook\.com\//i.test(value) && value.length <= 2048
 
