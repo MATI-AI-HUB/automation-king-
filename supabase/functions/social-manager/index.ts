@@ -70,3 +70,9 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   return POST(request)
 }
+
+
+Deno.serve(async (req: Request) => {
+  if (req.method !== "POST") return NextResponse.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+  return POST(req);
+});
