@@ -405,3 +405,9 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ ok: true, processed: results.length, ready: ready.length, results });
 }
+
+
+Deno.serve(async (req: Request) => {
+  if (req.method !== "POST") return NextResponse.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+  return POST(req);
+});
