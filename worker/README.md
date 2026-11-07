@@ -85,11 +85,14 @@ Railway-তে:
 
 ## ভিডিও ডিস্ট্রিবিউশন Queue (Facebook / YouTube)
 
-- Queue consumer: `src/agents/video-distribution.ts`; worker process প্রতি ৬০ সেকেন্ডে সর্বোচ্চ ২টি approved job claim করে।
-- কেবল `video_generation_jobs.status = publishing` approval state থেকে তৈরি queue job process হয়।
-- Facebook Page native video upload: Graph API `/{page-id}/videos`; public HTTPS direct video file URL প্রয়োজন।
-- YouTube upload: OAuth refresh token, configured channel identity verification, resumable upload; approved job public publish করে।
-- Credentials Supabase Vault / `api_vault` থেকে runtime-এ resolve হয়; source code বা logs-এ secret রাখা হয় না।
-- `VIDEO_DISTRIBUTION_WORKER_ENABLED=true` এবং DB flag `app.video_distribution_v1=true` দুটোই প্রয়োজন।
-- GitHub Actions workflow `.github/workflows/video-distribution.yml` প্রতি ৫ মিনিটে one-shot consumer চালায়; Repository Actions secrets `SUPABASE_URL` ও `SUPABASE_SERVICE_ROLE_KEY` লাগবে।
-- Existing YouTube watch/embed URLs direct media file নয়; worker কেবল verified `video/*` direct file URL গ্রহণ করে। Existing 11 YouTube catalogue rows পুনরায় upload করবে না।
+- Queue consumer: `src/agents/video-distribution.ts`; scheduled GitHub Actions workflow `.github/workflows/video-distribution.yml` প্রতি ৫ মিনিটে সর্বোচ্চ ২টি queue job process করে এবং `workflow_dispatch`-ও সমর্থন করে।
+- Workflow চালাতে repository Actions secrets `SUPABASE_URL` এবং `SUPABASE_SERVICE_ROLE_KEY` আবশ্যক। এগুলো না থাকলে workflow স্পষ্টভাবে fail করবে; কোনো secret log করা হয় না।
+- `private.video_distribution_config.enabled` হলো database feature flag। Production project-এ বর্তমান read-only inspection-এ এটি enabled পাওয়া গেছে। Worker-এর `VIDEO_DISTRIBUTION_WORKER_ENABLED=true` workflow নিজে সেট করে।
+- Editorial approval RPC verified render asset নিশ্চিত করে, website video-কে `published` করে, generation job-কে `publishing` করে এবং enabled + identity-verified Facebook/YouTube account-এ transaction-এর মধ্যে idempotent queue rows তৈরি করে।
+- Platform identity `social_platforms.names_verified=true` না হলে সেই platform queue-তে যায় না। Facebook production snapshot-এ enabled/verified; YouTube enabled হলেও identity এখনও unverified, তাই YouTube publishing gated থাকে।
+- Render assets private `reels` bucket-এ থাকে। Worker approval-এর সময় সংরক্ষিত পুরোনো signed URL ব্যবহার করে না; প্রতি delivery attempt-এ `render_path` থেকে নতুন ১ ঘণ্টার signed URL তৈরি করে।
+- Facebook Page native video upload: Graph API `/{page-id}/videos`; YouTube upload: OAuth refresh token + configured channel identity verification + resumable upload।
+- Credentials Supabase `api_vault` থেকে runtime-এ resolve হয়; source code বা logs-এ secret রাখা হয় না।
+- Existing YouTube watch/embed URLs direct media file নয়; worker কেবল verified private Storage render object-কে upload source হিসেবে নেয়। Existing catalogue videos স্বয়ংক্রিয়ভাবে পুনরায় upload করা হয় না।
+
+**Release gate:** workflow file main branch-এ merge এবং Actions secrets যাচাই না হওয়া পর্যন্ত worker scheduling কার্যকর বলে গণ্য করা যাবে না। Queue row `succeeded`, provider video ID এবং provider URL না পাওয়া পর্যন্ত social publishing PASS নয়।
