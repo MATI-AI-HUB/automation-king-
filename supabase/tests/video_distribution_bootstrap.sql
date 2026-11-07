@@ -97,6 +97,7 @@ create table public.video_generation_assets (
   kind text not null,
   provider text not null,
   external_id text,
+  license text,
   metadata jsonb not null default '{}'::jsonb
 );
 
