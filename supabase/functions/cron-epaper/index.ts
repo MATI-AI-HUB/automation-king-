@@ -1,4 +1,4 @@
-const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => Deno.env.get(String(key)) ?? "" }) } as { env: Record<string,string> };
+const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => (Deno.env.get(String(key)) || (String(key) === "SUPABASE_URL" || String(key) === "NEXT_PUBLIC_SUPABASE_URL" ? "https://fqqdpngmftoddffvdukn.supabase.co" : "")) }) } as { env: Record<string,string> };
 const NextResponse = { json: (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...(init.headers || {}) } }) };
 
 
