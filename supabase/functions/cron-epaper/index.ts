@@ -17,13 +17,8 @@ function admin() {
 
 async function authorized(request: Request): Promise<boolean> {
   const client = admin();
-  const { data: row } = await client
-    .from('api_vault')
-    .select('key_encrypted')
-    .eq('service_name', 'NEWSROOM_INGEST_KEY')
-    .eq('environment', 'prod')
-    .eq('is_active', true)
-    .maybeSingle();
+  const { data: row } = await client.from('api_vault').select('key_encrypted')
+    .eq('service_name', 'NEWSROOM_INGEST_KEY').eq('environment', 'prod').eq('is_active', true).maybeSingle();
   if (!row?.key_encrypted) return false;
   const { data: secret } = await client.rpc('decrypt_vault_secret', { p_secret_id: row.key_encrypted });
   if (typeof secret !== 'string' || !secret) return false;
