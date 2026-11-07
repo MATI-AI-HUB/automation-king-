@@ -66,6 +66,11 @@ export async function POST(request: Request) {
   if (dailyError) return NextResponse.json({ error: 'daily_limit_check_unavailable' }, { status: 503 })
   if ((dailyCount || 0) >= 5) return NextResponse.json({ error: 'daily_comment_limit_reached' }, { status: 429 })
 
+  const { data: claimed, error: claimError } = await supabase.from('social_engagement_drafts')
+    .update({ status: 'publishing', updated_at: new Date().toISOString() })
+    .eq('id', draft.id).eq('status', 'publishing').select('id').maybeSingle()
+  if (claimError || !claimed) return NextResponse.json({ error: 'draft_already_claimed_or_not_approved' }, { status: 409 })
+
   const token = await vaultSecret(supabase, 'SOCIAL_FACEBOOK_PAGE_TOKEN')
   if (!token) return NextResponse.json({ error: 'facebook_page_token_unavailable' }, { status: 503 })
 
@@ -88,7 +93,7 @@ export async function POST(request: Request) {
     status: 'published', provider_comment_id: result.id, published_by: userId,
     published_at: new Date().toISOString(), error_code: null, error_message: null,
     updated_at: new Date().toISOString(),
-  }).eq('id', draft.id).eq('status', 'approved').select('id,status,published_at,provider_comment_id').maybeSingle()
+  }).eq('id', draft.id).eq('status', 'publishing').select('id,status,published_at,provider_comment_id').maybeSingle()
   if (updateError || !updated) return NextResponse.json({ error: 'provider_posted_but_audit_update_failed', provider_comment_id: result.id }, { status: 502 })
   return NextResponse.json({ ok: true, item: updated })
 }
