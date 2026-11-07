@@ -18,7 +18,7 @@ create type public.app_role as enum (
   'admin','chief_editor','desk_editor','staff_reporter'
 );
 
-create table auth.users (
+create table if not exists auth.users (
   id uuid primary key,
   aud text,
   role text,
