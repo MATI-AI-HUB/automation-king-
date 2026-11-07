@@ -73,26 +73,57 @@ async function getVideo(client: SupabaseClient, job: QueueJob): Promise<{ video:
   if (video.status !== "published") throw new Error("VIDEO_NOT_EDITORIALLY_PUBLISHED");
 
   let mediaUrl = "";
-    const { data: generation } = await client.from("video_generation_jobs")
-      .select("id,status,caption_bn")
-      .eq("video_id", job.video_id)
-      .eq("status", "publishing")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (generation?.id) {
-      const { data: asset } = await client.from("video_generation_assets")
-        .select("url")
-        .eq("job_id", generation.id)
-        .eq("kind", "render")
-        .not("url", "is", null)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      mediaUrl = typeof asset?.url === "string" ? asset.url : "";
-    }
-  if (!mediaUrl && typeof video.video_url === "string") mediaUrl = video.video_url;
-  if (!mediaUrl || !isSafePublicMediaUrl(mediaUrl)) throw new Error("APPROVED_VIDEO_HAS_NO_SAFE_HTTPS_MEDIA_URL");
+  const { data: generation, error: generationError } = await client.from("video_generation_jobs")
+    .select("id,status,caption_bn,article_id,render_path")
+    .eq("video_id", job.video_id)
+    .eq("status", "publishing")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (generationError) throw new Error("VIDEO_GENERATION_RECORD_LOOKUP_FAILED");
+  if (!generation?.id || !generation.article_id) throw new Error("APPROVED_VIDEO_GENERATION_JOB_NOT_FOUND");
+
+  const { data: asset, error: assetError } = await client.from("video_generation_assets")
+    .select("external_id,metadata")
+    .eq("job_id", generation.id)
+    .eq("kind", "render")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (assetError) throw new Error("VIDEO_RENDER_ASSET_LOOKUP_FAILED");
+
+  const metadata = asset?.metadata && typeof asset.metadata === "object"
+    ? asset.metadata as Record<string, unknown>
+    : {};
+  const assetPath = typeof metadata.path === "string"
+    ? metadata.path
+    : typeof asset?.external_id === "string" ? asset.external_id : "";
+  const objectPath = typeof generation.render_path === "string" && generation.render_path
+    ? generation.render_path
+    : assetPath;
+  const bucket = typeof metadata.bucket === "string" ? metadata.bucket : "reels";
+
+  if (
+    bucket !== "reels" ||
+    !objectPath ||
+    objectPath !== assetPath ||
+    !objectPath.startsWith(`${generation.article_id}/`) ||
+    objectPath.includes("\\\\") ||
+    objectPath.split("/").some((part: string) => !part || part === "." || part === "..")
+  ) {
+    throw new Error("APPROVED_VIDEO_RENDER_STORAGE_PATH_INVALID");
+  }
+
+  // Never reuse the 24-hour signed URL persisted at render time: it may have
+  // expired while waiting for editorial review. Mint a fresh short-lived URL
+  // from the trusted private Storage object for each delivery attempt.
+  const { data: signed, error: signedError } = await client.storage
+    .from("reels")
+    .createSignedUrl(objectPath, 60 * 60);
+  if (signedError || !signed?.signedUrl) throw new Error("APPROVED_VIDEO_FRESH_SIGNED_URL_FAILED");
+  mediaUrl = signed.signedUrl;
+
+  if (!isSafePublicMediaUrl(mediaUrl)) throw new Error("APPROVED_VIDEO_HAS_NO_SAFE_HTTPS_MEDIA_URL");
   const head = await fetch(mediaUrl, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(30_000) });
   const mediaType = head.headers.get("content-type") || "";
   const mediaLength = Number(head.headers.get("content-length") || 0);
