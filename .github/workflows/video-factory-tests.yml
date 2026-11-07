@@ -20,17 +20,23 @@ permissions:
   contents: read
 
 jobs:
-  manifest-tests:
+  manifest-and-render-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install FFmpeg and Bengali fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core
       - name: Run manifest validation tests
         run: node --test tests/video-factory/manifest.test.mjs
+      - name: Run real vertical/landscape render and corruption smoke tests
+        run: bash tests/video-factory/render-smoke.sh
       - name: Check shell syntax
-        run: bash -n scripts/video-factory/render.sh scripts/video-factory/qc.sh
+        run: bash -n scripts/video-factory/render.sh scripts/video-factory/qc.sh tests/video-factory/render-smoke.sh
       - name: Check validator syntax
         run: node --check scripts/video-factory/validate-media-manifest.mjs
