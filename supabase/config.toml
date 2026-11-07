@@ -24,3 +24,7 @@ verify_jwt = false
 # NEWSLETTER_WORKER_SECRET; it is not scheduled until provider secrets exist.
 [functions.send-newsletter]
 verify_jwt = true
+
+# Internal YouTube identity probe validates NEWSROOM_INGEST_KEY itself.
+[functions.youtube-identity-probe]
+verify_jwt = false
