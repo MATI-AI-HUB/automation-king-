@@ -1,0 +1,44 @@
+name: Video distribution queue consumer
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: banglar-voice-video-distribution
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - name: Validate required repository secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          test -n "$SUPABASE_URL" || { echo "::error::Missing Actions secret SUPABASE_URL"; exit 1; }
+          test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "::error::Missing Actions secret SUPABASE_SERVICE_ROLE_KEY"; exit 1; }
+      - name: Install locked worker dependencies
+        working-directory: worker
+        run: npm ci
+      - name: Process approved distribution queue
+        working-directory: worker
+        env:
+          NODE_ENV: development
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VIDEO_DISTRIBUTION_WORKER_ENABLED: "true"
+          VIDEO_DISTRIBUTION_BATCH_SIZE: "2"
+        run: npx tsx src/video-distribution-once.ts
