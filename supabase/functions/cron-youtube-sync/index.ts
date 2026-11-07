@@ -40,7 +40,7 @@ type VideoInventoryRow = {
 function admin() {
   const url = (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") ?? "");
   const key = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
-  if (!url || !key) throw new Error('Supabase admin credentials are not configured');
+  if (!url || !key) { console.error('edge_admin_env_missing', { has_url: Boolean(url), has_service_role: Boolean(key) }); throw new Error('Supabase admin credentials are not configured'); }
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
