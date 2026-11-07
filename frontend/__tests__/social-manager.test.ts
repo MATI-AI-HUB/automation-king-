@@ -11,6 +11,7 @@ import {
   clampHourDrift,
   generateCaption,
   hoursFor,
+  isMarketingEligible,
   mondayOf,
   rankArticles,
   scoreArticle,
@@ -48,6 +49,43 @@ const staleEntertainment = article({
   category_key: 'entertainment',
   published_at: '2026-10-05T09:00:00Z',
   ai_confidence: 0.3,
+})
+
+describe('automatic marketing eligibility', () => {
+  it('accepts only recent published stories with verified image rights and a usable image', () => {
+    const eligible = article({
+      id: 'eligible',
+      status: 'published',
+      image_rights_verified: true,
+      featured_image: 'https://cdn.example.test/news.jpg',
+      published_at: '2026-10-13T11:00:00Z',
+    })
+    expect(isMarketingEligible(eligible, NOW)).toBe(true)
+  })
+
+  it('rejects drafts, unverified rights, missing images, stale stories and future timestamps', () => {
+    const base = {
+      id: 'candidate',
+      status: 'published',
+      image_rights_verified: true,
+      featured_image: 'https://cdn.example.test/news.jpg',
+      published_at: '2026-10-13T11:00:00Z',
+    } satisfies Partial<SocialArticle> & { id: string }
+    expect(isMarketingEligible(article({ ...base, status: 'draft' }), NOW)).toBe(false)
+    expect(isMarketingEligible(article({ ...base, image_rights_verified: false }), NOW)).toBe(false)
+    expect(isMarketingEligible(article({ ...base, featured_image: null, thumbnail_url: null }), NOW)).toBe(false)
+    expect(isMarketingEligible(article({ ...base, published_at: '2026-10-12T11:00:00Z' }), NOW)).toBe(false)
+    expect(isMarketingEligible(article({ ...base, published_at: '2026-10-13T13:00:00Z' }), NOW)).toBe(false)
+  })
+
+  it('does not create empty slots or duplicate the same article in a platform day', () => {
+    const one = article({ id: 'one', published_at: '2026-10-13T11:00:00Z' })
+    const empty = buildDailyCalendar({ date: '2026-10-13', articles: [], platforms: ['facebook'], bestHours: { facebook: [8, 13, 17, 21] }, now: NOW })
+    const oneArticle = buildDailyCalendar({ date: '2026-10-13', articles: [one], platforms: ['facebook'], bestHours: { facebook: [8, 13, 17, 21] }, now: NOW })
+    expect(empty.slots).toHaveLength(0)
+    expect(oneArticle.slots).toHaveLength(1)
+    expect(oneArticle.slots[0].article_id).toBe('one')
+  })
 })
 
 describe('social manager scoring', () => {
