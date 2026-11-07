@@ -83,13 +83,30 @@ update public.profiles
 set role = 'desk_editor'::public.app_role
 where id = (select user_id from _video_distribution_fixture);
 
-insert into public.videos (id, title_bn)
-select video_id, 'ভিডিও বিতরণ pgTAP integration test'
+insert into public.videos (id, title_bn, status)
+select video_id, 'ভিডিও বিতরণ pgTAP integration test', 'draft'
 from _video_distribution_fixture;
 
-insert into public.video_generation_jobs (id, video_id, title, status)
-select job_id, video_id, 'ভিডিও বিতরণ approval test', 'needs_review'
+insert into public.video_generation_jobs (id, video_id, title, status, render_path)
+select job_id, video_id, 'ভিডিও বিতরণ approval test', 'needs_review',
+       video_id::text || '/' || job_id::text || '-test.mp4'
 from _video_distribution_fixture;
+
+insert into public.video_generation_assets (job_id, kind, provider, external_id, license, metadata)
+select job_id, 'render', 'supabase_storage',
+       video_id::text || '/' || job_id::text || '-test.mp4',
+       'original_or_cleared',
+       jsonb_build_object(
+         'bucket', 'reels',
+         'path', video_id::text || '/' || job_id::text || '-test.mp4',
+         'sha256', repeat('a', 64)
+       )
+from _video_distribution_fixture;
+
+-- The fixture models the verified Facebook + YouTube identities in a rollback-only test.
+update public.social_platforms
+set enabled = true, names_verified = true, updated_at = clock_timestamp()
+where platform in ('facebook', 'youtube');
 
 select set_config('test.video_distribution.user_id',
   (select user_id::text from _video_distribution_fixture), true);
@@ -174,12 +191,24 @@ select is(
 set local role authenticated;
 
 select is(
+  (select count(*)::integer from public.video_distribution_jobs
+   where video_id=current_setting('test.video_distribution.video_id')::uuid),
+  2,
+  'editorial approval atomically enqueues each verified platform'
+);
+select is(
+  (select status from public.videos
+   where id=current_setting('test.video_distribution.video_id')::uuid),
+  'published',
+  'editorial approval publishes the website video record'
+);
+select is(
   public.enqueue_video_distribution(
     current_setting('test.video_distribution.video_id')::uuid,
     array['facebook','youtube']::text[], '{}'::jsonb
   ),
-  2,
-  'publishing video enqueues one row per platform'
+  0,
+  'explicit repeated enqueue after approval is idempotent'
 );
 select is(
   public.enqueue_video_distribution(
