@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { callAiGateway } from './ai-gateway'
+import { fetchReadiness } from './social-platforms'
 
 export const SOCIAL_PLATFORMS = ['facebook', 'instagram', 'x', 'linkedin', 'telegram'] as const
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number]
@@ -32,6 +33,8 @@ export type SocialArticle = {
   published_at?: string | null
   ai_confidence?: number | null
   video_id?: string | null
+  status?: string | null
+  image_rights_verified?: boolean | null
 }
 
 export type MetricRow = {
@@ -276,25 +279,39 @@ export function aggregateMetrics(rows: MetricRow[]): MetricsSummary {
   return { byPlatform, totals }
 }
 
+export function isMarketingEligible(
+  article: SocialArticle,
+  now: Date = new Date(),
+): boolean {
+  if (article.status !== 'published' || article.image_rights_verified !== true) return false
+  if (!(article.featured_image || article.thumbnail_url)) return false
+  const publishedAt = article.published_at ? Date.parse(article.published_at) : Number.NaN
+  if (!Number.isFinite(publishedAt)) return false
+  const ageMs = now.getTime() - publishedAt
+  return ageMs >= 0 && ageMs <= 24 * HOUR_MS
+}
+
 export function buildDailyCalendar(input: {
   date?: string
   articles: SocialArticle[]
   bestHours?: Partial<Record<SocialPlatform, number[]>> | null
+  platforms?: SocialPlatform[]
   now?: Date
 }): DailyCalendar {
   const now = input.now ?? new Date()
   const date = input.date ?? bstDateString(now)
   const ranked = rankArticles(input.articles, now)
   const slots: CalendarSlot[] = []
-  for (const platform of SOCIAL_PLATFORMS) {
-    const hours = hoursFor(platform, input.bestHours ?? null)
+  const platforms = input.platforms ?? [...SOCIAL_PLATFORMS]
+  for (const platform of platforms) {
+    const hours = hoursFor(platform, input.bestHours ?? null).slice(0, ranked.length)
     hours.forEach((hour, index) => {
-      const article = ranked.length ? ranked[index % ranked.length] : null
+      const article = ranked[index]
       slots.push({
         platform,
         hour_bst: hour,
         scheduled_at: bstSlotToUtcIso(date, hour),
-        article_id: article ? article.id : null,
+        article_id: article?.id ?? null,
         caption: null,
         status: 'scheduled',
       })
@@ -500,14 +517,31 @@ export async function runDailyPlan(
 ): Promise<{ date: string; planned: number; aiCaptions: number }> {
   const now = options.now ?? new Date()
   const date = options.date ?? bstDateString(now)
-  const { data } = await supabase
-    .from('articles')
-    .select('id,slug,title_bn,excerpt_bn,category_key,thumbnail_url,featured_image,published_at,ai_confidence,video_id')
-    .order('published_at', { ascending: false, nullsFirst: false })
-    .limit(40)
-  const articles = (data ?? []) as SocialArticle[]
+  const cutoff = new Date(now.getTime() - 24 * HOUR_MS).toISOString()
+  const [{ data, error }, readiness] = await Promise.all([
+    supabase
+      .from('articles')
+      .select('id,slug,title_bn,excerpt_bn,category_key,thumbnail_url,featured_image,published_at,ai_confidence,video_id,status,image_rights_verified')
+      .eq('status', 'published')
+      .eq('image_rights_verified', true)
+      .gte('published_at', cutoff)
+      .not('published_at', 'is', null)
+      .or('featured_image.not.is.null,thumbnail_url.not.is.null')
+      .order('published_at', { ascending: false, nullsFirst: false })
+      .limit(40),
+    fetchReadiness(supabase),
+  ])
+  if (error) throw error
+  // Do not create future backlog for platforms that are disabled, unverified,
+  // missing credentials, or whose readiness registry could not be read.
+  const readyPlatforms = readiness.degraded
+    ? []
+    : readiness.ready.filter((platform): platform is SocialPlatform =>
+        (SOCIAL_PLATFORMS as readonly string[]).includes(platform),
+      )
+  const articles = ((data ?? []) as SocialArticle[]).filter((article) => isMarketingEligible(article, now))
   const bestHours = await loadBestHours(supabase)
-  const calendar = buildDailyCalendar({ date, articles, bestHours, now })
+  const calendar = buildDailyCalendar({ date, articles, bestHours, platforms: readyPlatforms, now })
   const articleMap = new Map(articles.map((article) => [article.id, article]))
   let aiCaptions = 0
   const rows: Array<Record<string, unknown>> = []
