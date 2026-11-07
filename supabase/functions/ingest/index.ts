@@ -2130,7 +2130,7 @@ async function runCronTrigger(request: Request) {
         const cronSecret = await vaultSecret('CRON_SECRET')
         const token = ingestKey || cronSecret
         if (token) {
-          const origin = (Deno.env.get('SUPABASE_URL') || '').replace(/\\/+$/, '')
+          const origin = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '')
           const dispatch = await fetch(`${origin}/functions/v1/social-dispatch`, {
             method: 'POST',
             headers: {
