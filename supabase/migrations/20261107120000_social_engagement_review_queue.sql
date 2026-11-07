@@ -7,7 +7,7 @@ create table if not exists public.social_engagement_drafts (
   target_page_name text,
   article_id uuid references public.articles(id) on delete set null,
   comment_body text not null check (char_length(btrim(comment_body)) between 8 and 2000),
-  status text not null default 'draft' check (status in ('draft','approved','published','rejected','failed')),
+  status text not null default 'draft' check (status in ('draft','approved','publishing','published','rejected','failed')),
   created_by uuid not null references auth.users(id),
   approved_by uuid references auth.users(id),
   approved_at timestamptz,
