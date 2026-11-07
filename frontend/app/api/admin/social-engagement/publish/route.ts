@@ -68,11 +68,11 @@ export async function POST(request: Request) {
 
   const { data: claimed, error: claimError } = await supabase.from('social_engagement_drafts')
     .update({ status: 'publishing', updated_at: new Date().toISOString() })
-    .eq('id', draft.id).eq('status', 'publishing').select('id').maybeSingle()
+    .eq('id', draft.id).eq('status', 'approved').select('id').maybeSingle()
   if (claimError || !claimed) return NextResponse.json({ error: 'draft_already_claimed_or_not_approved' }, { status: 409 })
 
   const token = await vaultSecret(supabase, 'SOCIAL_FACEBOOK_PAGE_TOKEN')
-  if (!token) return NextResponse.json({ error: 'facebook_page_token_unavailable' }, { status: 503 })
+  if (!token) {\n    await supabase.from('social_engagement_drafts').update({ status: 'failed', error_code: 'facebook_token_unavailable', updated_at: new Date().toISOString() }).eq('id', draft.id).eq('status', 'publishing')\n    return NextResponse.json({ error: 'facebook_page_token_unavailable' }, { status: 503 })\n  }
 
   const response = await fetch(`https://graph.facebook.com/v26.0/${draft.target_post_id}/comments`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
