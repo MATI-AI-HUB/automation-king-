@@ -49,9 +49,9 @@ VF="$VF,subtitles=$CAPTIONS"
 # authoritative duration. Multi-scene sequencing remains an editorial input.
 ffmpeg -hide_banner -y -stream_loop -1 -i "$INPUT" -i "$AUDIO" \
   -map 0:v:0 -map 1:a:0 -vf "$VF" -shortest \
-  -c:v libx264 -preset "\${PRESET:-medium}" -crf "\${CRF:-22}" \
+  -c:v libx264 -preset "${PRESET:-medium}" -crf "${CRF:-22}" \
   -pix_fmt yuv420p -profile:v high -level 4.1 \
-  -c:a aac -b:a "\${AUDIO_BITRATE:-128k}" -ar 48000 \
+  -c:a aac -b:a "${AUDIO_BITRATE:-128k}" -ar 48000 \
   -movflags +faststart -max_muxing_queue_size 2048 "$OUTPUT"
 
 
