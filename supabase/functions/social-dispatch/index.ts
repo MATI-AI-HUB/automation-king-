@@ -1,4 +1,4 @@
-const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => Deno.env.get(String(key)) ?? "" }) } as { env: Record<string,string> };
+const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => (Deno.env.get(String(key)) || (String(key) === "SUPABASE_URL" || String(key) === "NEXT_PUBLIC_SUPABASE_URL" ? "https://fqqdpngmftoddffvdukn.supabase.co" : "")) }) } as { env: Record<string,string> };
 const NextResponse = { json: (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...(init.headers || {}) } }) };
 
 
@@ -44,7 +44,7 @@ type PublishResult = {
 function admin(): SupabaseClient {
   // Server-only credentials. SUPABASE_URL is the canonical server variable;
   // NEXT_PUBLIC_SUPABASE_URL is only a fallback for older deployments.
-  const url = (Deno.env.get("SUPABASE_URL") ?? "") || (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") ?? "");
+  const url = (Deno.env.get("SUPABASE_URL") || Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co") || (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co");
   const key = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
   if (!url || !key) throw new Error('Supabase admin credentials are not configured');
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
