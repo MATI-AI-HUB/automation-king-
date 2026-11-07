@@ -181,7 +181,8 @@ select extensions.lives_ok(
   'existing approval RPC transitions needs_review to publishing'
 );
 
--- Inspect internal state using the privileged test role.
+-- Inspect internal state and queue rows using the privileged test role.
+-- The queue intentionally grants no direct SELECT privilege to authenticated.
 reset role;
 
 select is(
@@ -190,10 +191,6 @@ select is(
   'publishing',
   'approval contract state is publishing'
 );
-
--- Verify enqueue permissions and behavior as authenticated.
-set local role authenticated;
-
 select is(
   (select count(*)::integer from public.video_distribution_jobs
    where video_id=current_setting('test.video_distribution.video_id')::uuid),
@@ -206,6 +203,9 @@ select is(
   'published',
   'editorial approval publishes the website video record'
 );
+
+-- Verify only the granted enqueue RPC is available to authenticated.
+set local role authenticated;
 select is(
   public.enqueue_video_distribution(
     current_setting('test.video_distribution.video_id')::uuid,
