@@ -28,7 +28,7 @@ export async function callAiGateway(input: {
   metadata?: Record<string, unknown>
   signal?: AbortSignal
 }): Promise<GatewayResult> {
-  const supabaseUrl = (Deno.env.get("SUPABASE_URL") ?? "") || (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") ?? "")
+  const supabaseUrl = (Deno.env.get("SUPABASE_URL") || Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co") || (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co")
   const serviceRoleKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "")
 
   if (!supabaseUrl || !serviceRoleKey) {
