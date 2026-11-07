@@ -23,3 +23,5 @@ verify_jwt = false
 verify_jwt = false
 [functions.cron-youtube-sync]
 verify_jwt = false
+[functions.youtube-identity-probe]
+verify_jwt = false
