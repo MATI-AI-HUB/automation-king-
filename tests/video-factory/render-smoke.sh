@@ -13,6 +13,16 @@ printf '1\n00:00:00,000 --> 00:00:02,000\nবাংলার ভয়েস প
 PRESET=ultrafast CRF=28 bash "$ROOT/scripts/video-factory/render.sh" \
   --input "$TMP/source.mp4" --audio "$TMP/source.mp4" --captions "$TMP/captions.srt" --format vertical --output "$TMP/vertical.mp4"
 bash "$ROOT/scripts/video-factory/qc.sh" "$TMP/vertical.mp4" vertical
+# Missing and non-Bengali captions must fail before rendering.
+if bash "$ROOT/scripts/video-factory/render.sh" --input "$TMP/source.mp4" --audio "$TMP/source.mp4" --output "$TMP/no-captions.mp4" >/dev/null 2>&1; then
+  echo "FAIL: render accepted missing captions" >&2
+  exit 1
+fi
+printf '1\n00:00:00,000 --> 00:00:02,000\nEnglish-only caption\n' > "$TMP/english.srt"
+if bash "$ROOT/scripts/video-factory/render.sh" --input "$TMP/source.mp4" --audio "$TMP/source.mp4" --captions "$TMP/english.srt" --output "$TMP/english.mp4" >/dev/null 2>&1; then
+  echo "FAIL: render accepted non-Bengali captions" >&2
+  exit 1
+fi
 PRESET=ultrafast CRF=28 bash "$ROOT/scripts/video-factory/render.sh" \
   --input "$TMP/source.mp4" --audio "$TMP/source.mp4" --captions "$TMP/captions.srt" --format landscape --output "$TMP/landscape.mp4"
 bash "$ROOT/scripts/video-factory/qc.sh" "$TMP/landscape.mp4" landscape
