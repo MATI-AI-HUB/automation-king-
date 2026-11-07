@@ -1,4 +1,4 @@
-const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => Deno.env.get(String(key)) ?? "" }) } as { env: Record<string,string> };
+const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => (Deno.env.get(String(key)) || (String(key) === "SUPABASE_URL" || String(key) === "NEXT_PUBLIC_SUPABASE_URL" ? "https://fqqdpngmftoddffvdukn.supabase.co" : "")) }) } as { env: Record<string,string> };
 const NextResponse = { json: (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...(init.headers || {}) } }) };
 
 import { createHash } from 'node:crypto'
@@ -905,7 +905,7 @@ async function resolveArticleImage(
 }
 
 function getAIConfigs(): AIConfig[] {
-  if (!((Deno.env.get("SUPABASE_URL") ?? "") || (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") ?? "")) || !(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "")) {
+  if (!((Deno.env.get("SUPABASE_URL") || Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co") || (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co")) || !(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "")) {
     throw new Error('ai_gateway_not_configured')
   }
   const fallbackModel = (Deno.env.get("AI_FALLBACK_MODEL") ?? "") || (Deno.env.get("AI_GATEWAY_FALLBACK_MODEL") ?? "")
