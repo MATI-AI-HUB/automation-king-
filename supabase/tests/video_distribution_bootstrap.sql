@@ -69,16 +69,23 @@ create table public.social_posts (
 
 create table public.videos (
   id uuid primary key,
-  title_bn text not null
+  title_bn text not null,
+  status text not null default 'draft',
+  published_at timestamptz,
+  updated_at timestamptz not null default now()
 );
 
 create table public.video_generation_jobs (
   id uuid primary key,
+  article_id uuid,
   video_id uuid references public.videos(id) on delete set null,
   title text not null,
   status text not null check (
     status in ('queued','scripting','rendering','needs_review','publishing','published','rejected','failed','cancelled')
   ),
+  caption_bn text,
+  render_path text,
+  created_at timestamptz not null default now(),
   claimed_by text,
   claimed_at timestamptz,
   next_attempt_at timestamptz not null default now()
@@ -87,8 +94,21 @@ create table public.video_generation_jobs (
 create table public.video_generation_assets (
   id uuid primary key default gen_random_uuid(),
   job_id uuid not null,
-  kind text not null
+  kind text not null,
+  provider text not null,
+  external_id text,
+  metadata jsonb not null default '{}'::jsonb
 );
+
+create table public.social_platforms (
+  platform text primary key,
+  display_name text not null,
+  enabled boolean not null default false,
+  names_verified boolean not null default false
+);
+
+insert into public.social_platforms(platform, display_name, enabled, names_verified)
+values ('facebook', 'Facebook', true, true), ('youtube', 'YouTube', true, true);
 
 create table public.video_generation_events (
   id uuid primary key default gen_random_uuid(),
