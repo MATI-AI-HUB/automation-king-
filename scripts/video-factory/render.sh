@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 --input FILE --audio FILE --output FILE [--captions FILE] [--format vertical|landscape]" >&2
+  echo "Usage: $0 --input FILE --audio FILE --output FILE --captions FILE [--format vertical|landscape]" >&2
   exit 2
 }
 INPUT="" AUDIO="" OUTPUT="" CAPTIONS="" FORMAT="vertical"
@@ -16,7 +16,7 @@ while (($#)); do
     *) usage ;;
   esac
 done
-[[ -s "$INPUT" && -s "$AUDIO" && -n "$OUTPUT" ]] || usage
+[[ -s "$INPUT" && -s "$AUDIO" && -s "$CAPTIONS" && -n "$OUTPUT" ]] || usage
 command -v ffmpeg >/dev/null || { echo "ffmpeg is required" >&2; exit 127; }
 mkdir -p "$(dirname "$OUTPUT")"
 
@@ -29,19 +29,31 @@ esac
 # Keep a deterministic, compatibility-first H.264/AAC MP4. Use a curated
 # single visual source per scene; editorial sequencing belongs in the script.
 VF="scale=${SIZE}:force_original_aspect_ratio=increase,crop=${SIZE},setsar=1,fps=30"
-if [[ -n "$CAPTIONS" ]]; then
-  [[ -s "$CAPTIONS" ]] || { echo "Caption file not found: $CAPTIONS" >&2; exit 2; }
-  # Keep caption filenames simple (letters, digits, dot, underscore, dash).
-  [[ "$CAPTIONS" =~ ^[A-Za-z0-9_./-]+$ ]] || { echo "Use a simple relative caption path" >&2; exit 2; }
-  VF="$VF,subtitles=$CAPTIONS"
-fi
+# Bangla-first social/news output must carry timed Bengali captions.
+[[ "$CAPTIONS" =~ ^[A-Za-z0-9_./-]+$ ]] || { echo "Use a simple relative caption path" >&2; exit 2; }
+python3 - "$CAPTIONS" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+try:
+    text = path.read_text(encoding="utf-8-sig")
+except Exception as exc:
+    raise SystemExit(f"Caption file must be valid UTF-8: {exc}")
+if not re.search(r"[\u0980-\u09FF]", text):
+    raise SystemExit("Caption file must contain Bengali script")
+if not (re.search(r"\d{2}:\d{2}:\d{2}[,.]\d{2,3}", text) or re.search(r"\d+:\d{2}:\d{2}\.\d{2}", text)):
+    raise SystemExit("Caption file must contain timed SRT or ASS cues")
+PY
+VF="$VF,subtitles=$CAPTIONS"
 
-ffmpeg -hide_banner -y -i "$INPUT" -i "$AUDIO" \
+# Loop the approved visual source until the voice track ends; voice is the
+# authoritative duration. Multi-scene sequencing remains an editorial input.
+ffmpeg -hide_banner -y -stream_loop -1 -i "$INPUT" -i "$AUDIO" \
   -map 0:v:0 -map 1:a:0 -vf "$VF" -shortest \
-  -c:v libx264 -preset "${PRESET:-medium}" -crf "${CRF:-22}" \
+  -c:v libx264 -preset "\${PRESET:-medium}" -crf "\${CRF:-22}" \
   -pix_fmt yuv420p -profile:v high -level 4.1 \
-  -c:a aac -b:a "${AUDIO_BITRATE:-128k}" -ar 48000 \
+  -c:a aac -b:a "\${AUDIO_BITRATE:-128k}" -ar 48000 \
   -movflags +faststart -max_muxing_queue_size 2048 "$OUTPUT"
+
 
 test -s "$OUTPUT"
 echo "Rendered: $OUTPUT ($(du -h "$OUTPUT" | cut -f1))"
