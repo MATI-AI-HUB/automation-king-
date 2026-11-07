@@ -1,4 +1,4 @@
-const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => Deno.env.get(String(key)) ?? "" }) } as { env: Record<string,string> };
+const process = { env: new Proxy({}, { get: (_target: object, key: string | symbol) => (Deno.env.get(String(key)) || (String(key) === "SUPABASE_URL" || String(key) === "NEXT_PUBLIC_SUPABASE_URL" ? "https://fqqdpngmftoddffvdukn.supabase.co" : "")) }) } as { env: Record<string,string> };
 const NextResponse = { json: (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...(init.headers || {}) } }) };
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -12,7 +12,7 @@ import { runSocialManager, type SocialManagerTask } from './social-manager.ts'
 const VALID_TASKS: readonly SocialManagerTask[] = ['daily_plan', 'metrics', 'weekly_strategy', 'run']
 
 function admin() {
-  const url = (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") ?? "") || (Deno.env.get("SUPABASE_URL") ?? "")
+  const url = (Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co") || (Deno.env.get("SUPABASE_URL") || Deno.env.get("NEXT_PUBLIC_SUPABASE_URL") || "https://fqqdpngmftoddffvdukn.supabase.co")
   const key = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "")
   if (!url || !key) throw new Error('Supabase admin credentials are not configured')
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
