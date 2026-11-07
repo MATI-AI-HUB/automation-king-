@@ -2169,3 +2169,9 @@ async function runCronTrigger(request: Request) {
     { status: 200 },
   )
 }
+
+
+Deno.serve(async (req: Request) => {
+  if (req.method !== "POST") return NextResponse.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+  return POST(req);
+});
