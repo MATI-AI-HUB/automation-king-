@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "file": "clips/example.mp4",
+      "source_url": "https://www.pexels.com/",
+      "creator": "REPLACE_WITH_CREATOR",
+      "license": "Pexels License",
+      "license_url": "https://www.pexels.com/license/",
+      "downloaded_at": "2026-11-07",
+      "sha256": "REPLACE_WITH_64_CHARACTER_SHA256",
+      "usage": "illustrative",
+      "on_screen_label": "প্রতীকী ফুটেজ"
+    }
+  ]
+}
