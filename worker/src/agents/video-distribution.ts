@@ -321,6 +321,20 @@ export async function runVideoDistributionBatch(cfg: WorkerConfig, limit = 2): P
   if ((process.env.VIDEO_DISTRIBUTION_WORKER_ENABLED || "").toLowerCase() !== "true") return 0;
   const client = supabaseAdmin(cfg);
   if (!client) throw new Error("SUPABASE_SERVICE_ROLE_KEY is required for video distribution worker");
+
+  // Identity verification must run before queue claim. Approval deliberately
+  // enqueues only names_verified accounts, so verifying YouTube only during
+  // youtubeUpload would create a circular gate: no YouTube job could ever be
+  // claimed to reach youtubeUpload. This check is read-only at the provider
+  // (OAuth token refresh + channels.list) and only updates the local readiness
+  // bit after the actual channel ID matches the configured expected channel.
+  try {
+    await youtubeAccessToken(client);
+    console.log("[video-distribution] YouTube channel identity verified");
+  } catch (error) {
+    console.warn("[video-distribution] YouTube identity remains gated:", safeError(error));
+  }
+
   const { data, error } = await client.rpc("claim_video_distribution_jobs", {
     p_worker_id: WORKER_ID,
     p_limit: Math.max(1, Math.min(limit, 10)),
