@@ -14,7 +14,7 @@ function admin() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
-async function actor(_request: Request, _supabase: ReturnType<typeof admin>) {
+async function actor() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   if (!url || !anonKey) return null
@@ -28,6 +28,7 @@ async function actor(_request: Request, _supabase: ReturnType<typeof admin>) {
   const { data } = await sessionClient.auth.getUser()
   return data.user?.id || null
 }
+
 async function vaultSecret(supabase: ReturnType<typeof admin>, name: string) {
   const { data: row } = await supabase.from('api_vault').select('key_encrypted')
     .eq('service_name', name).eq('environment', 'prod').eq('is_active', true).maybeSingle()
@@ -37,8 +38,11 @@ async function vaultSecret(supabase: ReturnType<typeof admin>, name: string) {
 }
 
 export async function POST(request: Request) {
-  const supabase = admin()
-  const userId = await actor(request, supabase)
+  let supabase: ReturnType<typeof admin>
+  try { supabase = admin() } catch {
+    return NextResponse.json({ error: 'server_not_configured' }, { status: 503 })
+  }
+  const userId = await actor()
   if (!userId) return NextResponse.json({ error: 'authenticated_actor_required' }, { status: 401 })
   const body = await request.json().catch(() => ({}))
   if (typeof body.id !== 'string') return NextResponse.json({ error: 'invalid_id' }, { status: 400 })
@@ -49,8 +53,6 @@ export async function POST(request: Request) {
   if (readError || !draft) return NextResponse.json({ error: 'draft_not_found' }, { status: 404 })
   if (draft.status !== 'approved') return NextResponse.json({ error: 'editorial_approval_required' }, { status: 409 })
 
-  // Conservative guard: one comment per target per 24h and no more than five
-  // approved comments dispatched per newsroom day.
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
   const { count: duplicateCount, error: duplicateError } = await supabase.from('social_engagement_drafts')
     .select('id', { count: 'exact', head: true }).eq('target_post_id', draft.target_post_id)
@@ -59,33 +61,50 @@ export async function POST(request: Request) {
   if ((duplicateCount || 0) > 0) return NextResponse.json({ error: 'target_recently_commented' }, { status: 429 })
 
   const dayStart = new Date()
-  dayStart.setUTCHours(0,0,0,0)
+  dayStart.setUTCHours(0, 0, 0, 0)
   const { count: dailyCount, error: dailyError } = await supabase.from('social_engagement_drafts')
     .select('id', { count: 'exact', head: true }).eq('status', 'published')
     .gte('published_at', dayStart.toISOString())
   if (dailyError) return NextResponse.json({ error: 'daily_limit_check_unavailable' }, { status: 503 })
   if ((dailyCount || 0) >= 5) return NextResponse.json({ error: 'daily_comment_limit_reached' }, { status: 429 })
 
+  // Atomic compare-and-set: only one request can claim an approved draft.
   const { data: claimed, error: claimError } = await supabase.from('social_engagement_drafts')
     .update({ status: 'publishing', updated_at: new Date().toISOString() })
     .eq('id', draft.id).eq('status', 'approved').select('id').maybeSingle()
   if (claimError || !claimed) return NextResponse.json({ error: 'draft_already_claimed_or_not_approved' }, { status: 409 })
 
   const token = await vaultSecret(supabase, 'SOCIAL_FACEBOOK_PAGE_TOKEN')
-  if (!token) {\n    await supabase.from('social_engagement_drafts').update({ status: 'failed', error_code: 'facebook_token_unavailable', updated_at: new Date().toISOString() }).eq('id', draft.id).eq('status', 'publishing')\n    return NextResponse.json({ error: 'facebook_page_token_unavailable' }, { status: 503 })\n  }
+  if (!token) {
+    await supabase.from('social_engagement_drafts').update({
+      status: 'failed', error_code: 'facebook_token_unavailable', updated_at: new Date().toISOString(),
+    }).eq('id', draft.id).eq('status', 'publishing')
+    return NextResponse.json({ error: 'facebook_page_token_unavailable' }, { status: 503 })
+  }
 
-  const response = await fetch(`https://graph.facebook.com/v26.0/${draft.target_post_id}/comments`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: draft.comment_body, access_token: token }),
-    signal: AbortSignal.timeout(20_000),
-  })
-  const result = await response.json().catch(() => ({}))
-  if (!response.ok || typeof result.id !== 'string') {
+  let response: Response
+  let result: any
+  try {
+    response = await fetch(`https://graph.facebook.com/v26.0/${draft.target_post_id}/comments`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: draft.comment_body, access_token: token }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    result = await response.json().catch(() => ({}))
+  } catch {
+    await supabase.from('social_engagement_drafts').update({
+      status: 'failed', error_code: 'provider_network_error', error_message: 'Facebook request did not complete',
+      updated_at: new Date().toISOString(),
+    }).eq('id', draft.id).eq('status', 'publishing')
+    return NextResponse.json({ error: 'facebook_request_failed' }, { status: 502 })
+  }
+
+  if (!response.ok || typeof result?.id !== 'string') {
     await supabase.from('social_engagement_drafts').update({
       status: 'failed', error_code: String(result?.error?.code || 'provider_error'),
       error_message: String(result?.error?.message || 'Facebook rejected the comment').slice(0, 500),
       updated_at: new Date().toISOString(),
-    }).eq('id', draft.id).eq('status', 'approved')
+    }).eq('id', draft.id).eq('status', 'publishing')
     return NextResponse.json({ error: 'facebook_comment_rejected', provider_code: result?.error?.code || null }, { status: 502 })
   }
 
@@ -93,7 +112,10 @@ export async function POST(request: Request) {
     status: 'published', provider_comment_id: result.id, published_by: userId,
     published_at: new Date().toISOString(), error_code: null, error_message: null,
     updated_at: new Date().toISOString(),
-  }).eq('id', draft.id).eq('status', 'publishing').select('id,status,published_at,provider_comment_id').maybeSingle()
-  if (updateError || !updated) return NextResponse.json({ error: 'provider_posted_but_audit_update_failed', provider_comment_id: result.id }, { status: 502 })
+  }).eq('id', draft.id).eq('status', 'publishing')
+    .select('id,status,published_at,provider_comment_id').maybeSingle()
+  if (updateError || !updated) return NextResponse.json({
+    error: 'provider_posted_but_audit_update_failed', provider_comment_id: result.id,
+  }, { status: 502 })
   return NextResponse.json({ ok: true, item: updated })
 }
