@@ -74,14 +74,14 @@ async function getVideo(client: SupabaseClient, job: QueueJob): Promise<{ video:
 
   let mediaUrl = "";
   const { data: generation, error: generationError } = await client.from("video_generation_jobs")
-    .select("id,status,caption_bn,article_id,render_path")
+    .select("id,status,caption_bn,render_path")
     .eq("video_id", job.video_id)
     .eq("status", "publishing")
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (generationError) throw new Error("VIDEO_GENERATION_RECORD_LOOKUP_FAILED");
-  if (!generation?.id || !generation.article_id) throw new Error("APPROVED_VIDEO_GENERATION_JOB_NOT_FOUND");
+  if (!generation?.id) throw new Error("APPROVED_VIDEO_GENERATION_JOB_NOT_FOUND");
 
   const { data: asset, error: assetError } = await client.from("video_generation_assets")
     .select("external_id,metadata")
@@ -107,10 +107,13 @@ async function getVideo(client: SupabaseClient, job: QueueJob): Promise<{ video:
     bucket !== "reels" ||
     !objectPath ||
     objectPath !== assetPath ||
-    !objectPath.startsWith(`${generation.article_id}/`) ||
-    objectPath.includes("\\\\") ||
+    objectPath.split(String.fromCharCode(92)).length > 1 ||
+    objectPath.split("/").length !== 2 ||
+    !/^[0-9a-f-]{36}$/i.test(objectPath.split("/")[0]) ||
+    !objectPath.split("/")[1].startsWith(generation.id + "-") ||
+    !objectPath.split("/")[1].endsWith(".mp4") ||
     objectPath.split("/").some((part: string) => !part || part === "." || part === "..")
-  ) {
+  ) {{
     throw new Error("APPROVED_VIDEO_RENDER_STORAGE_PATH_INVALID");
   }
 
