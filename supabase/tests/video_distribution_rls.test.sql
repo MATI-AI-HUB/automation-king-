@@ -117,8 +117,9 @@ select set_config('test.video_distribution.job_id',
 select set_config('request.jwt.claim.sub',
   (select user_id::text from _video_distribution_fixture), true);
 
--- A missing custom GUC must fail closed for both editor enqueue and worker claim.
--- No setting has been assigned in this fresh test transaction; this is the unset case.
+-- The production feature flag is stored in the private singleton config table.
+-- Missing configuration and explicit false both fail closed.
+delete from private.video_distribution_config where singleton = true;
 set local role authenticated;
 select extensions.throws_ok(
   $$select public.enqueue_video_distribution(
@@ -139,7 +140,8 @@ select extensions.throws_ok(
 reset role;
 
 -- Explicit false must also fail closed.
-select set_config('app.video_distribution_v1','false',true);
+insert into private.video_distribution_config(singleton, enabled, updated_by)
+values (true, false, 'pgTAP');
 set local role authenticated;
 select extensions.throws_ok(
   $$select public.enqueue_video_distribution(
@@ -158,7 +160,9 @@ select extensions.throws_ok(
 );
 reset role;
 
-select set_config('app.video_distribution_v1','true',true);
+update private.video_distribution_config
+set enabled = true, updated_at = clock_timestamp(), updated_by = 'pgTAP'
+where singleton = true;
 
 -- needs_review is not approved; only the real approval RPC's publishing state is accepted.
 set local role authenticated;
