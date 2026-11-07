@@ -15,7 +15,7 @@ or social credentials. It does not automatically publish.
 ## Render
 
 Install FFmpeg/FFprobe and Python 3. Supply one approved visual source, Bengali
-voice audio and optional SRT/ASS captions:
+voice audio and timed Bengali SRT/ASS captions (mandatory):
 
 ```sh
 bash scripts/video-factory/render.sh \
