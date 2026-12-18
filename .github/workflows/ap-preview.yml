@@ -1,0 +1,33 @@
+name: AP Preview (reader_app debug)
+
+on:
+  push:
+    branches: [ feature/ap-preview ]
+  workflow_dispatch:
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: Get dependencies
+        working-directory: mobile_monorepo/apps/reader_app
+        run: flutter pub get
+      - name: Build Debug APK
+        working-directory: mobile_monorepo/apps/reader_app
+        run: flutter build apk --debug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader_app-debug-apk
+          path: mobile_monorepo/apps/reader_app/build/app/outputs/flutter-apk/app-debug.apk
