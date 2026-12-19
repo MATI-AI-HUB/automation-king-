@@ -1,4 +1,32 @@
 -- ============================================================================
+-- TENANT_ID PRELUDE  (safe on fresh DB, safe on existing DB)
+-- Fresh DB: to_regclass() returns NULL for each table -> ALTERs are skipped.
+-- Existing DB: missing tenant_id columns are added BEFORE any CREATE INDEX
+-- or CREATE TABLE that references tenant_id, so schema.sql no longer fails.
+-- ============================================================================
+DO $$
+DECLARE
+  tbl text;
+  tables text[] := ARRAY[
+    'articles','videos','epaper_editions','newsletter_subscribers',
+    'field_submissions','admin_rbac_roles','admin_kill_switches',
+    'compliance_audit_logs','ai_provider_keys','social_publish_logs',
+    'episodic_memory','semantic_entities','visual_phash_memory',
+    'broadcast_packages','scheduler_config','scheduler_logs','staff_auth_config'
+  ];
+BEGIN
+  FOREACH tbl IN ARRAY tables LOOP
+    IF to_regclass('public.' || tbl) IS NOT NULL THEN
+      EXECUTE format(
+        'ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT ''banglarvoice-main''',
+        tbl
+      );
+    END IF;
+  END LOOP;
+END $$;
+-- ============================================================================
+
+-- ============================================================================
 -- Banglar Voice (বাংলার ভয়েস · banglarvoice24news.com)
 -- Production Multi-Tenant PostgreSQL / Supabase Schema with Row-Level Security
 -- ============================================================================
