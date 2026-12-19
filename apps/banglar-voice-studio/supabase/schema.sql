@@ -1,8 +1,8 @@
 -- ============================================================================
--- TENANT_ID PRELUDE  (safe on fresh DB, safe on existing DB)
+-- TENANT_ID + TIMESTAMP COLUMNS PRELUDE  (safe on fresh DB, safe on existing DB)
 -- Fresh DB: to_regclass() returns NULL for each table -> ALTERs are skipped.
--- Existing DB: missing tenant_id columns are added BEFORE any CREATE INDEX
--- or CREATE TABLE that references tenant_id, so schema.sql no longer fails.
+-- Existing DB: missing columns are added BEFORE any CREATE INDEX
+-- that references them, so schema.sql no longer fails.
 -- ============================================================================
 DO $$
 DECLARE
@@ -17,12 +17,26 @@ DECLARE
 BEGIN
   FOREACH tbl IN ARRAY tables LOOP
     IF to_regclass('public.' || tbl) IS NOT NULL THEN
-      EXECUTE format(
-        'ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT ''banglarvoice-main''',
-        tbl
-      );
+      EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT ''banglarvoice-main''', tbl);
+      EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS created_at_utc BIGINT NOT NULL DEFAULT 0', tbl);
+      EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS published_at_utc BIGINT NOT NULL DEFAULT 0', tbl);
+      EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS used_at_utc BIGINT NOT NULL DEFAULT 0', tbl);
+      EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS subscribed_at_utc BIGINT NOT NULL DEFAULT 0', tbl);
     END IF;
   END LOOP;
+
+  IF to_regclass('public.videos') IS NOT NULL THEN
+    ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
+  END IF;
+
+  IF to_regclass('public.epaper_editions') IS NOT NULL THEN
+    ALTER TABLE public.epaper_editions ADD COLUMN IF NOT EXISTS edition_date TEXT NOT NULL DEFAULT '';
+  END IF;
+
+  IF to_regclass('public.articles') IS NOT NULL THEN
+    ALTER TABLE public.articles ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
+  END IF;
 END $$;
 -- ============================================================================
 
