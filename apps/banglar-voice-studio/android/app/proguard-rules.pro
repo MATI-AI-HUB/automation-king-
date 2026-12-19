@@ -1,0 +1,3 @@
+-keepattributes *Annotation*
+-keepclassmembers class com.banglarvoice.app.MainActivity { *; }
+-dontwarn android.webkit.**

@@ -1,0 +1,227 @@
+import fs from 'node:fs';
+import { isValidYoutubeVideoId } from './db.ts';
+import { getDecryptedAiProviderKey } from './memory.ts';
+import type { MandatoryScreenLabelBn } from './types.ts';
+
+export interface YouTubeUploadConfig {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+  privacyStatus: 'public' | 'unlisted' | 'private';
+}
+
+export interface YouTubeUploadDeps {
+  fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+  tenantId?: string;
+  vaultReader?: (keyId: string) => string | null;
+}
+
+export interface YouTubeUploadResult {
+  uploaded: boolean;
+  youtubeVideoId?: string;
+  watchUrl?: string;
+  status: 'published' | 'queued';
+  reason: string;
+}
+
+/**
+ * Resolves YouTube Data API v3 OAuth credentials from environment variables or the
+ * AES-256-GCM encrypted Admin Vault (never bundled into client JS or APKs).
+ */
+export function resolveYouTubeUploadConfig(
+  deps: Pick<YouTubeUploadDeps, 'env' | 'tenantId' | 'vaultReader'> = {},
+): YouTubeUploadConfig | null {
+  const env = deps.env ?? process.env;
+  const readVault =
+    deps.vaultReader ?? ((k: string) => getDecryptedAiProviderKey(k, deps.tenantId));
+
+  const clientId = (env.YOUTUBE_CLIENT_ID?.trim() || readVault('youtube_client_id') || '').trim();
+  const clientSecret = (
+    env.YOUTUBE_CLIENT_SECRET?.trim() ||
+    readVault('youtube_client_secret') ||
+    ''
+  ).trim();
+  const refreshToken = (
+    env.YOUTUBE_REFRESH_TOKEN?.trim() ||
+    readVault('youtube_refresh_token') ||
+    ''
+  ).trim();
+
+  if (!clientId || !clientSecret || !refreshToken) {
+    return null;
+  }
+
+  const rawPrivacy = (env.YOUTUBE_PRIVACY_STATUS?.trim().toLowerCase() || 'public') as
+    | 'public'
+    | 'unlisted'
+    | 'private';
+  const privacyStatus =
+    rawPrivacy === 'unlisted' || rawPrivacy === 'private' ? rawPrivacy : 'public';
+
+  return { clientId, clientSecret, refreshToken, privacyStatus };
+}
+
+/**
+ * Exchanges a stored OAuth2 refresh token for a short-lived Google YouTube Data API access token.
+ */
+async function exchangeRefreshTokenForAccessToken(
+  cfg: YouTubeUploadConfig,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  const body = new URLSearchParams({
+    client_id: cfg.clientId,
+    client_secret: cfg.clientSecret,
+    refresh_token: cfg.refreshToken,
+    grant_type: 'refresh_token',
+  });
+
+  const tokenRes = await fetchImpl('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (!tokenRes.ok) {
+    const errBody = await tokenRes.text().catch(() => tokenRes.statusText);
+    throw new Error(`YouTube OAuth2 token refresh HTTP ${tokenRes.status}: ${errBody.slice(0, 180)}`);
+  }
+
+  const parsed = (await tokenRes.json()) as { access_token?: string };
+  if (!parsed.access_token) {
+    throw new Error('YouTube OAuth2 response omitted access_token.');
+  }
+  return parsed.access_token;
+}
+
+/**
+ * Uploads a rendered 1280x720 H.264 MP4 bulletin to YouTube via Data API v3 Resumable Upload
+ * and returns a validated 11-character YouTube video ID so the homepage 4-Video Hub updates live.
+ */
+export async function uploadBroadcastMp4ToYouTube(
+  params: {
+    videoPath: string;
+    titleBn: string;
+    descriptionBn: string;
+    categoryBn: string;
+    screenLabelBn: MandatoryScreenLabelBn;
+    taslCredit: string;
+    articleUrl: string;
+  },
+  deps: YouTubeUploadDeps = {},
+): Promise<YouTubeUploadResult> {
+  const cfg = resolveYouTubeUploadConfig(deps);
+  if (!cfg) {
+    return {
+      uploaded: false,
+      status: 'queued',
+      reason:
+        'YouTube OAuth2 credentials incomplete (requires YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN in env or Admin Vault). MP4 queued locally for /editorial-desk & TV.',
+    };
+  }
+
+  if (!fs.existsSync(params.videoPath)) {
+    return {
+      uploaded: false,
+      status: 'queued',
+      reason: `Rendered MP4 file not found at ${params.videoPath}.`,
+    };
+  }
+
+  const fetchImpl = deps.fetchImpl ?? fetch;
+
+  try {
+    const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetchImpl);
+    const mp4Buffer = fs.readFileSync(params.videoPath);
+    if (mp4Buffer.byteLength < 1024) {
+      throw new Error('Rendered MP4 buffer too small to be valid broadcast video.');
+    }
+
+    const fullDescription = [
+      params.descriptionBn,
+      '',
+      `প্রতিবেদন লিংক: ${params.articleUrl}`,
+      `পর্দার লেবেল: ${params.screenLabelBn}`,
+      `তথ্য ও চিত্র স্বীকৃতি (TASL): ${params.taslCredit}`,
+      'বাংলার ভয়েস (Banglar Voice 24News) · banglarvoice24news.com',
+    ]
+      .join('\n')
+      .slice(0, 4800);
+
+    const metadata = {
+      snippet: {
+        title: params.titleBn.slice(0, 98),
+        description: fullDescription,
+        tags: ['বাংলার ভয়েস', 'Banglar Voice', params.categoryBn, 'Bangladesh News'],
+        categoryId: '25', // News & Politics
+        defaultLanguage: 'bn',
+        defaultAudioLanguage: 'bn',
+      },
+      status: {
+        privacyStatus: cfg.privacyStatus,
+        selfDeclaredMadeForKids: false,
+      },
+    };
+
+    const initRes = await fetchImpl(
+      'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Length': String(mp4Buffer.byteLength),
+          'X-Upload-Content-Type': 'video/mp4',
+        },
+        body: JSON.stringify(metadata),
+        signal: AbortSignal.timeout(20_000),
+      },
+    );
+
+    if (!initRes.ok) {
+      const errBody = await initRes.text().catch(() => initRes.statusText);
+      throw new Error(`YouTube resumable init HTTP ${initRes.status}: ${errBody.slice(0, 180)}`);
+    }
+
+    const uploadUrl = initRes.headers.get('location');
+    if (!uploadUrl || !uploadUrl.startsWith('https://')) {
+      throw new Error('YouTube resumable upload response missing HTTPS Location header.');
+    }
+
+    const putRes = await fetchImpl(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'video/mp4',
+        'Content-Length': String(mp4Buffer.byteLength),
+      },
+      body: mp4Buffer,
+      signal: AbortSignal.timeout(120_000),
+    });
+
+    if (!putRes.ok) {
+      const errBody = await putRes.text().catch(() => putRes.statusText);
+      throw new Error(`YouTube MP4 PUT upload HTTP ${putRes.status}: ${errBody.slice(0, 180)}`);
+    }
+
+    const uploadedJson = (await putRes.json()) as { id?: string };
+    const youtubeVideoId = (uploadedJson.id ?? '').trim();
+    if (!isValidYoutubeVideoId(youtubeVideoId)) {
+      throw new Error(`YouTube returned invalid video ID "${youtubeVideoId}".`);
+    }
+
+    return {
+      uploaded: true,
+      youtubeVideoId,
+      watchUrl: `https://www.youtube.com/watch?v=${youtubeVideoId}`,
+      status: 'published',
+      reason: `Uploaded 1280x720 MP4 to YouTube (${youtubeVideoId}) and synced homepage 4-Video Hub.`,
+    };
+  } catch (err) {
+    return {
+      uploaded: false,
+      status: 'queued',
+      reason: `YouTube upload deferred (${err instanceof Error ? err.message : 'upload error'}).`,
+    };
+  }
+}
