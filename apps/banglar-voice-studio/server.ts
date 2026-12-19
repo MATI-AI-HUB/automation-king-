@@ -22,6 +22,7 @@ import {
   verifyStaffSessionToken,
 } from './server/auth.ts';
 import { getCloudBridgeStatus } from './server/db.ts';
+import { createAttemptLimiter } from './server/loginRateLimit.ts';
 import { getVideoPipelineCapabilities } from './server/mediaRenderer.ts';
 import {
   appendComplianceAuditLog,
@@ -270,7 +271,25 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '10mb' }));
+
+  // Baseline security headers for the API (the Vercel frontend sets its own via vercel.json).
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    }
+    next();
+  });
+
+  // Brute-force protection for staff sign-in: 10 attempts per 15 minutes per client IP.
+  // A successful sign-in clears the counter.
+  const authLimiter = createAttemptLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
+  const authKey = (req: Request) => `staff-auth:${req.ip ?? 'unknown'}`;
 
   // Explicit CORS allowlist for split deployments (Vercel frontsite + Capacitor APKs -> Render API).
   // Never reflects arbitrary origins or combines '*' with credentials.
@@ -552,6 +571,11 @@ async function startServer() {
   });
 
   app.post('/api/editorial/auth/claim', (req, res) => {
+    const attempt = authLimiter.consume(authKey(req));
+    if (!attempt.allowed) {
+      res.setHeader('Retry-After', String(attempt.retryAfterSec));
+      return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+    }
     const tenantId = getRequestTenantId(req);
     if (process.env.BVAI_STAFF_TOKEN?.trim()) {
       return res.status(409).json({
@@ -598,6 +622,11 @@ async function startServer() {
   });
 
   app.post('/api/editorial/auth/login', (req, res) => {
+    const attempt = authLimiter.consume(authKey(req));
+    if (!attempt.allowed) {
+      res.setHeader('Retry-After', String(attempt.retryAfterSec));
+      return res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' });
+    }
     const tenantId = getRequestTenantId(req);
     const passcode = String(req.body?.token ?? req.body?.passcode ?? '').trim();
     const requestedRole = String(req.body?.role ?? 'Editor-in-Chief');
@@ -640,6 +669,7 @@ async function startServer() {
       detail: `Staff session issued for ${role} [${tenantId}].`,
     }, tenantId);
 
+    authLimiter.reset(authKey(req));
     return res.json({ token: sessionToken, role, tenantId });
   });
 

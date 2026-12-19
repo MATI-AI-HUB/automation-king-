@@ -163,6 +163,20 @@ function markCloudWriteSuccess(): void {
   lastMirroredAtUtc = new Date().toISOString();
 }
 
+/**
+ * Postgres schema that holds the studio tables. Defaults to "public".
+ * Set DB_SCHEMA=studio to keep these tables isolated from other apps that share
+ * the same database. Names are fully qualified (not search_path based) so this also
+ * works through Supabase's transaction pooler.
+ */
+function pgSchema(): string {
+  const raw = (process.env.DB_SCHEMA ?? 'public').trim() || 'public';
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(raw)) {
+    throw new Error('DB_SCHEMA must be a lowercase SQL identifier (letters, digits, underscore).');
+  }
+  return raw;
+}
+
 function getPgPool(): Pool | null {
   if (resolveDbBackendMode() !== 'postgres') return null;
   if (!pgPool) {
@@ -338,8 +352,8 @@ export async function mirrorUpsertToCloud(
       .join(', ');
 
     const sql = updates
-      ? `INSERT INTO public.${table} (${columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT (${conflictCols.join(', ')}) DO UPDATE SET ${updates}`
-      : `INSERT INTO public.${table} (${columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT (${conflictCols.join(', ')}) DO NOTHING`;
+      ? `INSERT INTO ${pgSchema()}.${table} (${columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT (${conflictCols.join(', ')}) DO UPDATE SET ${updates}`
+      : `INSERT INTO ${pgSchema()}.${table} (${columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT (${conflictCols.join(', ')}) DO NOTHING`;
 
     try {
       await withTenantPgTransaction(pool, safeTenantId, (client) =>
@@ -409,7 +423,7 @@ export async function mirrorInsertToCloud(
     try {
       await withTenantPgTransaction(pool, safeTenantId, (client) =>
         client.query(
-          `INSERT INTO public.${table} (${columns.join(', ')}) VALUES (${placeholders})`,
+          `INSERT INTO ${pgSchema()}.${table} (${columns.join(', ')}) VALUES (${placeholders})`,
           values,
         ),
       );
@@ -466,7 +480,7 @@ export async function mirrorDeleteFromCloud(
     try {
       await withTenantPgTransaction(pool, safeTenantId, (client) =>
         client.query(
-          `DELETE FROM public.${table} WHERE ${column} = $1 AND ${tenantCol} = $2`,
+          `DELETE FROM ${pgSchema()}.${table} WHERE ${column} = $1 AND ${tenantCol} = $2`,
           [value, safeTenantId],
         ),
       );
@@ -519,7 +533,7 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
     try {
       const result = await withTenantPgTransaction(pool, safeTenantId, (client) =>
         client.query(
-          `SELECT * FROM public.${table} WHERE ${tenantCol} = $1 LIMIT $2`,
+          `SELECT * FROM ${pgSchema()}.${table} WHERE ${tenantCol} = $1 LIMIT $2`,
           [safeTenantId, limit],
         ),
       );

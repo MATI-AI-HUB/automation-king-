@@ -23,6 +23,8 @@ services:
         value: "false"
       - key: SAAS_MULTITENANT_ENABLED
         value: "false"
+      - key: DB_SCHEMA
+        value: studio
 
       # Security & Editorial Desk Authentication (set real random secrets in Render Dashboard)
       - key: BVAI_STAFF_TOKEN
