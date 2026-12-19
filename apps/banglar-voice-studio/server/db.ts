@@ -344,7 +344,13 @@ export async function mirrorUpsertToCloud(
     const pool = getPgPool();
     if (!pool) return;
     const conflictSet = new Set(conflictCols);
-    const values = columns.map((c) => scopedRow[c]);
+    const values = columns.map((c) => {
+      const val = scopedRow[c];
+      if (val !== null && typeof val === "object") {
+        return JSON.stringify(val);
+      }
+      return val;
+    });
     const placeholders = columns.map((_, idx) => `$${idx + 1}`).join(', ');
     const updates = columns
       .filter((c) => !conflictSet.has(c))
@@ -418,7 +424,13 @@ export async function mirrorInsertToCloud(
   if (mode === 'postgres') {
     const pool = getPgPool();
     if (!pool) return;
-    const values = columns.map((c) => scopedRow[c]);
+    const values = columns.map((c) => {
+      const val = scopedRow[c];
+      if (val !== null && typeof val === "object") {
+        return JSON.stringify(val);
+      }
+      return val;
+    });
     const placeholders = columns.map((_, idx) => `$${idx + 1}`).join(', ');
     try {
       await withTenantPgTransaction(pool, safeTenantId, (client) =>
