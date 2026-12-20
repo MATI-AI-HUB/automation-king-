@@ -1,3 +1,4 @@
+import { createRouterFromEnv, AllProvidersExhaustedError, type Attempt } from './aiFailover.ts';
 import { GoogleGenAI } from '@google/genai';
 import { getDecryptedAiProviderKey } from './memory.ts';
 import type { AiProviderId, ProviderAttemptTrace } from './types.ts';
@@ -442,7 +443,7 @@ export async function runFailoverCompletion(params: any): Promise<AiCompletionRe
     OPENROUTER_API_KEY: resolveProviderApiKey('openrouter', baseEnv, tenantId) ?? baseEnv.OPENROUTER_API_KEY,
     AGNESAI_API_KEY: resolveProviderApiKey('agnes', baseEnv, tenantId) ?? baseEnv.AGNESAI_API_KEY,
   };
-  const router = getFailoverRouter(envWithKeys);
+  const router = createRouterFromEnv(envWithKeys);
   const prompt = params?.prompt ?? params?.text ?? params?.input ?? '';
   const system = params?.systemInstruction ?? params?.system ?? params?.systemPrompt;
   const explicitTask = params?.task;
@@ -461,7 +462,7 @@ export async function runFailoverCompletion(params: any): Promise<AiCompletionRe
       signal: params?.signal,
     });
 
-    const traces: ProviderAttemptTrace[] = res.attempts.map((a) => ({
+    const traces: ProviderAttemptTrace[] = res.attempts.map((a: Attempt) => ({
       provider: a.provider as AiProviderId,
       model: a.model,
       outcome: a.outcome,
@@ -480,7 +481,7 @@ export async function runFailoverCompletion(params: any): Promise<AiCompletionRe
       citations: [],
     };
   } catch (e) {
-    if (e instanceof __AllProvidersExhaustedError) {
+    if (e instanceof AllProvidersExhaustedError) {
       throw new Error(`All AI providers unavailable — retry in ${Math.ceil(e.retryAfterMs / 1000)}s. ${e.message}`);
     }
     throw e;
