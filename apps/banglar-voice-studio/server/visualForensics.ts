@@ -1088,7 +1088,13 @@ export async function acquireAndVerifyVisual(params: {
   ];
 
   // Fetch optional HD stock MP4 B-roll in parallel if PEXELS_API_KEY is configured
-  const brollPromise = tryPexelsVideoBroll(queries[0], params.packageId, forensicLog);
+  const brollPromise = (async () => {
+    for (const q of queries) {
+      const hit = await tryPexelsVideoBroll(q, params.packageId, forensicLog);
+      if (hit) return hit;
+    }
+    return null;
+  })();
   const attachBroll = async (res: VerifiedVisualResult): Promise<VerifiedVisualResult> => {
     const brollPath = await brollPromise;
     return brollPath ? { ...res, localVideoBrollPath: brollPath } : res;
