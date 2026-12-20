@@ -1,3 +1,9 @@
--- Both functions only call pg_catalog built-ins, so an empty search_path changes nothing.
-ALTER FUNCTION public.current_bvai_tenant_id() SET search_path = '';
-ALTER FUNCTION studio.current_bvai_tenant_id() SET search_path = '';
+DO $$
+BEGIN
+  IF to_regprocedure('public.current_bvai_tenant_id()') IS NOT NULL THEN
+    EXECUTE 'ALTER FUNCTION public.current_bvai_tenant_id() SET search_path = ''''';
+  END IF;
+  IF to_regprocedure('studio.current_bvai_tenant_id()') IS NOT NULL THEN
+    EXECUTE 'ALTER FUNCTION studio.current_bvai_tenant_id() SET search_path = ''''';
+  END IF;
+END $$;

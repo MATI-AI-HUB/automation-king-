@@ -516,6 +516,9 @@ export async function executeAiWithFailover(
       };
       traces.push(trace);
       recordDiagnostic(trace);
+      console.warn(
+        `[aiRouter] ${provider} (${cfg.model}) failed task=${options.task} status=${httpStatus ?? 'n/a'} reason=${trace.errorReason}`,
+      );
     }
   }
 

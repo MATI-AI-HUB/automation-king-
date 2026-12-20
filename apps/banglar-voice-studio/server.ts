@@ -432,7 +432,7 @@ async function startServer() {
         summary: a.deck,
         content_text: a.bodyParagraphs.join('\n\n'),
         image: a.imageUrl,
-        date_published: a.createdAtUtc,
+        ...(a.publishedLabel ? { _published_label: a.publishedLabel } : {}),
         authors: [{ name: a.sourceName }],
       })),
     });
@@ -1579,12 +1579,14 @@ async function startServer() {
           tenantId,
         });
       } catch (err) {
-        updateSchedulerRun(
-          cadenceType,
-          'AUTOPILOT_FALLBACK_NOTE',
-          err instanceof Error ? err.message : 'Autopilot cycle error',
-          tenantId,
-        );
+        const rawMsg = err instanceof Error ? err.message : String(err ?? 'Autopilot cycle error');
+        const safeMsg = rawMsg
+          .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+          .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[REDACTED_KEY]')
+          .replace(/(sk-|gsk_|or-)[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
+          .slice(0, 400);
+        console.error(`[autopilot] ${tenantId} ${cadenceType} failed: ${safeMsg}`);
+        updateSchedulerRun(cadenceType, 'AUTOPILOT_FALLBACK_NOTE', safeMsg, tenantId);
       } finally {
         activePipelineTenants.delete(tenantId);
       }
