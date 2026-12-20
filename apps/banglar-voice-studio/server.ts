@@ -1586,7 +1586,7 @@ async function startServer() {
           .replace(/(sk-|gsk_|or-)[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
           .slice(0, 400);
         console.error(`[autopilot] ${tenantId} ${cadenceType} failed: ${safeMsg}`);
-        updateSchedulerRun(cadenceType, 'AUTOPILOT_FALLBACK_NOTE', safeMsg, tenantId);
+        updateSchedulerRun(cadenceType, 'AUTOPILOT_FALLBACK_NOTE', safeMsg, tenantId, isPeakSlot ? bdtSlotKey : undefined);
       } finally {
         activePipelineTenants.delete(tenantId);
       }
