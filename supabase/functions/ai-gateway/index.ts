@@ -72,9 +72,9 @@ function defaultBaseUrlFor(p: Provider): string {
 }
 function defaultModelFor(p: Provider): string {
   if (p === "gemini") return Deno.env.get("GEMINI_MODEL")?.trim() || "gemini-2.5-flash";
-  if (p === "groq") return Deno.env.get("GROQ_MODEL")?.trim() || "llama-3.3-70b-versatile";
+  if (p === "groq") return Deno.env.get("GROQ_MODEL")?.trim() || "openai/gpt-oss-120b";
   if (p === "meta") return Deno.env.get("META_LLAMA_MODEL")?.trim() || "Llama-3.3-70B-Instruct";
-  return Deno.env.get("OPENROUTER_MODEL")?.trim() || "meta-llama/llama-3.3-70b-instruct:free";
+  return Deno.env.get("OPENROUTER_MODEL")?.trim() || "google/gemma-4-31b-it:free";
 }
 async function decrypt(secretId: string): Promise<string | null> {
   const { data, error } = await admin.rpc("decrypt_vault_secret", { p_secret_id: secretId });
