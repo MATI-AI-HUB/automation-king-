@@ -6,7 +6,7 @@ import type { AiProviderId, ProviderAttemptTrace } from './types.ts';
  * Runtime Multi-Provider AI Failover Chain.
  *
  * All five providers execute identically on server-side routes (never browser bundles):
- *   1. `gemini`     — @google/genai Interactions API (`gemini-4-hydrogen` default)
+ *   1. `gemini`     — @google/genai Interactions API (`gemini-2.5-flash` default)
  *   2. `groq`       — OpenAI-compatible Chat Completions (`https://api.groq.com/openai/v1/chat/completions`)
  *   3. `openrouter` — OpenAI-compatible Chat Completions (`https://openrouter.ai/api/v1/chat/completions`)
  *   4. `meta`       — Meta Llama OpenAI-compatible endpoint (`https://api.llama.com/compat/v1/chat/completions`)
@@ -44,7 +44,7 @@ export function getProviderCandidateModels(provider: AiProviderId, env: NodeJS.P
   };
   const extra = (v?: string) => (v ? v.split(',').map((s) => s.trim()) : []);
   switch (provider) {
-    case 'gemini': return dedupe([env.GEMINI_MODEL || 'gemini-4-hydrogen', ...extra(env.GEMINI_FALLBACK_MODELS), 'gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+    case 'gemini': return dedupe([env.GEMINI_MODEL || 'gemini-2.5-flash', ...extra(env.GEMINI_FALLBACK_MODELS), 'gemini-2.5-flash', 'gemini-2.5-flash-lite']);
     case 'groq': return dedupe([env.GROQ_MODEL, ...extra(env.GROQ_FALLBACK_MODELS), 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']);
     case 'openrouter': return dedupe([env.OPENROUTER_MODEL, ...extra(env.OPENROUTER_FALLBACK_MODELS), 'google/gemma-4-31b-it:free', 'z-ai/glm-5.3:free', 'google/gemma-4-26b-a4b-it:free']);
     case 'meta': return dedupe([env.META_LLAMA_MODEL || 'Llama-3.3-70B-Instruct', ...extra(env.META_FALLBACK_MODELS)]);
@@ -189,7 +189,7 @@ export function getProviderConfig(
   switch (provider) {
     case 'gemini':
       return {
-        model: env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen',
+        model: env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
         endpoint: 'https://generativelanguage.googleapis.com',
       };
     case 'groq':
@@ -425,6 +425,8 @@ export async function executeAiWithFailover(
   },
   deps: AiRouterDeps = {},
 ): Promise<AiCompletionResult> {
+  return runFailoverCompletion(options as any);
+
   const env = deps.env ?? process.env;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const resolveKey =
@@ -521,3 +523,77 @@ export async function executeAiWithFailover(
     .join(' | ');
   throw new Error(`All AI providers in failover chain failed or lacked keys [${failureDetails}].`);
 }
+
+
+
+// --- aiFailover bridge (activates aiFailover.ts as-is) ---
+import { createRouterFromEnv as __createFailoverRouter, AllProvidersExhaustedError as __AllProvidersExhaustedError } from './aiFailover.ts';
+
+let __failoverRouter: ReturnType<typeof __createFailoverRouter> | null = null;
+let __failoverKey = '';
+
+export function getFailoverRouter(env: NodeJS.ProcessEnv = process.env) {
+  const key = JSON.stringify([env.GEMINI_API_KEY, env.GROQ_API_KEY, env.OPENROUTER_API_KEY, env.AGNESAI_API_KEY]);
+  if (!__failoverRouter || __failoverKey !== key) {
+    __failoverRouter = __createFailoverRouter(env, {
+      log: (level, msg) => {
+        const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.info;
+        fn(`[aiRouter:failover] ${msg}`);
+      },
+    });
+    __failoverKey = key;
+  }
+  return __failoverRouter;
+}
+
+export async function runFailoverCompletion(params: any): Promise<AiCompletionResult> {
+  const baseEnv: NodeJS.ProcessEnv = params?.env ?? process.env;
+  const tenantId = params?.tenantId;
+  const envWithKeys: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    GEMINI_API_KEY: resolveProviderApiKey('gemini', baseEnv, tenantId) ?? baseEnv.GEMINI_API_KEY,
+    GROQ_API_KEY: resolveProviderApiKey('groq', baseEnv, tenantId) ?? baseEnv.GROQ_API_KEY,
+    OPENROUTER_API_KEY: resolveProviderApiKey('openrouter', baseEnv, tenantId) ?? baseEnv.OPENROUTER_API_KEY,
+    AGNESAI_API_KEY: resolveProviderApiKey('agnes', baseEnv, tenantId) ?? baseEnv.AGNESAI_API_KEY,
+  };
+  const router = getFailoverRouter(envWithKeys);
+  const prompt = params?.prompt ?? params?.text ?? params?.input ?? '';
+  const system = params?.systemInstruction ?? params?.system ?? params?.systemPrompt;
+  const useGoogleSearch = !!(params?.useGoogleSearch ?? params?.groundedSearch ?? params?.googleSearch);
+  const json = !!(params?.json ?? params?.jsonMode ?? params?.wantJson);
+  const task = useGoogleSearch ? 'grounded_search' : json ? 'json' : 'text';
+
+  try {
+    const res = await router.generate({
+      task,
+      system,
+      prompt,
+      json,
+      maxTokens: params?.maxTokens,
+      temperature: params?.temperature,
+      signal: params?.signal,
+    });
+
+    const traces: ProviderAttemptTrace[] = res.attempts.map((a) => ({
+      provider: a.provider as AiProviderId,
+      model: a.model,
+      outcome: a.outcome,
+      reason: a.reason,
+      durationMs: a.ms ?? 0,
+    } as unknown as ProviderAttemptTrace));
+
+    return {
+      text: res.text,
+      providerUsed: res.provider as AiProviderId,
+      modelUsed: res.model,
+      traces,
+      citations: [],
+    };
+  } catch (e) {
+    if (e instanceof __AllProvidersExhaustedError) {
+      throw new Error(`All AI providers unavailable — retry in ${Math.ceil(e.retryAfterMs / 1000)}s. ${e.message}`);
+    }
+    throw e;
+  }
+}
+// --- end aiFailover bridge ---
