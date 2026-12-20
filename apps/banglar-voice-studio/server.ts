@@ -44,6 +44,7 @@ import {
   listKillSwitches,
   listNewsletterSubscribers,
   listPublicArticles,
+  listPublicArticleTimestamps,
   listRbacRoles,
   listSemanticEntities,
   listSocialPublishLogs,
@@ -98,7 +99,7 @@ function escapeHtmlAttr(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function injectArticleSeoMeta(html: string, article: PublicArticleRecord): string {
+export function injectArticleSeoMeta(html: string, article: PublicArticleRecord, publishedIso?: string): string {
   const rawAppOrigin = process.env.APP_URL?.trim().replace(/\/+$/, '');
   const siteOrigin =
     rawAppOrigin && rawAppOrigin.startsWith('https://')
@@ -121,6 +122,9 @@ export function injectArticleSeoMeta(html: string, article: PublicArticleRecord)
     description: article.deck,
     articleSection: article.category,
     inLanguage: 'bn',
+    isAccessibleForFree: true,
+    mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
+    ...(publishedIso ? { datePublished: publishedIso, dateModified: publishedIso } : {}),
     url: canonicalUrl,
     image: [imageUrl],
     publisher: {
@@ -155,6 +159,9 @@ export function injectArticleSeoMeta(html: string, article: PublicArticleRecord)
     `<meta property="og:url" content="${safeCanonical}" />`,
     `<meta property="og:image" content="${safeImage}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${safeTitle}" />`,
+    `<meta name="twitter:description" content="${safeDesc}" />`,
+    `<meta name="twitter:image" content="${safeImage}" />`,
     `<script type="application/ld+json">${jsonLd}</script>`,
   ].join('\n    ');
 
@@ -416,10 +423,130 @@ async function startServer() {
     });
   });
 
+  const getPublicOrigin = () => {
+    const raw = process.env.APP_URL?.trim().replace(/\/+$/, '');
+    return raw && raw.startsWith('https://') ? raw : 'https://banglarvoice24news.com';
+  };
+  const xmlEsc = (v: string) =>
+    String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  app.get('/robots.txt', (_req, res) => {
+    const base = getPublicOrigin();
+    res.type('text/plain; charset=utf-8').send([
+      'User-agent: *',
+      'Allow: /',
+      'Allow: /news/',
+      'Disallow: /editorial-desk',
+      'Disallow: /api/admin/',
+      'Disallow: /api/reporter/',
+      '',
+      'User-agent: Googlebot-News',
+      'Allow: /news/',
+      '',
+      'User-agent: Bingbot',
+      'Allow: /',
+      '',
+      'User-agent: OAI-SearchBot',
+      'Allow: /',
+      'User-agent: GPTBot',
+      'Allow: /',
+      'User-agent: ClaudeBot',
+      'Allow: /',
+      'User-agent: PerplexityBot',
+      'Allow: /',
+      'User-agent: Google-Extended',
+      'Allow: /',
+      '',
+      `Sitemap: ${base}/sitemap.xml`,
+      `Sitemap: ${base}/news-sitemap.xml`,
+    ].join('\n'));
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const base = getPublicOrigin();
+    const tenantId = getRequestTenantId(req);
+    const articles = listPublicArticles(100, tenantId);
+    const tsMap = listPublicArticleTimestamps(100, tenantId);
+    const urls = [
+      `<url><loc>${xmlEsc(base)}/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>`,
+      ...articles.map((a) => {
+        const lastmod = tsMap[a.slug] ? `<lastmod>${tsMap[a.slug]}</lastmod>` : '';
+        return `<url><loc>${xmlEsc(`${base}/news/${encodeURIComponent(a.slug)}`)}</loc>${lastmod}<changefreq>daily</changefreq><priority>0.8</priority></url>`;
+      }),
+    ].join('\n  ');
+    res.type('application/xml; charset=utf-8').send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  ${urls}\n</urlset>`,
+    );
+  });
+
+  app.get('/news-sitemap.xml', (req, res) => {
+    const base = getPublicOrigin();
+    const tenantId = getRequestTenantId(req);
+    const articles = listPublicArticles(100, tenantId);
+    const tsMap = listPublicArticleTimestamps(100, tenantId);
+    const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+    const entries = articles
+      .filter((a) => {
+        const iso = tsMap[a.slug];
+        return iso && Date.parse(iso) >= cutoffMs;
+      })
+      .map((a) =>
+        `<url><loc>${xmlEsc(`${base}/news/${encodeURIComponent(a.slug)}`)}</loc><news:news><news:publication><news:name>বাংলার ভয়েস</news:name><news:language>bn</news:language></news:publication><news:publication_date>${tsMap[a.slug]}</news:publication_date><news:title>${xmlEsc(a.headline)}</news:title></news:news></url>`,
+      )
+      .join('\n  ');
+    res.type('application/xml; charset=utf-8').send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n  ${entries}\n</urlset>`,
+    );
+  });
+
+  app.get('/rss.xml', (req, res) => {
+    const base = getPublicOrigin();
+    const tenantId = getRequestTenantId(req);
+    const articles = listPublicArticles(30, tenantId);
+    const tsMap = listPublicArticleTimestamps(30, tenantId);
+    const items = articles.map((a) => {
+      const link = `${base}/news/${encodeURIComponent(a.slug)}`;
+      const pubDate = tsMap[a.slug] ? `<pubDate>${new Date(tsMap[a.slug]).toUTCString()}</pubDate>` : '';
+      return `<item><title>${xmlEsc(a.headline)}</title><link>${xmlEsc(link)}</link><guid isPermaLink="true">${xmlEsc(link)}</guid>${pubDate}<category>${xmlEsc(a.category)}</category><description>${xmlEsc(a.deck)}</description></item>`;
+    }).join('\n    ');
+    res.type('application/rss+xml; charset=utf-8').send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel><title>বাংলার ভয়েস (Banglar Voice 24News)</title><link>${xmlEsc(base)}</link><description>Verified Bangladeshi Bengali news and broadcast bulletins.</description><language>bn</language>\n    ${items}\n  </channel></rss>`,
+    );
+  });
+
+  app.get('/llms.txt', (req, res) => {
+    const base = getPublicOrigin();
+    const articles = listPublicArticles(20, getRequestTenantId(req));
+    const lines = [
+      '# বাংলার ভয়েস (Banglar Voice 24News)',
+      '',
+      '> Verified Bangladeshi Bengali digital newsroom publishing structured articles, broadcast bulletins, and daily e-paper editions.',
+      '',
+      '## Feeds & Discovery',
+      `- [Sitemap](${base}/sitemap.xml)`,
+      `- [Google News Sitemap](${base}/news-sitemap.xml)`,
+      `- [RSS 2.0 Feed](${base}/rss.xml)`,
+      `- [JSON Feed 1.1](${base}/api/public/feed.json)`,
+      '',
+      '## Recent Verified Headlines',
+      ...articles.map((a) => `- [${a.headline}](${base}/news/${encodeURIComponent(a.slug)}) — ${a.category}: ${a.deck}`),
+      '',
+      '## Citation Policy',
+      'Attribute quotes and summaries to বাংলার ভয়েস (Banglar Voice 24News) with a direct link to the canonical /news/ URL.',
+    ];
+    res.type('text/plain; charset=utf-8').send(lines.join('\n'));
+  });
+
   app.get('/api/public/feed.json', (req, res) => {
     const tenantId = getRequestTenantId(req);
     const articles = listPublicArticles(30, tenantId);
-    const base = process.env.APP_URL?.trim() || 'https://banglarvoice24news.com';
+    const tsMap = listPublicArticleTimestamps(30, tenantId);
+    const base = getPublicOrigin();
     res.json({
       version: 'https://jsonfeed.org/version/1.1',
       title: 'বাংলার ভয়েস (Banglar Voice 24News)',
@@ -432,6 +559,7 @@ async function startServer() {
         summary: a.deck,
         content_text: a.bodyParagraphs.join('\n\n'),
         image: a.imageUrl,
+        ...(tsMap[a.slug] ? { date_published: tsMap[a.slug] } : {}),
         ...(a.publishedLabel ? { _published_label: a.publishedLabel } : {}),
         authors: [{ name: a.sourceName }],
       })),
@@ -1492,7 +1620,8 @@ async function startServer() {
         const templatePath = path.resolve(process.cwd(), 'index.html');
         const rawHtml = fs.readFileSync(templatePath, 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
-        return res.status(200).set('Content-Type', 'text/html').end(injectArticleSeoMeta(transformed, article));
+        const pubIso = listPublicArticleTimestamps(100, tenantId)[article.slug];
+        return res.status(200).set('Content-Type', 'text/html').end(injectArticleSeoMeta(transformed, article, pubIso));
       } catch (err) {
         return next(err);
       }
@@ -1507,10 +1636,11 @@ async function startServer() {
       const slug = decodeURIComponent(String(req.params.slug || '')).trim();
       const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
       const article = getPublicArticleBySlug(slug, tenantId);
+      const pubIso = article ? listPublicArticleTimestamps(100, tenantId)[article.slug] : undefined;
       return res
         .status(200)
         .set('Content-Type', 'text/html')
-        .end(article ? injectArticleSeoMeta(indexHtml, article) : indexHtml);
+        .end(article ? injectArticleSeoMeta(indexHtml, article, pubIso) : indexHtml);
     });
     app.get('*', (req, res) => {
       if (req.path.startsWith('/api/')) {

@@ -1745,6 +1745,27 @@ export function upsertPublicArticle(
   );
 }
 
+export function listPublicArticleTimestamps(
+  limit = 100,
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): Record<string, string> {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const rows = db
+    .prepare(
+      `SELECT id, slug, created_at_utc FROM articles WHERE tenant_id = ? ORDER BY created_at_utc DESC LIMIT ?`,
+    )
+    .all(safeTenantId, limit) as Array<{ id: string; slug: string; created_at_utc: number }>;
+  const map: Record<string, string> = {};
+  for (const r of rows) {
+    const ms = Number(r.created_at_utc);
+    if (!Number.isFinite(ms) || ms <= 0) continue;
+    const iso = new Date(ms).toISOString();
+    map[r.id] = iso;
+    map[r.slug] = iso;
+  }
+  return map;
+}
+
 export function listPublicArticles(
   limit = 30,
   tenantId: string = DEFAULT_DB_TENANT_ID,
