@@ -973,13 +973,17 @@ async function tryPexelsVideoBroll(
         v.video_files?.find(
           (f) =>
             f.file_type === 'video/mp4' &&
-            (f.width ?? 0) >= 1280 &&
-            (f.width ?? 0) <= 1920 &&
+            f.width === 1920 &&
             f.link &&
             isAllowedRemoteUrl(f.link),
         ) ??
         v.video_files?.find(
-          (f) => f.file_type === 'video/mp4' && (f.width ?? 0) >= 640 && f.link && isAllowedRemoteUrl(f.link),
+          (f) =>
+            f.file_type === 'video/mp4' &&
+            (f.width ?? 0) >= 1280 &&
+            (f.width ?? 0) <= 1920 &&
+            f.link &&
+            isAllowedRemoteUrl(f.link),
         );
       if (!mp4File?.link) continue;
 
@@ -995,6 +999,54 @@ async function tryPexelsVideoBroll(
     }
   } catch (err) {
     forensicLog.push(`Pexels video B-roll skipped: ${err instanceof Error ? err.message : 'timeout'}`);
+  }
+  return null;
+}
+
+
+async function tryPixabayVideoBroll(
+  searchQuery: string,
+  packageId: string,
+  forensicLog: string[],
+): Promise<string | null> {
+  const apiKey = process.env.PIXABAY_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const endpoint = `https://pixabay.com{encodeURIComponent(
+    apiKey,
+  )}&q=${encodeURIComponent(searchQuery)}&video_type=film&per_page=3`;
+  if (!isAllowedRemoteUrl(endpoint)) return null;
+
+  try {
+    const res = await fetch(endpoint, { signal: AbortSignal.timeout(7000) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      hits?: Array<{
+        videos?: {
+          large?: { url?: string; width?: number; height?: number };
+          medium?: { url?: string; width?: number; height?: number };
+        };
+      }>;
+    };
+
+    for (const h of data.hits ?? []) {
+      const candidate =
+        (h.videos?.large?.url && (h.videos.large.width ?? 0) >= 1280 ? h.videos.large : undefined) ??
+        (h.videos?.medium?.url && (h.videos.medium.width ?? 0) >= 1280 ? h.videos.medium : undefined);
+      if (!candidate?.url || !isAllowedRemoteUrl(candidate.url)) continue;
+
+      const dl = await fetch(candidate.url, { signal: AbortSignal.timeout(15_000) });
+      if (!dl.ok) continue;
+      const vidBuf = Buffer.from(await dl.arrayBuffer());
+      if (vidBuf.byteLength < 20_000 || vidBuf.byteLength > 25 * 1024 * 1024) continue;
+
+      const brollPath = path.join(MEDIA_DIR, `${packageId}_broll.mp4`);
+      fs.writeFileSync(brollPath, vidBuf);
+      forensicLog.push(`Stock Video B-Roll attached: Pixabay HD MP4 (${candidate.width ?? 1920}x${candidate.height ?? 1080})`);
+      return brollPath;
+    }
+  } catch (err) {
+    forensicLog.push(`Pixabay video B-roll skipped: ${err instanceof Error ? err.message : 'timeout'}`);
   }
   return null;
 }
@@ -1091,6 +1143,10 @@ export async function acquireAndVerifyVisual(params: {
   const brollPromise = (async () => {
     for (const q of queries) {
       const hit = await tryPexelsVideoBroll(q, params.packageId, forensicLog);
+      if (hit) return hit;
+    }
+    for (const q of queries) {
+      const hit = await tryPixabayVideoBroll(q, params.packageId, forensicLog);
       if (hit) return hit;
     }
     return null;
