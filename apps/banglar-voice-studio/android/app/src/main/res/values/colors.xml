@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bv_canvas">#121212</color>
+    <color name="bv_accent">#D0021B</color>
+    <color name="ic_launcher_bg">#121212</color>
+</resources>

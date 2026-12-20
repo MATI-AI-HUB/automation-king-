@@ -1,0 +1,110 @@
+name: Fallback Broadcast Video Renderer (FFmpeg)
+
+on:
+  repository_dispatch:
+    types:
+      - render-broadcast-video
+  workflow_dispatch:
+    inputs:
+      package_id:
+        description: "Broadcast package ID (alphanumeric, _ or -)"
+        required: true
+        type: string
+      tenant_id:
+        description: "Tenant ID (default: banglarvoice-main)"
+        required: false
+        default: "banglarvoice-main"
+        type: string
+      headline_bn:
+        description: "Bengali screen headline"
+        required: true
+        type: string
+      micro_label_bn:
+        description: "Lower-third micro label"
+        required: false
+        default: "বাংলার ভয়েস | সংবাদ বুলেটিন"
+        type: string
+      accent_color:
+        description: "Accent hex (#D4AF37 or #D9232E)"
+        required: false
+        default: "#D4AF37"
+        type: string
+      image_url:
+        description: "Public HTTPS URL of base image"
+        required: true
+        type: string
+      audio_url:
+        description: "Optional public HTTPS URL of voiceover audio"
+        required: false
+        default: ""
+        type: string
+      duration_sec:
+        description: "Target duration in seconds (8-60)"
+        required: false
+        default: "42"
+        type: string
+      upload_to_youtube:
+        description: "Upload finished MP4 to YouTube (requires OAuth secrets)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bv-render-${{ github.event.client_payload.package_id || github.event.inputs.package_id }}
+  cancel-in-progress: false
+
+jobs:
+  render-mp4:
+    name: Render 1280x720 H.264 MP4 Broadcast Bulletin
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+          cache: "npm"
+
+      - name: Install FFmpeg and Bengali Noto fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fonts-beng fontconfig
+          sudo fc-cache -fv
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Render MP4 and upload (Supabase Storage / optional YouTube)
+        env:
+          PACKAGE_ID: ${{ github.event.client_payload.package_id || github.event.inputs.package_id }}
+          TENANT_ID: ${{ github.event.client_payload.tenant_id || github.event.inputs.tenant_id || 'banglarvoice-main' }}
+          HEADLINE_BN: ${{ github.event.client_payload.headline_bn || github.event.inputs.headline_bn }}
+          MICRO_LABEL_BN: ${{ github.event.client_payload.micro_label_bn || github.event.inputs.micro_label_bn || 'বাংলার ভয়েস | সংবাদ বুলেটিন' }}
+          ACCENT_COLOR: ${{ github.event.client_payload.accent_color || github.event.inputs.accent_color || '#D4AF37' }}
+          IMAGE_URL: ${{ github.event.client_payload.image_url || github.event.inputs.image_url }}
+          AUDIO_URL: ${{ github.event.client_payload.audio_url || github.event.inputs.audio_url || '' }}
+          DURATION_SEC: ${{ github.event.client_payload.duration_sec || github.event.inputs.duration_sec || '42' }}
+          UPLOAD_TO_YOUTUBE: ${{ github.event.client_payload.upload_to_youtube || github.event.inputs.upload_to_youtube || 'false' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STORAGE_BUCKET: ${{ vars.SUPABASE_STORAGE_BUCKET || 'banglar-voice-media' }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ vars.YOUTUBE_PRIVACY_STATUS || 'public' }}
+        run: node scripts/render-fallback-video.mjs
+
+      - name: Upload rendered MP4 and manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bv-render-${{ github.event.client_payload.package_id || github.event.inputs.package_id }}
+          path: fallback-output/
+          retention-days: 7
+          if-no-files-found: error
