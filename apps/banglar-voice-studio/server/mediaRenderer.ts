@@ -78,7 +78,7 @@ export async function synthesizeBroadcastVoice(params: {
               {
                 type: 'speech_metadata',
                 style:
-                  'Serious, authoritative, neutral Bangladeshi television news anchor like Somoy TV and Jamuna TV. Clear standard Bangladeshi Bengali pronunciation.',
+                  'Authoritative Bangladeshi prime-time television news anchor (Somoy TV / Jamuna TV style). Crisp standard Dhaka Bangla pronunciation, measured newsreader cadence, natural breath pauses at every dari (।), zero rushed syllables.',
               },
             ],
           },
@@ -201,13 +201,13 @@ export async function synthesizeBroadcastVoice(params: {
       fs.writeFileSync(tmpTextPath, params.normalizedScriptBn, 'utf-8');
       await execFileAsync(
         edgeTtsBin,
-        ['--voice', voice, '--rate=+0%', '--file', tmpTextPath, '--write-media', tmpMp3Path],
+        ['--voice', voice, '--rate=+4%', '--file', tmpTextPath, '--write-media', tmpMp3Path],
         { timeout: 45_000 },
       );
       if (fs.existsSync(tmpMp3Path) && fs.statSync(tmpMp3Path).size > 512) {
         await execFileAsync(
           '/usr/bin/ffmpeg',
-          ['-y', '-threads', '1', '-i', tmpMp3Path, '-ar', '24000', '-ac', '1', audioOutPath],
+          ['-y', '-threads', '1', '-i', tmpMp3Path, '-af', 'highpass=f=80,equalizer=f=3000:t=q:w=1.5:g=2.5,loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '24000', '-ac', '1', audioOutPath],
           { timeout: 30_000 },
         );
         const durationSec = await probeAudioDurationSec(audioOutPath);
