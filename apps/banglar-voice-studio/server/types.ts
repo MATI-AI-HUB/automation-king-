@@ -57,6 +57,10 @@ export interface FieldSubmissionRecord {
   imagePreviewUrl: string;
   policyPassed: boolean;
   policyViolations: string[];
+  reviewStatus: 'pending_review' | 'approved' | 'rejected';
+  reviewedByRole?: string | null;
+  reviewedAtUtc?: string | null;
+  reviewNote?: string | null;
   syncStatus: 'synced' | 'offline_queued';
   createdAtUtc: string;
 }

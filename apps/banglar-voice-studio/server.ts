@@ -55,6 +55,7 @@ import {
   saveClaimedStaffPasscode,
   saveFieldSubmission,
   setAutopilotEnabled,
+  setFieldSubmissionReviewStatus,
   setKillSwitchState,
   updateSchedulerRun,
   upsertNewsletterSubscriber,
@@ -412,6 +413,28 @@ async function startServer() {
         emergency_broadcast_freeze: switches.emergency_broadcast_freeze,
       },
       dbBackend: bridge.mode,
+    });
+  });
+
+  app.get('/api/public/feed.json', (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const articles = listPublicArticles(30, tenantId);
+    const base = process.env.APP_URL?.trim() || 'https://banglarvoice24news.com';
+    res.json({
+      version: 'https://jsonfeed.org/version/1.1',
+      title: 'বাংলার ভয়েস (Banglar Voice 24News)',
+      home_page_url: base,
+      feed_url: `${base}/api/public/feed.json`,
+      items: articles.map((a) => ({
+        id: a.id,
+        url: `${base}/news/${a.slug}`,
+        title: a.headline,
+        summary: a.deck,
+        content_text: a.bodyParagraphs.join('\n\n'),
+        image: a.imageUrl,
+        date_published: a.createdAtUtc,
+        authors: [{ name: a.sourceName }],
+      })),
     });
   });
 
@@ -870,19 +893,58 @@ async function startServer() {
         imagePreviewUrl,
         policyPassed: true,
         policyViolations: [],
+        reviewStatus: 'pending_review',
       }, tenantId);
 
       appendComplianceAuditLog({
         actorRole,
         surface: 'reporter',
-        action: 'FIELD_SUBMISSION_PUBLISHED',
+        action: 'FIELD_SUBMISSION_QUEUED_FOR_REVIEW',
         outcome: 'ALLOWED',
-        detail: `Synced ${record.id} (${visualType}, label=${mandatoryScreenLabelBn ?? 'exact'})`,
+        detail: `Held ${record.id} pending human approval in Admin/Studio (${visualType}, label=${mandatoryScreenLabelBn ?? 'exact'})`,
       }, tenantId);
 
-      return res.status(201).json({ submission: record, policy });
+      return res.status(201).json({ submission: record, policy, requiresHumanApproval: true });
     },
   );
+
+  app.get('/api/admin/pending', requireStaffAuth(), (req: AuthenticatedRequest, res) => {
+    const tenantId = req.tenantId ?? getRequestTenantId(req);
+    const pending = listFieldSubmissions(100, tenantId).filter(
+      (s) => s.reviewStatus === 'pending_review',
+    );
+    res.json({ pending_count: pending.length, items: pending });
+  });
+
+  for (const [route, nextStatus, auditAction, outcome] of [
+    ['/api/admin/approve', 'approved', 'FIELD_SUBMISSION_APPROVED', 'ALLOWED'],
+    ['/api/admin/reject', 'rejected', 'FIELD_SUBMISSION_REJECTED', 'BLOCKED'],
+  ] as const) {
+    app.post(route, requireStaffAuth(), (req: AuthenticatedRequest, res) => {
+      const tenantId = req.tenantId ?? getRequestTenantId(req);
+      const actorRole = req.staffRole ?? 'Editor-in-Chief';
+      const roles = listRbacRoles(tenantId);
+      const canVerify = checkRolePermission(roles, actorRole, 'canVerifyForensics').allowed;
+      const canAdmin = checkRolePermission(roles, actorRole, 'canToggleKillSwitch').allowed;
+      const canStudio = checkRolePermission(roles, actorRole, 'canProduceStudio').allowed;
+      if (!canVerify && !canAdmin && !canStudio) {
+        return res.status(403).json({ error: `Role "${actorRole}" lacks review permission.` });
+      }
+      const id = String(req.body?.id ?? '').trim();
+      const note = String(req.body?.note ?? '').trim();
+      if (!id) return res.status(400).json({ error: 'Submission id is required.' });
+      const updated = setFieldSubmissionReviewStatus(id, nextStatus, actorRole, note, tenantId);
+      if (!updated) return res.status(404).json({ error: 'Submission not found.' });
+      appendComplianceAuditLog({
+        actorRole,
+        surface: canAdmin ? 'admin' : 'studio',
+        action: auditAction,
+        outcome,
+        detail: `${nextStatus} ${updated.id} by ${actorRole}${note ? ` (${note.slice(0, 80)})` : ''}`,
+      }, tenantId);
+      return res.json({ ok: true, submission: updated });
+    });
+  }
 
   // ADMIN GOVERNANCE ENDPOINTS (5-Role RBAC + Kill-Switches + Encrypted Key Vault + Social Logs)
   app.get('/api/admin/governance', requireStaffAuth(), (req: AuthenticatedRequest, res) => {
@@ -1164,6 +1226,7 @@ async function startServer() {
     }
 
     for (const sub of submissions) {
+      if (sub.reviewStatus !== 'approved') continue;
       const policyResult = evaluateEditorialPolicyGate({
         headline: sub.headlineBn,
         claimsVerified: true,

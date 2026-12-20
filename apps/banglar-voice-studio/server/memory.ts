@@ -160,6 +160,10 @@ function createFreshMultiTenantSqliteSchema(): void {
       image_preview_url TEXT NOT NULL,
       policy_passed INTEGER NOT NULL,
       policy_violations_json TEXT NOT NULL,
+      review_status TEXT NOT NULL DEFAULT 'pending_review',
+      reviewed_by_role TEXT,
+      reviewed_at_utc INTEGER,
+      review_note TEXT,
       created_at_utc INTEGER NOT NULL
     );
 
@@ -505,6 +509,18 @@ function migrateLegacySqliteTablesIfNeeded(): void {
         db.exec(
           `ALTER TABLE ${tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'banglarvoice-main';`,
         );
+      }
+    }
+    if (tableExists('field_submissions')) {
+      for (const [col, def] of [
+        ['review_status', "TEXT NOT NULL DEFAULT 'pending_review'"],
+        ['reviewed_by_role', 'TEXT'],
+        ['reviewed_at_utc', 'INTEGER'],
+        ['review_note', 'TEXT'],
+      ]) {
+        if (!tableHasColumn('field_submissions', col)) {
+          db.exec(`ALTER TABLE field_submissions ADD COLUMN ${col} ${def};`);
+        }
       }
     }
     db.exec('COMMIT;');
@@ -1391,17 +1407,25 @@ export function saveFieldSubmission(
     imagePreviewUrl: string;
     policyPassed: boolean;
     policyViolations: string[];
+    reviewStatus?: 'pending_review' | 'approved' | 'rejected';
+    reviewedByRole?: string | null;
+    reviewedAtUtc?: number | null;
+    reviewNote?: string | null;
   },
   tenantId: string = DEFAULT_DB_TENANT_ID,
 ): FieldSubmissionRecord {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const now = Date.now();
+  const reviewStatus = entry.reviewStatus ?? 'pending_review';
+  const reviewedByRole = entry.reviewedByRole ?? null;
+  const reviewedAtUtc = entry.reviewedAtUtc ?? null;
+  const reviewNote = entry.reviewNote ?? null;
   db.prepare(
     `INSERT OR REPLACE INTO field_submissions
      (id, tenant_id, reporter_name, location_bn, headline_bn, summary_bn, source_citation, visual_type, mandatory_screen_label_bn,
       license_verified, license_proof_url, tasl_credit, exif_verified, exif_summary, c2pa_status, phash_hex, image_preview_url,
-      policy_passed, policy_violations_json, created_at_utc)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      policy_passed, policy_violations_json, review_status, reviewed_by_role, reviewed_at_utc, review_note, created_at_utc)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     entry.id,
     safeTenantId,
@@ -1422,6 +1446,10 @@ export function saveFieldSubmission(
     entry.imagePreviewUrl,
     entry.policyPassed ? 1 : 0,
     JSON.stringify(entry.policyViolations),
+    reviewStatus,
+    reviewedByRole,
+    reviewedAtUtc,
+    reviewNote,
     now,
   );
 
@@ -1448,6 +1476,10 @@ export function saveFieldSubmission(
       image_preview_url: entry.imagePreviewUrl,
       policy_passed: entry.policyPassed,
       policy_violations_json: entry.policyViolations,
+      review_status: reviewStatus,
+      reviewed_by_role: reviewedByRole,
+      reviewed_at_utc: reviewedAtUtc,
+      review_note: reviewNote,
       created_at_utc: now,
     },
     safeTenantId,
@@ -1455,9 +1487,69 @@ export function saveFieldSubmission(
 
   return {
     ...entry,
+    reviewStatus,
+    reviewedByRole,
+    reviewedAtUtc: reviewedAtUtc ? new Date(reviewedAtUtc).toISOString() : null,
+    reviewNote,
     syncStatus: 'synced',
     createdAtUtc: new Date(now).toISOString(),
   };
+}
+
+export function setFieldSubmissionReviewStatus(
+  id: string,
+  reviewStatus: 'pending_review' | 'approved' | 'rejected',
+  reviewedByRole: string,
+  reviewNote: string = '',
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): FieldSubmissionRecord | null {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const cleanId = id.trim();
+  if (!cleanId) return null;
+  const now = Date.now();
+  const res = db
+    .prepare(
+      `UPDATE field_submissions
+       SET review_status = ?, reviewed_by_role = ?, reviewed_at_utc = ?, review_note = ?
+       WHERE id = ? AND tenant_id = ?`,
+    )
+    .run(reviewStatus, reviewedByRole, now, reviewNote.trim().slice(0, 500), cleanId, safeTenantId);
+  if (!res.changes) return null;
+  const updated = listFieldSubmissions(200, safeTenantId).find((item) => item.id === cleanId) ?? null;
+  if (updated) {
+    void mirrorUpsertToCloud(
+      'field_submissions',
+      'id',
+      {
+        id: updated.id,
+        tenant_id: safeTenantId,
+        reporter_name: updated.reporterName,
+        location_bn: updated.locationBn,
+        headline_bn: updated.headlineBn,
+        summary_bn: updated.summaryBn,
+        source_citation: updated.sourceCitation,
+        visual_type: updated.visualType,
+        mandatory_screen_label_bn: updated.mandatoryScreenLabelBn,
+        license_verified: updated.licenseVerified,
+        license_proof_url: updated.licenseProofUrl,
+        tasl_credit: updated.taslCredit,
+        exif_verified: updated.exifVerified,
+        exif_summary: updated.exifSummary,
+        c2pa_status: updated.c2paStatus,
+        phash_hex: updated.phashHex,
+        image_preview_url: updated.imagePreviewUrl,
+        policy_passed: updated.policyPassed,
+        policy_violations_json: updated.policyViolations,
+        review_status: updated.reviewStatus,
+        reviewed_by_role: updated.reviewedByRole ?? null,
+        reviewed_at_utc: now,
+        review_note: updated.reviewNote ?? null,
+        created_at_utc: Date.parse(updated.createdAtUtc) || now,
+      },
+      safeTenantId,
+    );
+  }
+  return updated;
 }
 
 export function listFieldSubmissions(
@@ -1469,7 +1561,7 @@ export function listFieldSubmissions(
     .prepare(
       `SELECT id, reporter_name, location_bn, headline_bn, summary_bn, source_citation, visual_type, mandatory_screen_label_bn,
               license_verified, license_proof_url, tasl_credit, exif_verified, exif_summary, c2pa_status, phash_hex, image_preview_url,
-              policy_passed, policy_violations_json, created_at_utc
+              policy_passed, policy_violations_json, review_status, reviewed_by_role, reviewed_at_utc, review_note, created_at_utc
        FROM field_submissions
        WHERE tenant_id = ?
        ORDER BY created_at_utc DESC
@@ -1494,6 +1586,10 @@ export function listFieldSubmissions(
     image_preview_url: string;
     policy_passed: number;
     policy_violations_json: string;
+    review_status: 'pending_review' | 'approved' | 'rejected' | null;
+    reviewed_by_role: string | null;
+    reviewed_at_utc: number | null;
+    review_note: string | null;
     created_at_utc: number;
   }>;
 
@@ -1516,6 +1612,10 @@ export function listFieldSubmissions(
     imagePreviewUrl: r.image_preview_url,
     policyPassed: Boolean(r.policy_passed),
     policyViolations: JSON.parse(r.policy_violations_json),
+    reviewStatus: r.review_status ?? 'pending_review',
+    reviewedByRole: r.reviewed_by_role,
+    reviewedAtUtc: r.reviewed_at_utc ? new Date(r.reviewed_at_utc).toISOString() : null,
+    reviewNote: r.review_note,
     syncStatus: 'synced',
     createdAtUtc: new Date(r.created_at_utc).toISOString(),
   }));
@@ -1556,6 +1656,10 @@ if (seedSubmissionCount.cnt === 0) {
       imagePreviewUrl: '/api/media/seed_field_port.jpg',
       policyPassed: true,
       policyViolations: [],
+      reviewStatus: 'approved',
+      reviewedByRole: 'Editor-in-Chief',
+      reviewedAtUtc: nowUtc,
+      reviewNote: 'Flagship verified seed asset',
     },
     DEFAULT_DB_TENANT_ID,
   );
@@ -2813,6 +2917,10 @@ export async function bootstrapDatabaseBridge(
           image_preview_url: s.imagePreviewUrl,
           policy_passed: s.policyPassed,
           policy_violations_json: s.policyViolations,
+          review_status: s.reviewStatus,
+          reviewed_by_role: s.reviewedByRole ?? null,
+          reviewed_at_utc: s.reviewedAtUtc ? Date.parse(s.reviewedAtUtc) || null : null,
+          review_note: s.reviewNote ?? null,
           created_at_utc: Date.parse(s.createdAtUtc) || Date.now(),
         },
         safeTenantId,
