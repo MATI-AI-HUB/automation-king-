@@ -41,7 +41,7 @@ export interface GovernanceDiagnostics {
 }
 
 const VAULT_SECRET_LABELS: Record<string, string> = {
-  gemini: 'Google Gemini (gemini-4-hydrogen)',
+  gemini: 'Google Gemini (gemini-2.5-flash)',
   groq: 'Groq Cloud (Llama 3.3 70B)',
   openrouter: 'OpenRouter Gateway',
   meta: 'Meta Llama API',

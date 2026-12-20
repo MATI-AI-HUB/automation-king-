@@ -62,7 +62,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-4-hydrogen
+        value: gemini-2.5-flash
       - key: GEMINI_TTS_MODEL
         value: gemini-3.8-flash-lite-tts
       - key: GROQ_API_KEY

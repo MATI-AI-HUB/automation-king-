@@ -233,7 +233,7 @@ async function verifyContextualSceneMatch(
       .jpeg({ quality: 80 })
       .toBuffer();
     const interaction = await client.interactions.create({
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen',
+      model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
       input: [
         {
           type: 'image',
