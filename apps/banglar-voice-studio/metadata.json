@@ -1,8 +1,0 @@
-{
-  "name": "Remix Remix Banglar Voice Studio",
-  "description": "Flagship broadcast-grade Bangla AI news portal design system, edge social card studio, and DevOps QC architecture for banglarvoice24news.com.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}
