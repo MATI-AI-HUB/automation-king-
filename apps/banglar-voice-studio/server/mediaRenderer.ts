@@ -191,6 +191,38 @@ export async function synthesizeBroadcastVoice(params: {
     }
   }
 
+  // Fallback 3: Local free Edge-TTS neural Bangla voice (installed in Docker /opt/venv)
+  const edgeTtsBin = fs.existsSync('/opt/venv/bin/edge-tts') ? '/opt/venv/bin/edge-tts' : 'edge-tts';
+  if (fs.existsSync('/usr/bin/ffmpeg')) {
+    const tmpTextPath = path.join(MEDIA_DIR, `${params.packageId}.tts.txt`);
+    const tmpMp3Path = path.join(MEDIA_DIR, `${params.packageId}.tts.mp3`);
+    try {
+      const voice = process.env.EDGE_TTS_VOICE?.trim() || 'bn-BD-NabanitaNeural';
+      fs.writeFileSync(tmpTextPath, params.normalizedScriptBn, 'utf-8');
+      await execFileAsync(
+        edgeTtsBin,
+        ['--voice', voice, '--rate=+0%', '--file', tmpTextPath, '--write-media', tmpMp3Path],
+        { timeout: 45_000 },
+      );
+      if (fs.existsSync(tmpMp3Path) && fs.statSync(tmpMp3Path).size > 512) {
+        await execFileAsync(
+          '/usr/bin/ffmpeg',
+          ['-y', '-threads', '1', '-i', tmpMp3Path, '-ar', '24000', '-ac', '1', audioOutPath],
+          { timeout: 30_000 },
+        );
+        const durationSec = await probeAudioDurationSec(audioOutPath);
+        notes.push(`Fallback 3 TTS succeeded: edge-tts (${voice}, ${durationSec.toFixed(1)}s WAV)`);
+        return { audioPath: audioOutPath, engineUsed: `edge_tts (${voice})`, durationSec, notes };
+      }
+      notes.push('edge-tts produced empty MP3 buffer.');
+    } catch (err) {
+      notes.push(`edge-tts failed: ${err instanceof Error ? err.message : 'error'}`);
+    } finally {
+      try { if (fs.existsSync(tmpTextPath)) fs.unlinkSync(tmpTextPath); } catch { /* ignore */ }
+      try { if (fs.existsSync(tmpMp3Path)) fs.unlinkSync(tmpMp3Path); } catch { /* ignore */ }
+    }
+  }
+
   throw new Error(
     `All TTS engines unavailable (${notes.join(' | ')}).`,
   );
@@ -295,7 +327,7 @@ export async function renderBroadcastMp4(params: {
   // Input 2: Synthesized WAV voiceover (or silent AAC bed if TTS fallback exhausted)
   const bgFilter = useBroll
     ? `[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=25,eq=contrast=1.04:saturation=0.92,trim=duration=${safeDuration},setpts=PTS-STARTPTS[bg]`
-    : `[0:v]scale=1408:792:force_original_aspect_ratio=increase,crop=1408:792,eq=contrast=1.04:saturation=0.92,zoompan=z='min(zoom+0.0005,1.07)':d=${safeDuration * 25}:s=1280x720:fps=25[bg]`;
+    : `[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=25,eq=contrast=1.04:saturation=0.92[bg]`;
 
   const filterComplex = [
     bgFilter,
@@ -326,8 +358,10 @@ export async function renderBroadcastMp4(params: {
     '2:a',
     '-c:v',
     'libx264',
+    '-threads',
+    '1',
     '-preset',
-    'veryfast',
+    'ultrafast',
     '-pix_fmt',
     'yuv420p',
     '-c:a',
@@ -342,6 +376,6 @@ export async function renderBroadcastMp4(params: {
     videoOutPath,
   );
 
-  await execFileAsync('/usr/bin/ffmpeg', args, { timeout: 60000 });
+  await execFileAsync('/usr/bin/ffmpeg', args, { timeout: 180000 });
   return videoOutPath;
 }
