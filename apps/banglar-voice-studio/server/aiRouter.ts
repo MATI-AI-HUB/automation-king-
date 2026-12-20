@@ -1,4 +1,3 @@
-import { createRouterFromEnv, AllProvidersExhaustedError, type Attempt } from './aiFailover.ts';
 import { GoogleGenAI } from '@google/genai';
 import { getDecryptedAiProviderKey } from './memory.ts';
 import type { AiProviderId, ProviderAttemptTrace } from './types.ts';
@@ -426,65 +425,99 @@ export async function executeAiWithFailover(
   },
   deps: AiRouterDeps = {},
 ): Promise<AiCompletionResult> {
-  return runFailoverCompletion({
-    ...options,
-    env: deps.env,
-    tenantId: options.tenantId,
-  } as any);
-}
+  const env = deps.env ?? process.env;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const resolveKey =
+    deps.keyResolver ?? ((p: AiProviderId, tid?: string) => resolveProviderApiKey(p, env, tid));
+  const geminiRunner = deps.geminiRunner ?? defaultGeminiRunner;
+  const chain = options.chain ?? AI_FAILOVER_CHAIN;
+  const timeoutMs = options.timeoutMs ?? 25_000;
 
-export async function runFailoverCompletion(params: any): Promise<AiCompletionResult> {
-  const baseEnv: NodeJS.ProcessEnv = params?.env ?? process.env;
-  const tenantId = params?.tenantId;
-  const envWithKeys: NodeJS.ProcessEnv = {
-    ...baseEnv,
-    GEMINI_API_KEY: resolveProviderApiKey('gemini', baseEnv, tenantId) ?? baseEnv.GEMINI_API_KEY,
-    GROQ_API_KEY: resolveProviderApiKey('groq', baseEnv, tenantId) ?? baseEnv.GROQ_API_KEY,
-    OPENROUTER_API_KEY: resolveProviderApiKey('openrouter', baseEnv, tenantId) ?? baseEnv.OPENROUTER_API_KEY,
-    AGNESAI_API_KEY: resolveProviderApiKey('agnes', baseEnv, tenantId) ?? baseEnv.AGNESAI_API_KEY,
-  };
-  const router = createRouterFromEnv(envWithKeys);
-  const prompt = params?.prompt ?? params?.text ?? params?.input ?? '';
-  const system = params?.systemInstruction ?? params?.system ?? params?.systemPrompt;
-  const explicitTask = params?.task;
-  const useGoogleSearch = !!(params?.useGoogleSearch ?? params?.groundedSearch ?? params?.googleSearch ?? explicitTask === 'grounded_search');
-  const json = !!(params?.json ?? params?.jsonMode ?? params?.wantJson ?? explicitTask === 'json');
-  const task = (explicitTask === 'grounded_search' || useGoogleSearch) ? 'grounded_search' : (explicitTask === 'json' || json) ? 'json' : 'text';
+  const traces: ProviderAttemptTrace[] = [];
 
-  try {
-    const res = await router.generate({
-      task,
-      system,
-      prompt,
-      json,
-      maxTokens: params?.maxTokens,
-      temperature: params?.temperature,
-      signal: params?.signal,
-    });
-
-    const traces: ProviderAttemptTrace[] = res.attempts.map((a: Attempt) => ({
-      provider: a.provider as AiProviderId,
-      model: a.model,
-      outcome: a.outcome,
-      reason: a.reason,
-      durationMs: a.ms ?? 0,
-    } as unknown as ProviderAttemptTrace));
-    for (const tr of traces) {
-      try { recordDiagnostic(tr); } catch {}
+  for (const provider of chain) {
+    const t0 = performance.now();
+    let cfg: { model: string; endpoint: string };
+    try {
+      cfg = getProviderConfig(provider, env);
+    } catch (cfgErr) {
+      const trace: ProviderAttemptTrace = {
+        provider,
+        model: 'invalid_config',
+        task: options.task,
+        status: 'failed',
+        latencyMs: Math.round(performance.now() - t0),
+        errorReason: sanitizeErrorReason(cfgErr),
+        atUtc: new Date().toISOString(),
+      };
+      traces.push(trace);
+      recordDiagnostic(trace);
+      continue;
     }
 
-    return {
-      text: res.text,
-      providerUsed: res.provider as AiProviderId,
-      modelUsed: res.model,
-      traces,
-      citations: [],
-    };
-  } catch (e) {
-    if (e instanceof AllProvidersExhaustedError) {
-      throw new Error(`All AI providers unavailable — retry in ${Math.ceil(e.retryAfterMs / 1000)}s. ${e.message}`);
+    const apiKey = resolveKey(provider, options.tenantId);
+    if (!apiKey) {
+      const trace: ProviderAttemptTrace = {
+        provider,
+        model: cfg.model,
+        task: options.task,
+        status: 'skipped_no_key',
+        latencyMs: 0,
+        errorReason: `No API key configured in env or encrypted vault for ${provider}.`,
+        atUtc: new Date().toISOString(),
+      };
+      traces.push(trace);
+      continue;
     }
-    throw e;
+
+    const allModels = getProviderCandidateModels(provider, env);
+    const modelsToTry = allModels.filter((m) => !isModelCoolingDown(provider, m));
+    if (modelsToTry.length === 0) {
+      const trace: ProviderAttemptTrace = {
+        provider, model: allModels[0] ?? cfg.model, task: options.task, status: 'failed',
+        latencyMs: 0, errorReason: `All candidate models cooling down for ${provider}.`, atUtc: new Date().toISOString(),
+      };
+      traces.push(trace); recordDiagnostic(trace); continue;
+    }
+    let lastProviderTrace: ProviderAttemptTrace | null = null;
+    for (const model of modelsToTry) {
+      const mt0 = performance.now();
+      try {
+        if (provider === 'gemini') {
+          const res = await geminiRunner({
+            apiKey, model, input: options.prompt, systemInstruction: options.systemInstruction,
+            jsonSchema: options.task === 'json' ? options.jsonSchema : undefined,
+            useGoogleSearch: Boolean(options.useGoogleSearch),
+          });
+          const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'succeeded', latencyMs: Math.round(performance.now() - mt0), atUtc: new Date().toISOString() };
+          traces.push(trace); recordDiagnostic(trace);
+          return { text: res.outputText, providerUsed: provider, modelUsed: model, traces, citations: res.citations ?? [] };
+        } else {
+          const rawText = await callOpenAiCompatibleProvider({
+            provider, apiKey, model, endpoint: cfg.endpoint, systemInstruction: options.systemInstruction,
+            prompt: options.prompt, expectJson: options.task === 'json', jsonSchema: options.jsonSchema, timeoutMs, fetchImpl,
+          });
+          if (options.task === 'json') parseJsonWithFenceStrip<Record<string, unknown>>(rawText);
+          const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'succeeded', latencyMs: Math.round(performance.now() - mt0), atUtc: new Date().toISOString() };
+          traces.push(trace); recordDiagnostic(trace);
+          return { text: rawText, providerUsed: provider, modelUsed: model, traces, citations: [] };
+        }
+      } catch (err) {
+        const httpStatus = err instanceof ProviderHttpError ? err.httpStatus : undefined;
+        const reason = sanitizeErrorReason(err);
+        const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'failed', ...(httpStatus ? { httpStatus } : {}), latencyMs: Math.round(performance.now() - mt0), errorReason: reason, atUtc: new Date().toISOString() };
+        lastProviderTrace = trace; recordDiagnostic(trace);
+        console.warn(`[aiRouter] ${provider} (${model}) failed task=${options.task} status=${httpStatus ?? 'n/a'} reason=${reason}`);
+        if (httpStatus === 401 || httpStatus === 403) { setModelCooldown(provider, model, 10); break; }
+        if (httpStatus === 429 || /429|quota|rate limit|resource_exhausted/i.test(reason)) { setModelCooldown(provider, model, 15); continue; }
+        if (httpStatus === 402 || httpStatus === 404 || /unavailable|not found|does not exist|credits|budget/i.test(reason)) { setModelCooldown(provider, model, 60); continue; }
+      }
+    }
+    if (lastProviderTrace) traces.push(lastProviderTrace);
   }
+
+  const failureDetails = traces
+    .map((t) => `${t.provider}(${t.status}): ${t.errorReason ?? 'error'}`)
+    .join(' | ');
+  throw new Error(`All AI providers in failover chain failed or lacked keys [${failureDetails}].`);
 }
-// --- end aiFailover bridge ---

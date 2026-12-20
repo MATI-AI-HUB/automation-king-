@@ -86,6 +86,7 @@ test('executeAiWithFailover fails over gemini -> groq -> openrouter -> meta -> a
 });
 
 test('executeAiWithFailover skips providers without keys and throws aggregated diagnostics when all fail', async () => {
+  clearAiProviderDiagnostics();
   await assert.rejects(
     () =>
       executeAiWithFailover(
