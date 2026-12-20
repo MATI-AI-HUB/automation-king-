@@ -58,21 +58,18 @@ export function resolveTenantContext(headers: {
     return { tenantId: rawHeaderTenant, host, source: 'header' };
   }
 
-  if (
-    host &&
-    host !== 'localhost' &&
-    host !== '127.0.0.1' &&
-    !host.endsWith('.run.app') &&
-    host !== 'banglarvoice24news.com' &&
-    host !== 'www.banglarvoice24news.com'
-  ) {
+  const singleTenantForced = process.env.SAAS_MULTITENANT_ENABLED?.trim().toLowerCase() === 'false';
+  const cfgDefault = process.env.DEFAULT_TENANT_ID?.trim().toLowerCase();
+  const fallbackTenant = cfgDefault && TENANT_ID_REGEX.test(cfgDefault) ? cfgDefault : DEFAULT_TENANT_ID;
+  const isPlatformOrFlagshipHost =
+    host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app') ||
+    host.endsWith('.onrender.com') || host.endsWith('.vercel.app') ||
+    host === 'banglarvoice24news.com' || host === 'www.banglarvoice24news.com';
+  if (host && !singleTenantForced && !isPlatformOrFlagshipHost) {
     const derived = host.split('.')[0].replace(/[^a-z0-9_-]/g, '-').slice(0, 48);
-    if (TENANT_ID_REGEX.test(derived)) {
-      return { tenantId: derived, host, source: 'host' };
-    }
+    if (TENANT_ID_REGEX.test(derived)) return { tenantId: derived, host, source: 'host' };
   }
-
-  return { tenantId: DEFAULT_TENANT_ID, host, source: 'default' };
+  return { tenantId: fallbackTenant, host, source: 'default' };
 }
 
 export const ANDROID_APP_PACKAGES = [

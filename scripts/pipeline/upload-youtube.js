@@ -28,8 +28,8 @@ if (fs.existsSync(envPath)) {
 }
 
 const { Client } = require('pg');
-const CID = process.env.OAUTH_CLIENT_ID;
-const CSEC = process.env.OAUTH_CLIENT_SECRET;
+const CID = process.env.YOUTUBE_CLIENT_ID || process.env.OAUTH_CLIENT_ID;
+const CSEC = process.env.YOUTUBE_CLIENT_SECRET || process.env.OAUTH_CLIENT_SECRET;
 const REFRESH = process.env.YOUTUBE_REFRESH_TOKEN;
 const DB = process.env.SUPABASE_DB_URL;
 

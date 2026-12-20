@@ -271,18 +271,15 @@ export async function initializeCloudDatabase(): Promise<DbBackendMode> {
     const pool = getPgPool();
     if (pool) {
       try {
-        const schemaPath = path.resolve(process.cwd(), 'supabase/schema.sql');
-        if (fs.existsSync(schemaPath)) {
-          const schemaSql = fs.readFileSync(schemaPath, 'utf8');
-          await pool.query(schemaSql);
-        }
-        const rlsMigrationPath = path.resolve(
-          process.cwd(),
-          'supabase/saas_multitenant_migration.sql',
-        );
-        if (fs.existsSync(rlsMigrationPath)) {
-          const migrationSql = fs.readFileSync(rlsMigrationPath, 'utf8');
-          await pool.query(migrationSql);
+        const activeSchema = pgSchema();
+        const runLegacyPublicDdl = activeSchema === 'public' || process.env.RUN_LEGACY_PUBLIC_SCHEMA_INIT?.trim().toLowerCase() === 'true';
+        if (runLegacyPublicDdl) {
+          for (const f of ['supabase/schema.sql', 'supabase/saas_multitenant_migration.sql']) {
+            const p = path.resolve(process.cwd(), f);
+            if (fs.existsSync(p)) await pool.query(fs.readFileSync(p, 'utf8'));
+          }
+        } else {
+          await pool.query(`SELECT 1 FROM ${activeSchema}.articles LIMIT 1`);
         }
         cloudReady = true;
         lastCloudError = null;
@@ -299,6 +296,7 @@ export async function initializeCloudDatabase(): Promise<DbBackendMode> {
         headers: {
           apikey: serviceKey,
           Authorization: `Bearer ${serviceKey}`,
+          'Accept-Profile': pgSchema(),
         },
         signal: AbortSignal.timeout(6000),
       });
@@ -384,6 +382,7 @@ export async function mirrorUpsertToCloud(
             'Content-Type': 'application/json',
             apikey: serviceKey,
             Authorization: `Bearer ${serviceKey}`,
+            'Content-Profile': pgSchema(),
             Prefer: 'resolution=merge-duplicates,return=minimal',
           },
           body: JSON.stringify(scopedRow),
@@ -456,6 +455,7 @@ export async function mirrorInsertToCloud(
           'Content-Type': 'application/json',
           apikey: serviceKey,
           Authorization: `Bearer ${serviceKey}`,
+          'Content-Profile': pgSchema(),
           Prefer: 'return=minimal',
         },
         body: JSON.stringify(scopedRow),
@@ -514,6 +514,7 @@ export async function mirrorDeleteFromCloud(
           headers: {
             apikey: serviceKey,
             Authorization: `Bearer ${serviceKey}`,
+            'Content-Profile': pgSchema(),
           },
           signal: AbortSignal.timeout(6000),
         },
@@ -566,6 +567,7 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
           headers: {
             apikey: serviceKey,
             Authorization: `Bearer ${serviceKey}`,
+            'Accept-Profile': pgSchema(),
           },
           signal: AbortSignal.timeout(6000),
         },

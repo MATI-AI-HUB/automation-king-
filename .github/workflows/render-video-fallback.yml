@@ -71,6 +71,7 @@ jobs:
         with:
           node-version: "22.20.0"
           cache: "npm"
+          cache-dependency-path: apps/banglar-voice-studio/package-lock.json
 
       - name: Install FFmpeg and Bengali Noto fonts
         run: |
@@ -79,9 +80,11 @@ jobs:
           sudo fc-cache -fv
 
       - name: Install Node dependencies
+        working-directory: apps/banglar-voice-studio
         run: npm ci --no-audit --no-fund
 
       - name: Render MP4 and upload (Supabase Storage / optional YouTube)
+        working-directory: apps/banglar-voice-studio
         env:
           PACKAGE_ID: ${{ github.event.client_payload.package_id || github.event.inputs.package_id }}
           TENANT_ID: ${{ github.event.client_payload.tenant_id || github.event.inputs.tenant_id || 'banglarvoice-main' }}
@@ -105,6 +108,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bv-render-${{ github.event.client_payload.package_id || github.event.inputs.package_id }}
-          path: fallback-output/
+          path: apps/banglar-voice-studio/fallback-output/
           retention-days: 7
           if-no-files-found: error

@@ -267,7 +267,7 @@ function requireStaffAuth(
 }
 
 async function startServer() {
-  const dbMode = await bootstrapDatabaseBridge();
+  const dbMode = await bootstrapDatabaseBridge(process.env.DEFAULT_TENANT_ID?.trim().toLowerCase() || DEFAULT_TENANT_ID);
 
   const app = express();
   app.set('trust proxy', 1);
@@ -1469,11 +1469,17 @@ async function startServer() {
       if (!hasAnyConfiguredAiProvider(process.env, tenantId)) continue;
 
       const now = Date.now();
-      const bdtSlotKey = new Date(now + 6 * 60 * 60 * 1000).toISOString().slice(0, 16);
-      const bdtClock = bdtSlotKey.slice(11, 16);
-      const isPeakSlot =
-        BANGLADESH_PEAK_SLOTS_BDT.includes(bdtClock) &&
-        status.lastVideoSlotBdt !== bdtSlotKey;
+      const bdtNow = new Date(now + 6 * 60 * 60 * 1000);
+      const bdtHour = bdtNow.getUTCHours();
+      if (bdtHour < 6) continue;
+      const bdtDate = bdtNow.toISOString().slice(0, 10);
+      const bdtMinutes = bdtHour * 60 + bdtNow.getUTCMinutes();
+      const matchedSlot = BANGLADESH_PEAK_SLOTS_BDT.find((s) => {
+        const [h, m] = s.split(':').map(Number);
+        return bdtMinutes >= h * 60 + m && bdtMinutes < h * 60 + m + 10;
+      });
+      const bdtSlotKey = matchedSlot ? `${bdtDate}T${matchedSlot}` : '';
+      const isPeakSlot = Boolean(matchedSlot && status.lastVideoSlotBdt !== bdtSlotKey);
       const isArticleDue =
         status.lastArticleRunUtc === 0 || now - status.lastArticleRunUtc >= 14 * 60 * 1000;
 
@@ -1506,6 +1512,7 @@ async function startServer() {
           cadenceType,
           targetDurationSec: 42,
           forceBreaking: isWireBreaking || Boolean(switches.tv_breaking_banner_override && isPeakSlot),
+          ...(isPeakSlot ? { videoSlotKey: bdtSlotKey } : {}),
           tenantId,
         });
       } catch (err) {

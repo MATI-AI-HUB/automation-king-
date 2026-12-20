@@ -151,7 +151,7 @@ function composeVideo(images, voicePath, outPath, title, subtitlePath) {
   args.push(`-i "${voicePath}"`);
 
   // Break the Bengali headline at word boundaries to keep it readable on mobile.
-  const words = String(title || '').split(/\\s+/);
+  const words = String(title || '').split(/\s+/);
   const lines = [];
   let line = '';
   for (const word of words) {
@@ -161,8 +161,9 @@ function composeVideo(images, voicePath, outPath, title, subtitlePath) {
   }
   if (line) lines.push(line);
   const titlePath = path.join(TMP, 'headline.txt');
-  fs.writeFileSync(titlePath, lines.slice(0, 2).join('\\n'), 'utf8');
-  const fontPath = '/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf';
+  fs.writeFileSync(titlePath, lines.slice(0, 2).join('\n'), 'utf8');
+  const fontPath = ['/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf','/usr/share/fonts/opentype/noto/NotoSansBengali-Regular.ttf',path.join(__dirname,'fonts','HindSiliguri-Regular.ttf')].find((p)=>fs.existsSync(p)) || '/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf';
+  const fontsDir = path.dirname(fontPath);
 
   const motion = [
     "x='iw/2-(iw/zoom/2)+12*sin(on/55)':y='ih/2-(ih/zoom/2)'",
@@ -173,7 +174,7 @@ function composeVideo(images, voicePath, outPath, title, subtitlePath) {
     `[${i}:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,zoompan=z='min(zoom+0.00045,1.14)':${motion[i % motion.length]}:d=1:s=1280x720:fps=25,setsar=1[v${i}]`
   ).join(';');
   const concatInputs = images.map((_, i) => `[v${i}]`).join('');
-  const overlay = `subtitles='${subtitlePath}':fontsdir='/usr/share/fonts/truetype/noto':force_style='FontName=Noto Sans Bengali,FontSize=24,Outline=2,Shadow=1,Alignment=2,MarginV=36',drawbox=x=0:y=0:w=iw:h=150:color=black@0.48:t=fill,drawtext=fontfile='${fontPath}':textfile='${titlePath}':fontcolor=white:fontsize=36:line_spacing=8:x=48:y=32`;
+  const overlay = `subtitles='${subtitlePath}':fontsdir='${fontsDir}':force_style='FontName=Noto Sans Bengali,FontSize=24,Outline=2,Shadow=1,Alignment=2,MarginV=36',drawbox=x=0:y=0:w=iw:h=150:color=black@0.48:t=fill,drawtext=fontfile='${fontPath}':textfile='${titlePath}':fontcolor=white:fontsize=36:line_spacing=8:x=48:y=32`;
   const filter = `${filterParts};${concatInputs}concat=n=${images.length}:v=1:a=0,${overlay}[outv]`;
   const cmd = `ffmpeg -y ${args.join(' ')} -filter_complex "${filter}" -map "[outv]" -map ${images.length}:a -af "loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=1.25" -t ${totalDuration.toFixed(2)} -c:v ${VIDEO_CODEC} ${CODEC_OPTS} -c:a aac -b:a 128k -pix_fmt yuv420p "${outPath}" 2>&1 | tail -8`;
 

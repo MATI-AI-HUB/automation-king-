@@ -136,6 +136,7 @@ export async function runAutonomousNewsPipeline(params: {
   targetDurationSec?: number;
   allowDuplicateOverride?: boolean;
   forceBreaking?: boolean;
+  videoSlotKey?: string;
   tenantId?: string;
 }): Promise<{
   packageRecord: BroadcastPackageRecord;
@@ -625,8 +626,13 @@ Verified Source Count: ${verifiedSources.length}`,
     screenLabelBn: visualResult.mandatoryScreenLabelBn,
   };
 
-  upsertPublicArticle(publishedArticleRecord, safeTenantId);
-  upsertDailyEpaperFromArticle(publishedArticleRecord, safeTenantId);
+  const isVerifiedForAutoPublish = qcReport.passed && strictContract.pipeline_meta.verification_status === 'VERIFIED';
+  if (isVerifiedForAutoPublish) {
+    upsertPublicArticle(publishedArticleRecord, safeTenantId);
+    upsertDailyEpaperFromArticle(publishedArticleRecord, safeTenantId);
+  } else {
+    pipelineNotes.push(`Held pending human review (QC=${qcReport.score}%, status=${strictContract.pipeline_meta.verification_status}).`);
+  }
 
   const appOriginRaw = process.env.APP_URL?.trim().replace(/\/+$/, '');
   const canonicalOrigin =
@@ -639,7 +645,7 @@ Verified Source Count: ${verifiedSources.length}`,
     id: `soc_${packageId}`,
     packageId,
     channel: 'portal',
-    status: strictContract.pipeline_meta.verification_status === 'VERIFIED' ? 'published' : 'queued',
+    status: isVerifiedForAutoPublish ? 'published' : 'queued',
     externalRef: canonicalArticleUrl,
     detail: `Pipeline persisted [${articleCategory}] article, card & daily E-Paper via ${primaryProviderUsed} (${strictContract.pipeline_meta.verification_status}).`,
   }, safeTenantId);
@@ -694,7 +700,7 @@ Verified Source Count: ${verifiedSources.length}`,
     }, safeTenantId);
   }
 
-  await dispatchVerifiedPackageToSocial({
+  if (isVerifiedForAutoPublish) await dispatchVerifiedPackageToSocial({
     packageId,
     headlineBn: editorial.headline_bn,
     summaryBn: publishedArticleRecord.deck,
@@ -725,6 +731,7 @@ Verified Source Count: ${verifiedSources.length}`,
     strictContract.pipeline_meta.verification_status,
     `Published ${articleSlug} [${articleCategory}] via ${primaryProviderUsed}: ${editorial.headline_bn}`,
     safeTenantId,
+    params.videoSlotKey,
   );
 
   return {

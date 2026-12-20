@@ -1120,6 +1120,7 @@ export function updateSchedulerRun(
   status: string,
   detail: string,
   tenantId: string = DEFAULT_DB_TENANT_ID,
+  videoSlotKeyOverride?: string,
 ) {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const slotBdt = getBdtTimestamp();
@@ -1131,7 +1132,7 @@ export function updateSchedulerRun(
     );
   } else {
     db.prepare(`UPDATE scheduler_config SET last_video_slot_bdt = ? WHERE tenant_id = ?`).run(
-      slotBdt.slice(0, 16),
+      (videoSlotKeyOverride?.trim() || slotBdt.slice(0, 16)).slice(0, 16),
       safeTenantId,
     );
   }

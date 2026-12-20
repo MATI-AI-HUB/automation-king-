@@ -63,19 +63,13 @@ export async function synthesizeBroadcastVoice(params: {
 
   // Primary Engine: Gemini TTS (gemini-3.8-flash-lite-tts via v1beta audioAi)
   const geminiKey = resolveProviderApiKey('gemini');
+  const ttsModel = process.env.GEMINI_TTS_MODEL?.trim() || 'gemini-3.8-flash-lite-tts';
+  const ttsVoice = process.env.GEMINI_TTS_VOICE?.trim() || 'Kore';
   if (geminiKey) {
     try {
-      const audioAi = new GoogleGenAI({
-        apiKey: geminiKey,
-        apiVersion: 'v1beta',
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
+      const audioAi = new GoogleGenAI({ apiKey: geminiKey, apiVersion: 'v1beta' });
       const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
+        model: ttsModel,
         input: [
           {
             type: 'text',
@@ -94,7 +88,7 @@ export async function synthesizeBroadcastVoice(params: {
           speech_config: [
             {
               language: 'bn-BD',
-              voice: 'Kore',
+              voice: ttsVoice,
             },
           ],
         },
@@ -106,10 +100,10 @@ export async function synthesizeBroadcastVoice(params: {
         const wavBuffer = Buffer.from(audioData, 'base64');
         fs.writeFileSync(audioOutPath, wavBuffer);
         const durationSec = await probeAudioDurationSec(audioOutPath);
-        notes.push(`Primary TTS succeeded: gemini-3.8-flash-lite-tts (${durationSec.toFixed(1)}s WAV)`);
+        notes.push(`Primary TTS succeeded: ${ttsModel} (${durationSec.toFixed(1)}s WAV)`);
         return {
           audioPath: audioOutPath,
-          engineUsed: 'gemini_api (gemini-3.8-flash-lite-tts)',
+          engineUsed: `gemini_api (${ttsModel})`,
           durationSec,
           notes,
         };

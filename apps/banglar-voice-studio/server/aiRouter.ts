@@ -228,10 +228,7 @@ async function defaultGeminiRunner(params: {
   jsonSchema?: Record<string, unknown>;
   useGoogleSearch?: boolean;
 }): Promise<{ outputText: string; citations: AiCitationItem[] }> {
-  const ai = new GoogleGenAI({
-    apiKey: params.apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  const ai = new GoogleGenAI({ apiKey: params.apiKey });
 
   const interaction = await ai.interactions.create({
     model: params.model,
