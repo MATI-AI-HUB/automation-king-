@@ -249,7 +249,10 @@ Strict rules:
 6. Keep every broadcast sentence 12-15 words max, serious neutral Somoy TV / Jamuna TV anchor tone, zero exclamation or question marks, use commas (,) and danda (।).
 7. Spell out numbers, dates, percentages, and abbreviations in standard Bengali words or clear numeric tokens for the downstream normalizer.
 8. Set verification_status to "FLAGGED_FOR_HUMAN_REVIEW" if any key detail lacks corroboration or sources < 1; otherwise "VERIFIED".
-9. visual_search_query_en must follow "[Event] [Location] [Subject]" in concise English keywords for Wikimedia Commons / Internet Archive / LoC search.`,
+9. visual_search_query_en must follow "[Event] [Location] [Subject]" in concise English keywords for Wikimedia Commons / Internet Archive / LoC search.
+10. Attribute key claims naturally in spoken Bangla (e.g., "সংশ্লিষ্ট সূত্রে জানা গেছে", "সরকারি বিজ্ঞপ্তিতে বলা হয়েছে") without mentioning raw URLs.
+11. Never output Latin/English acronyms (like BNP, RAB, IMF, GDP, UN) in broadcast_script_bn; write all acronyms phonetically in Bangla script (বিএনপি, র‍্যাব, আইএমএফ, জিডিপি, জাতিসংঘ).
+12. Use crisp, active-voice Dhaka broadcast Bangla (চলিত রীতি) and avoid robotic filler phrases like "উল্লেখ্য যে" or "পরিশেষে বলা যায়".`,
     prompt: `Topic Query: ${params.topicQuery}
 
 Verified Grounded Brief:
