@@ -23,3 +23,4 @@ video-worker/input/
 video-worker/processing/
 video-worker/output/
 video-worker/failed/
+.vercel
