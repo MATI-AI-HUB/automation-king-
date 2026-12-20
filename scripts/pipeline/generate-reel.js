@@ -23,7 +23,7 @@ cfg.loadEnv();
 const { Client } = require('pg');
 const ROOT = cfg.ROOT;
 const OUT_DIR = path.join(cfg.OUTPUT, 'reels');
-const FONT_DIR = path.join(ROOT, 'frontend', 'public', 'fonts');
+const FONT_DIR = path.join(__dirname, 'fonts');
 const FONT_FILE = path.join(FONT_DIR, 'HindSiliguri-Regular.ttf');
 const VOICE = 'bn-BD-NabanitaNeural';
 const MAX_SCRIPT_CHARS = 680;
