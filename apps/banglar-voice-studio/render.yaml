@@ -1,0 +1,113 @@
+# Render Blueprint for Banglar Voice 24News Backend API + Docker FFmpeg Video Renderer
+# Static frontend deploys separately to Vercel (see vercel.json and DEPLOYMENT.md).
+services:
+  - type: web
+    name: banglar-voice-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: singapore
+    plan: starter
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: APP_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: AUTOPILOT_AUTO_START
+        value: "true"
+      - key: DEFAULT_TENANT_ID
+        value: banglarvoice-main
+      - key: SAAS_MULTITENANT_ENABLED
+        value: "false"
+      - key: DB_SCHEMA
+        value: studio
+
+      # Security & Editorial Desk Authentication (set real random secrets in Render Dashboard)
+      - key: BVAI_STAFF_TOKEN
+        sync: false
+      - key: VAULT_ENCRYPTION_KEY
+        sync: false
+
+      # Supabase Postgres & Durable Storage (run supabase/schema.sql first)
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: banglar-voice-media
+
+      # Optional S3 / Cloudflare R2 Durable Object Storage (overrides Supabase Storage when all 4 are set)
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: STORAGE_PUBLIC_BASE_URL
+        sync: false
+
+      # AI Provider Failover Keys (at least GEMINI_API_KEY recommended)
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-4-hydrogen
+      - key: GEMINI_TTS_MODEL
+        value: gemini-3.8-flash-lite-tts
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: META_LLAMA_API_KEY
+        sync: false
+      - key: AGNES_API_KEY
+        sync: false
+      - key: AGNES_AI_BASE_URL
+        value: https://apihub.agnes-ai.com/v1
+
+      # Optional Media, TTS, YouTube Data API v3 OAuth & Social Auto-Publish
+      - key: PEXELS_API_KEY
+        sync: false
+      - key: PIXABAY_API_KEY
+        sync: false
+      - key: AZURE_SPEECH_KEY
+        sync: false
+      - key: AZURE_SPEECH_REGION
+        sync: false
+      - key: GOOGLE_CLOUD_TTS_KEY
+        sync: false
+      - key: YOUTUBE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: YOUTUBE_REFRESH_TOKEN
+        sync: false
+      - key: YOUTUBE_PRIVACY_STATUS
+        value: public
+      - key: FACEBOOK_PAGE_ID
+        sync: false
+      - key: FACEBOOK_PAGE_ACCESS_TOKEN
+        sync: false
+      - key: SOCIAL_WEBHOOK_URL
+        sync: false
+
+      # Optional GitHub Actions Video Render Fallback Trigger
+      - key: GITHUB_DISPATCH_REPO
+        sync: false
+      - key: GITHUB_DISPATCH_TOKEN
+        sync: false
+
+      # Optional Android App Links SHA-256 Fingerprints
+      - key: ANDROID_SHA256_FINGERPRINTS
+        sync: false

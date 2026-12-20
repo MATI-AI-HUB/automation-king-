@@ -1,0 +1,24 @@
+[Unit]
+Description=Banglar Voice 24News Python FFmpeg Video Queue Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Replace 'bvai' with your dedicated non-root Linux user and adjust paths to match your server.
+User=bvai
+Group=bvai
+WorkingDirectory=/opt/banglar-voice/video-worker
+EnvironmentFile=/opt/banglar-voice/video-worker/.env
+ExecStart=/usr/bin/python3 /opt/banglar-voice/video-worker/worker.py
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
