@@ -1,0 +1,18 @@
+name: Production Autopilot & Free-Tier KeepAlive
+
+on:
+  schedule:
+    - cron: '*/12 * * * *'
+  workflow_dispatch:
+
+jobs:
+  health-and-feed-pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake & Verify Render Backend + Postgres
+        run: |
+          curl -fsSL --retry 3 --retry-delay 5 "https://onrender.com"
+          echo ""
+          curl -fsSL --retry 3 --retry-delay 5 "https://onrender.com" | head -c 300
+          echo ""
