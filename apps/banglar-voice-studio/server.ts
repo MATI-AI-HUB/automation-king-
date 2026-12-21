@@ -647,7 +647,7 @@ async function startServer() {
       const result = await executeAiWithFailover({
         task: 'text',
         tenantId,
-        timeoutMs: 12_000,
+        timeoutMs: 4_000,
         systemInstruction: 'You are a concise Bangla news editor. Summarize the article in 2-3 clear Bengali sentences without fabricating facts.',
         prompt: `শিরোনাম: ${article.headline}\nবিবরণ: ${article.deck}\nমূল সংবাদ: ${(article.deck || '').slice(0, 2500)}`,
       });
@@ -697,7 +697,7 @@ async function startServer() {
       const result = await executeAiWithFailover({
         task: 'text',
         tenantId,
-        timeoutMs: 15_000,
+        timeoutMs: 4_500,
         systemInstruction: 'You are Banglar Voice AI News Assistant (বাংলার ভয়েস এআই সহকারী). Answer reader questions politely in clear Bengali using verified news context.',
         prompt: `সাম্প্রতিক সংবাদ তালিকা:\n${headlinesContext}\n\nপাঠকের প্রশ্ন: ${message.slice(0, 800)}`,
       });
