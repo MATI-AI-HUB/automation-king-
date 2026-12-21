@@ -413,7 +413,7 @@ async function startServer() {
     res.json({
       tenantId,
       articles: listPublicArticles(30, tenantId),
-      videos: listYouTubeVideos(4, tenantId),
+      videos: listYouTubeVideos(12, tenantId),
       epaperEditions: listEpaperEditions(6, tenantId),
       killSwitches: {
         tv_breaking_banner_override: switches.tv_breaking_banner_override,
