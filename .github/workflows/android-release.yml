@@ -12,10 +12,16 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         app: [admin_app, reader_app, reporter_app, studio_app, tv_app]
     steps:
       - uses: actions/checkout@v4
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - uses: actions/setup-java@v5
         with:
