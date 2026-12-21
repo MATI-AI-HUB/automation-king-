@@ -84,12 +84,12 @@ export default function App() {
           : [];
         const seedIds = new Set([
           'dhaka-metro-corridor-2026',
-          'padma-logistics-hub-2026',
-          'chattogram-port-automation-2026',
-          'un-geneva-ai-governance-2026'
+          'geneva-digital-trade-2026',
+          'edge-ai-bangla-newsroom-2026',
+          'chittagong-port-record-2026'
         ]);
         const realOnly = rawList.filter((a: any) => !seedIds.has(a.id));
-        const finalArticles = (realOnly.length > 0 ? realOnly : rawList).slice().reverse();
+        const finalArticles = realOnly.length > 0 ? realOnly : rawList;
         if (finalArticles.length > 0) {
           setPublicArticles(finalArticles);
         }
