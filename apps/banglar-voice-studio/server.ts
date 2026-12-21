@@ -544,10 +544,13 @@ async function startServer() {
 
   app.get('/api/public/feed.json', (req, res) => {
     const tenantId = getRequestTenantId(req);
-    const articles = listPublicArticles(30, tenantId);
-    const tsMap = listPublicArticleTimestamps(30, tenantId);
+    const rawLimit = Number.parseInt(String(req.query?.limit ?? '15'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 30) : 15;
+    const articles = listPublicArticles(limit, tenantId);
+    const tsMap = listPublicArticleTimestamps(limit, tenantId);
     const base = getPublicOrigin();
-    res.json({
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    res.type('application/feed+json; charset=utf-8').json({
       version: 'https://jsonfeed.org/version/1.1',
       title: 'বাংলার ভয়েস (Banglar Voice 24News)',
       home_page_url: base,
