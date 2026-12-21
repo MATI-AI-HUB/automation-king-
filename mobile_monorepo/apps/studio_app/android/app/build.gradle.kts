@@ -74,6 +74,12 @@ kotlin {
     }
 }
 
+// An old com.android.support dependency drags in versionedparcelable 28.0.0, which clashes with
+// androidx.versionedparcelable (identical namespace → AGP manifest-merger validation error).
+configurations.configureEach {
+    exclude(group = "com.android.support", module = "versionedparcelable")
+}
+
 flutter {
     source = "../.."
 }
