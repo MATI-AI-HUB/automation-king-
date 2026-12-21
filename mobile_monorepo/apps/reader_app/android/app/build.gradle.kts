@@ -3,6 +3,7 @@ import java.io.FileInputStream
 
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -15,22 +16,14 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    compileOptions {
+compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-    namespace = "com.banglarvoice.reader"
+namespace = "com.banglarvoice.reader"
     compileSdk = 36
 
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    // Release-lint (lintVital) crashes the 2GB CI runner with "Metaspace" OOM
+// Release-lint (lintVital) crashes the 2GB CI runner with "Metaspace" OOM
     // after the 896m Gradle heap is consumed; Flutter release builds already
     // fail hard on real errors via the compiler, so lint-vital adds no safety.
     lint {
@@ -82,3 +75,9 @@ flutter {
     source = "../.."
 }
 
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
