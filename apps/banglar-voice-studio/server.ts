@@ -606,6 +606,116 @@ async function startServer() {
     });
   });
 
+  app.get('/api/ai/status', (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const configured = getConfiguredAiProviders(process.env, tenantId);
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=60');
+    res.json({
+      ok: true,
+      tenantId,
+      chain: AI_FAILOVER_CHAIN,
+      configuredProviders: configured,
+      llmReady: hasAnyConfiguredAiProvider(process.env, tenantId),
+      fallbackMode: 'extractive-bangla-dek',
+      recentDiagnostics: getRecentAiProviderDiagnostics(5),
+    });
+  });
+
+  app.get('/api/public/summarize/:slug', async (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const slug = String(req.params.slug ?? '').trim();
+    const article = getPublicArticleBySlug(slug, tenantId);
+    if (!article) {
+      res.status(404).json({ ok: false, error: 'Article not found' });
+      return;
+    }
+
+    const fallbackSummary = article.deck || article.bodyBn?.slice(0, 320) || article.headline;
+    if (!hasAnyConfiguredAiProvider(process.env, tenantId)) {
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+      res.json({
+        ok: true,
+        slug: article.slug,
+        headline: article.headline,
+        summary: fallbackSummary,
+        engine: 'extractive-fallback',
+      });
+      return;
+    }
+
+    try {
+      const result = await executeAiWithFailover({
+        task: 'text',
+        tenantId,
+        timeoutMs: 12_000,
+        systemInstruction: 'You are a concise Bangla news editor. Summarize the article in 2-3 clear Bengali sentences without fabricating facts.',
+        prompt: `শিরোনাম: ${article.headline}\nবিবরণ: ${article.deck}\nমূল সংবাদ: ${(article.bodyBn || '').slice(0, 2500)}`,
+      });
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+      res.json({
+        ok: true,
+        slug: article.slug,
+        headline: article.headline,
+        summary: result.text?.trim() || fallbackSummary,
+        engine: result.provider,
+        model: result.model,
+      });
+    } catch {
+      res.json({
+        ok: true,
+        slug: article.slug,
+        headline: article.headline,
+        summary: fallbackSummary,
+        engine: 'extractive-fallback',
+      });
+    }
+  });
+
+  app.post('/api/public/chat', async (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const message = String(req.body?.message ?? req.body?.prompt ?? '').trim();
+    if (!message) {
+      res.status(400).json({ ok: false, error: 'Message is required' });
+      return;
+    }
+
+    const latest = listPublicArticles(5, tenantId);
+    const headlinesContext = latest.map((a, i) => `${i + 1}. ${a.headline} (${a.category})`).join('\n');
+
+    if (!hasAnyConfiguredAiProvider(process.env, tenantId)) {
+      res.json({
+        ok: true,
+        reply: latest.length > 0
+          ? `বাংলার ভয়েস এআই সহকারী: সর্বশেষ প্রকাশিত প্রধান সংবাদগুলো হলো—\n${headlinesContext}`
+          : 'বাংলার ভয়েস এআই সহকারী সক্রিয় রয়েছে। সর্বশেষ সংবাদের জন্য মূল পাতা দেখুন।',
+        engine: 'extractive-fallback',
+      });
+      return;
+    }
+
+    try {
+      const result = await executeAiWithFailover({
+        task: 'text',
+        tenantId,
+        timeoutMs: 15_000,
+        systemInstruction: 'You are Banglar Voice AI News Assistant (বাংলার ভয়েস এআই সহকারী). Answer reader questions politely in clear Bengali using verified news context.',
+        prompt: `সাম্প্রতিক সংবাদ তালিকা:\n${headlinesContext}\n\nপাঠকের প্রশ্ন: ${message.slice(0, 800)}`,
+      });
+      res.json({
+        ok: true,
+        reply: result.text?.trim() || `সর্বশেষ সংবাদ:\n${headlinesContext}`,
+        engine: result.provider,
+        model: result.model,
+      });
+    } catch {
+      res.json({
+        ok: true,
+        reply: `বাংলার ভয়েস সর্বশেষ সংবাদ:\n${headlinesContext}`,
+        engine: 'extractive-fallback',
+      });
+    }
+  });
+
   app.get('/api/public/articles/:slug', (req, res) => {
     const tenantId = getRequestTenantId(req);
     const slug = decodeURIComponent(String(req.params.slug || '')).trim();
