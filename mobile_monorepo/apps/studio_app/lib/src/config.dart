@@ -11,7 +11,7 @@ class StudioConfig {
   static const int deepBlue = 0xFF0A1931;
 
   // ─── Supabase (real auth for mobile) ───
-  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: 'https://supabase.co');
+  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: 'https://fqqdpngmftoddffvdukn.supabase.co');
   static const String supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
   // ─── Live infrastructure (unchanged) ───

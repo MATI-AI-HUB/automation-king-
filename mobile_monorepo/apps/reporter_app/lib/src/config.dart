@@ -13,7 +13,7 @@ class ReporterConfig {
   static String get submitEndpoint => '$apiBase/api/collections/articles/records';
 
   // ─── Supabase (primary path) ───
-  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: 'https://supabase.co');
+  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: 'https://fqqdpngmftoddffvdukn.supabase.co');
   static const String supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
   /// Supabase is now the primary path.
