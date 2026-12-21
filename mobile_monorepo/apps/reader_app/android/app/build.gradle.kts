@@ -14,13 +14,16 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(17))
+    }
+}
+
 android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
     namespace = "com.banglarvoice.reader"
     compileSdk = 36
@@ -74,13 +77,6 @@ android {
     }
 }
 
-android {
-    lint {
-        // Metaspace OOM এড়াতে release lint বন্ধ (স্যান্ডবক্স 2GB সীমা)
-        checkReleaseBuilds = false
-        abortOnError = false
-    }
-}
 
 flutter {
     source = "../.."

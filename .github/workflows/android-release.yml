@@ -55,8 +55,16 @@ jobs:
           SB_ANON: ${{ secrets.SUPABASE_ANON_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
           flutter pub get
-          TARGET="lib/main_${{ matrix.app }}.dart"
-          if [ ! -f "$TARGET" ]; then TARGET="lib/main.dart"; fi
+          SHORT_NAME="${{ matrix.app }}"
+          SHORT_NAME="${SHORT_NAME%_app}"
+          if [ -f "lib/main_${SHORT_NAME}.dart" ]; then
+            TARGET="lib/main_${SHORT_NAME}.dart"
+          elif [ -f "lib/main_${{ matrix.app }}.dart" ]; then
+            TARGET="lib/main_${{ matrix.app }}.dart"
+          else
+            TARGET="lib/main.dart"
+          fi
+          echo "Building ${{ matrix.app }} -> $TARGET"
           BUILD_NUM=${{ github.run_number }}
           DART_DEFINES="--dart-define=API_BASE_URL=https://banglar-voice-api.onrender.com --dart-define=PUBLIC_WEB_URL=https://banglar-voice-studio.vercel.app --dart-define=SUPABASE_URL=https://fqqdpngmftoddffvdukn.supabase.co"
           if [ -n "$SB_ANON" ]; then
