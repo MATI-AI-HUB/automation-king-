@@ -34,7 +34,7 @@ import {
 import { evaluateBroadcastQcGate } from './qcGate.ts';
 import { mirrorMediaFileToObjectStorage } from './objectStorage.ts';
 import { dispatchGitHubVideoRenderFallback } from './renderFallback.ts';
-import { fetchLightweightWireContext } from './retriever.ts';
+import { fetchLightweightWireContext, isSensitiveStoryText } from './retriever.ts';
 import type {
   AiProviderId,
   BroadcastPackageRecord,
@@ -629,6 +629,10 @@ Verified Source Count: ${verifiedSources.length}`,
     screenLabelBn: visualResult.mandatoryScreenLabelBn,
   };
 
+  if (isSensitiveStoryText(`${params.topicQuery} ${editorial.headline_bn}`)) {
+    strictContract.pipeline_meta.verification_status = 'FLAGGED_FOR_HUMAN_REVIEW';
+    pipelineNotes.push('Sensitive-story gate held article for human editor approval.');
+  }
   const isVerifiedForAutoPublish = qcReport.passed && strictContract.pipeline_meta.verification_status === 'VERIFIED';
   if (isVerifiedForAutoPublish) {
     upsertPublicArticle(publishedArticleRecord, safeTenantId);
@@ -665,7 +669,8 @@ Verified Source Count: ${verifiedSources.length}`,
     detail: `TV 10-foot playout queue ${qcReport.passed ? 'PASSED' : 'FLAGGED'} (${qcReport.score}% QC).`,
   }, safeTenantId);
 
-  if (videoPath) {
+  let youtubeWatchUrl: string | undefined;
+  if (videoPath && isVerifiedForAutoPublish) {
     const ytUpload = await uploadBroadcastMp4ToYouTube(
       {
         videoPath,
@@ -679,6 +684,7 @@ Verified Source Count: ${verifiedSources.length}`,
       { tenantId: safeTenantId },
     );
     pipelineNotes.push(ytUpload.reason);
+    if (ytUpload.watchUrl) youtubeWatchUrl = ytUpload.watchUrl;
     if (ytUpload.uploaded && ytUpload.youtubeVideoId) {
       upsertYouTubeVideo({
         id: `yt_${packageId}`,
@@ -709,6 +715,8 @@ Verified Source Count: ${verifiedSources.length}`,
     summaryBn: publishedArticleRecord.deck,
     articleUrl: canonicalArticleUrl,
     cardImagePath: broadcastCardPath,
+    videoPath,
+    youtubeWatchUrl,
     categoryBn: articleCategory,
     isBreaking: accentColor === '#D9232E',
     taslCredit: visualResult.taslCredit,

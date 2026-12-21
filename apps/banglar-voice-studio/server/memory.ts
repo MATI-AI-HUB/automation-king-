@@ -750,7 +750,7 @@ export function recordEpisodicMemory(
   );
   void mirrorUpsertToCloud(
     'episodic_memory',
-    'id',
+    'tenant_id, dedup_hash',
     {
       id: entry.id,
       tenant_id: safeTenantId,

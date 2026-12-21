@@ -53,6 +53,8 @@ export async function dispatchVerifiedPackageToSocial(
     summaryBn: string;
     articleUrl: string;
     cardImagePath: string;
+    videoPath?: string | null;
+    youtubeWatchUrl?: string;
     categoryBn: string;
     isBreaking: boolean;
     taslCredit: string;
@@ -142,6 +144,49 @@ export async function dispatchVerifiedPackageToSocial(
     );
   }
 
+  // 1b. Facebook Page Video API (uploads peak-hour MP4 when available & verified)
+  if (fbPageId && fbToken && params.videoPath && fs.existsSync(params.videoPath)) {
+    try {
+      const vForm = new FormData();
+      const vBytes = fs.readFileSync(params.videoPath);
+      vForm.append('source', new Blob([vBytes], { type: 'video/mp4' }), `${params.packageId}.mp4`);
+      vForm.append('title', `${params.isBreaking ? '🔴 ব্রেকিং | ' : ''}${params.headlineBn}`.slice(0, 200));
+      vForm.append(
+        'description',
+        `${params.summaryBn.slice(0, 320)}\n\nবিস্তারিত: ${params.articleUrl}${params.youtubeWatchUrl ? `\nYouTube: ${params.youtubeWatchUrl}` : ''}\n(${params.categoryBn} · বাংলার ভয়েস)\nতথ্য ও চিত্র: ${params.taslCredit}`,
+      );
+      vForm.append('access_token', fbToken);
+      const fvRes = await fetchImpl(
+        `https://graph-video.facebook.com/v21.0/${encodeURIComponent(fbPageId)}/videos`,
+        { method: 'POST', body: vForm, signal: AbortSignal.timeout(90_000) },
+      );
+      const fvData = (await fvRes.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+      if (!fvRes.ok) throw new Error(fvData.error?.message || `HTTP ${fvRes.status}`);
+      const vidRef = fvData.id || fbPageId;
+      logs.push(
+        recordSocialPublishLog({
+          id: `soc_fb_vid_${params.packageId}`,
+          packageId: params.packageId,
+          channel: 'facebook',
+          status: 'published',
+          externalRef: `https://www.facebook.com/${fbPageId}/videos/${vidRef}`,
+          detail: `Published broadcast MP4 video to Facebook Page (${vidRef}).`,
+        }, tenantId),
+      );
+    } catch (err) {
+      logs.push(
+        recordSocialPublishLog({
+          id: `soc_fb_vid_${params.packageId}`,
+          packageId: params.packageId,
+          channel: 'facebook',
+          status: 'queued',
+          externalRef: params.youtubeWatchUrl || params.articleUrl,
+          detail: `Facebook video dispatch queued: ${err instanceof Error ? err.message : 'Graph video error'}`,
+        }, tenantId),
+      );
+    }
+  }
+
   // 2. X / Social Distribution Webhook (HTTPS SSRF-safe signed/JSON dispatch)
   const webhookUrl = readSecret(['SOCIAL_WEBHOOK_URL'], 'social_webhook_url', env, vaultReader);
   if (webhookUrl && isSafeHttpsWebhook(webhookUrl)) {
@@ -157,6 +202,7 @@ export async function dispatchVerifiedPackageToSocial(
           headlineBn: params.headlineBn,
           summaryBn: params.summaryBn.slice(0, 280),
           articleUrl: params.articleUrl,
+          ...(params.youtubeWatchUrl ? { youtubeWatchUrl: params.youtubeWatchUrl } : {}),
           taslCredit: params.taslCredit,
         }),
         signal: AbortSignal.timeout(12_000),

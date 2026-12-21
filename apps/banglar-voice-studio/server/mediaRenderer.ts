@@ -326,12 +326,12 @@ export async function renderBroadcastMp4(params: {
   // Input 1: Layer 2+3 glass-matte lower-third & hairline frame with 0.5s ease-out reveal
   // Input 2: Synthesized WAV voiceover (or silent AAC bed if TTS fallback exhausted)
   const bgFilter = useBroll
-    ? `[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=25,eq=contrast=1.04:saturation=0.92,trim=duration=${safeDuration},setpts=PTS-STARTPTS[bg]`
-    : `[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,zoompan=z='min(zoom+0.0008,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${safeDuration * 25}:s=1920x1080:fps=25,eq=contrast=1.04:saturation=0.92[bg]`;
+    ? `[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=25,eq=contrast=1.04:saturation=0.92,trim=duration=${safeDuration},setpts=PTS-STARTPTS[bg]`
+    : `[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=25,eq=contrast=1.04:saturation=0.92[bg]`;
 
   const filterComplex = [
     bgFilter,
-    `[1:v]scale=1920:1080,format=rgba,fade=t=in:st=0:d=0.5:alpha=1[ov]`,
+    `[1:v]scale=1280:720,format=rgba,fade=t=in:st=0:d=0.5:alpha=1[ov]`,
     `[bg][ov]overlay=0:0,fade=t=in:st=0:d=0.5,fade=t=out:st=${fadeOutStart}:d=0.5[vout]`,
   ].join(';');
 
@@ -363,9 +363,9 @@ export async function renderBroadcastMp4(params: {
     '-threads',
     '1',
     '-preset',
-    'veryfast',
+    'ultrafast',
     '-crf',
-    '23',
+    '25',
     '-pix_fmt',
     'yuv420p',
     '-c:a',
