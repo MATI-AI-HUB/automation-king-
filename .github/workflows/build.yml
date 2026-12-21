@@ -1,41 +1,45 @@
-name: Build Flutter Apps
+name: Build All 5 Flutter APKs
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        app: [reader_app, reporter_app]
+        app: [reader_app, admin_app, reporter_app, studio_app, tv_app]
     steps:
       - uses: actions/checkout@v4
-      
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: 'temurin'
           java-version: '17'
-          
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
-          
+
       - name: Install dependencies
         working-directory: ./mobile_monorepo/apps/${{ matrix.app }}
         run: flutter pub get
-        
-      - name: Build APK
+
+      - name: Build Universal APK
         working-directory: ./mobile_monorepo/apps/${{ matrix.app }}
-        run: flutter build apk --release --split-per-abi
-        
+        run: |
+          TARGET="lib/main_${{ matrix.app }}.dart"
+          if [ ! -f "$TARGET" ]; then TARGET="lib/main.dart"; fi
+          flutter build apk --release --target "$TARGET"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.app }}-apks
-          path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/flutter-apk/*.apk
+          name: ${{ matrix.app }}-apk
+          path: mobile_monorepo/apps/${{ matrix.app }}/build/app/outputs/flutter-apk/app-release.apk
