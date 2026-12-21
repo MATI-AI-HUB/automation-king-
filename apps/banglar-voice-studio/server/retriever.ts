@@ -20,6 +20,57 @@ export const APPROVED_SOURCE_DOMAINS = [
   'bbc.com',
 ];
 
+const DEFAULT_AUTO_PUBLISH_WIRE_HOSTS = [
+  'news.un.org',
+  'en.wikinews.org',
+  'commons.wikimedia.org',
+  'loc.gov',
+  'dvidshub.net',
+  'archive.org',
+];
+
+const SENSITIVE_STORY_PATTERN =
+  /\b(murder|killed|killing|rape|assault|ransom|hostage|kidnap|massacre|bomb|explosion|shooting|terror|militant|riot|communal|sectarian|suicide|abuse|minor|child|rohingya|refugee|migrant|election|vote|parliament|senate|defence|defense|war|airstrike|impeach|coup|protest|sanction|lawsuit|defam|arrest|indict|verdict|scandal|corrupt|pandemic|epidemic|outbreak|blasphemy|mosque|temple|church)\b|(খুন|হত্যা|ধর্ষণ|অপহরণ|মুক্তিপণ|সংঘর্ষ|দাঙ্গা|বিস্ফোরণ|আত্মহত্যা|শিশু নির্যাতন|জঙ্গি|রোহিঙ্গা|নির্বাচন|ভোট|সংসদ|বিক্ষোভ|গ্রেপ্তার|মামলা|মানহানি|দুর্নীতি|মহামারি|সাম্প্রদায়িক|ধর্মীয়)/i;
+
+export function isAutoPublishPermittedSource(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const extra = (process.env.AUTO_PUBLISH_WIRE_HOSTS || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase().replace(/^www\./, ''))
+      .filter(Boolean);
+    return [...DEFAULT_AUTO_PUBLISH_WIRE_HOSTS, ...extra].some(
+      (d) => host === d || host.endsWith(`.${d}`),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isSensitiveStoryText(text: string): boolean {
+  return SENSITIVE_STORY_PATTERN.test(String(text ?? ''));
+}
+
+export function isSimilarWireStory(candidate: string, existingList: string[], threshold = 0.45): boolean {
+  const clean = (v: string) => String(v ?? '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const cNorm = clean(candidate);
+  if (!cNorm) return false;
+  for (const prev of existingList) {
+    const pNorm = clean(prev);
+    if (!pNorm) continue;
+    if (pNorm === cNorm || pNorm.includes(cNorm.slice(0, 24)) || cNorm.includes(pNorm.slice(0, 24))) return true;
+    const a = new Set(cNorm.split(' ').filter((w) => w.length >= 4));
+    const b = new Set(pNorm.split(' ').filter((w) => w.length >= 4));
+    if (a.size === 0 || b.size === 0) continue;
+    let shared = 0;
+    for (const w of a) if (b.has(w)) shared += 1;
+    if (shared / Math.max(a.size, b.size) >= threshold) return true;
+  }
+  return false;
+}
+
 const LIGHTWEIGHT_WIRE_FEEDS: Array<{ name: string; url: string }> = [
   { name: 'UN News Global', url: 'https://news.un.org/feed/subscribe/en/news/all/rss.xml' },
   { name: 'Al Jazeera Wire', url: 'https://www.aljazeera.com/xml/rss/all.xml' },

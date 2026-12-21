@@ -45,7 +45,7 @@ export function getProviderCandidateModels(provider: AiProviderId, env: NodeJS.P
   const extra = (v?: string) => (v ? v.split(',').map((s) => s.trim()) : []);
   switch (provider) {
     case 'gemini': return dedupe([env.GEMINI_MODEL || 'gemini-3.5-flash-lite', ...extra(env.GEMINI_FALLBACK_MODELS), 'gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
-    case 'groq': return dedupe([env.GROQ_MODEL, ...extra(env.GROQ_FALLBACK_MODELS), 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']);
+    case 'groq': return dedupe([env.GROQ_MODEL, ...extra(env.GROQ_FALLBACK_MODELS), 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
     case 'openrouter': return dedupe([env.OPENROUTER_MODEL, ...extra(env.OPENROUTER_FALLBACK_MODELS), 'google/gemma-4-31b-it:free', 'z-ai/glm-5.3:free', 'google/gemma-4-26b-a4b-it:free']);
     case 'meta': return dedupe([env.META_LLAMA_MODEL || 'Llama-3.3-70B-Instruct', ...extra(env.META_FALLBACK_MODELS)]);
     case 'agnes': return dedupe([env.AGNES_AI_MODEL || 'agnes-3.0-flash', ...extra(env.AGNES_FALLBACK_MODELS)]);

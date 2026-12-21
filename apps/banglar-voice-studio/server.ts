@@ -66,7 +66,7 @@ import { computeWordBudget, normalizeBanglaBroadcastScript } from './server/norm
 import { runAutonomousNewsPipeline } from './server/pipeline.ts';
 import { checkRolePermission, evaluateEditorialPolicyGate } from './server/policyGate.ts';
 import { evaluateBroadcastQcGate } from './server/qcGate.ts';
-import { fetchLightweightWireContext } from './server/retriever.ts';
+import { fetchLightweightWireContext, isAutoPublishPermittedSource, isSensitiveStoryText, isSimilarWireStory } from './server/retriever.ts';
 import {
   generateBengaliSocialPhotoCard,
   runStudioFullE2ECheck,
@@ -1682,16 +1682,23 @@ async function startServer() {
       let topic = AUTOPILOT_TOPICS[Math.floor(now / 60000) % AUTOPILOT_TOPICS.length];
       try {
         const wire = await fetchLightweightWireContext('Bangladesh world economy technology climate breaking');
-        const recentHeadlines = listEpisodicMemory(15, tenantId).map((m) =>
-          m.topic_normalized.toLowerCase(),
-        );
+        const recentTexts = [
+          ...listEpisodicMemory(100, tenantId).flatMap((m) => [m.topic_normalized, m.headline_bn]),
+          ...listPublicArticles(100, tenantId).flatMap((a) => [a.slug.replace(/-/g, ' '), a.sourceName, a.headline]),
+        ];
         const freshWireItem = wire.items.find(
           (w) =>
             w.title.length >= 15 &&
-            !recentHeadlines.some((prev) => prev.includes(w.title.slice(0, 18).toLowerCase())),
+            isAutoPublishPermittedSource(w.url) &&
+            !isSensitiveStoryText(`${w.title} ${w.summaryText}`) &&
+            !isSimilarWireStory(w.title, recentTexts),
         );
         if (freshWireItem) {
           topic = freshWireItem.title;
+        } else {
+          const unusedFallback = AUTOPILOT_TOPICS.find((t) => !isSimilarWireStory(t, recentTexts));
+          if (!unusedFallback) continue;
+          topic = unusedFallback;
         }
       } catch {
         // Retain curated fallback topic cleanly
