@@ -19,9 +19,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     namespace = "com.banglarvoice.reader"
     compileSdk = 36
 
@@ -75,6 +72,13 @@ android {
         // Metaspace OOM এড়াতে release lint বন্ধ (স্যান্ডবক্স 2GB সীমা)
         checkReleaseBuilds = false
         abortOnError = false
+    }
+}
+
+// Built-in Kotlin (AGP 9+): replaces the old Kotlin-options DSL that AGP 9 removed.
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
