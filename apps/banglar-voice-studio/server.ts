@@ -569,6 +569,43 @@ async function startServer() {
     });
   });
 
+  app.get('/api/public/videos.json', (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const rawLimit = Number.parseInt(String(req.query?.limit ?? '12'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 30) : 12;
+    const videos = listYouTubeVideos(limit, tenantId);
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    res.json({
+      ok: true,
+      tenantId,
+      items: videos,
+      videos,
+    });
+  });
+
+  app.get('/api/public/live.json', (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const switches = getKillSwitchMap(tenantId);
+    const articles = listPublicArticles(10, tenantId);
+    const breaking = articles.filter((a) => a.isBreaking);
+    const items = (breaking.length > 0 ? breaking : articles.slice(0, 5)).map((a) => ({
+      id: a.id,
+      slug: a.slug,
+      headline: a.headline,
+      summary: a.deck,
+      category: a.category,
+      publishedLabel: a.publishedLabel,
+    }));
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=120');
+    res.json({
+      ok: true,
+      tenantId,
+      bannerOverride: switches.tv_breaking_banner_override,
+      emergencyFreeze: switches.emergency_broadcast_freeze,
+      items,
+    });
+  });
+
   app.get('/api/public/articles/:slug', (req, res) => {
     const tenantId = getRequestTenantId(req);
     const slug = decodeURIComponent(String(req.params.slug || '')).trim();
