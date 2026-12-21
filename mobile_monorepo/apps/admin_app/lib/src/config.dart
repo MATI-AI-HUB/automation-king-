@@ -5,11 +5,11 @@ class AdminConfig {
   AdminConfig._();
 
   static const String defaultBase = 'https://banglarvoice24news.com';
-  static const String _defined = String.fromEnvironment('API_BASE');
+  static const String _defined = String.fromEnvironment('API_BASE', defaultValue: 'https://banglar-voice-api.onrender.com');
   static String currentBase = _defined.isNotEmpty ? _defined : defaultBase;
 
   // ─── Supabase (real auth for mobile) ───
-  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: 'https://supabase.co');
   static const String supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
   // ─── Admin endpoints ───

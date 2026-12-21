@@ -72,7 +72,7 @@ jobs:
           fi
           echo "Building ${{ matrix.app }} -> $TARGET"
           BUILD_NUM=${{ github.run_number }}
-          DART_DEFINES="--dart-define=API_BASE_URL=https://banglar-voice-api.onrender.com --dart-define=PUBLIC_WEB_URL=https://banglar-voice-studio.vercel.app --dart-define=SUPABASE_URL=https://fqqdpngmftoddffvdukn.supabase.co"
+          DART_DEFINES="--dart-define=API_BASE=https://banglar-voice-api.onrender.com --dart-define=API_BASE_URL=https://banglar-voice-api.onrender.com --dart-define=PUBLIC_WEB_URL=https://banglar-voice-studio.vercel.app --dart-define=SUPABASE_URL=https://fqqdpngmftoddffvdukn.supabase.co"
           if [ -n "$SB_ANON" ]; then
             DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_ANON_KEY=$SB_ANON"
           fi

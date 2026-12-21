@@ -8,7 +8,7 @@ class TvConfig {
   static const String defaultBase = 'https://banglarvoice24news.com';
 
   /// Compile-time override: --dart-define=API_BASE=...
-  static const String _defined = String.fromEnvironment('API_BASE');
+  static const String _defined = String.fromEnvironment('API_BASE', defaultValue: 'https://banglar-voice-api.onrender.com');
 
   static const String _prefsKey = 'bv_tv_api_base';
 

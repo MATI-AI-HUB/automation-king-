@@ -14,8 +14,8 @@ class AppConfig {
   /// Production web origin (see web app src/lib/site.ts -> SITE.url).
   static const String defaultApiBase = 'https://banglarvoice24news.com';
 
-  /// Compile-time override, e.g. --dart-define=API_BASE=http://10.0.2.2:8090
-  static const String _definedBase = String.fromEnvironment('API_BASE');
+  /// Compile-time override, e.g. --dart-define=API_BASE=https://banglar-voice-api.onrender.com
+  static const String _definedBase = String.fromEnvironment('API_BASE', defaultValue: 'https://banglar-voice-api.onrender.com');
 
   /// Persisted override key in SharedPreferences.
   static const String _prefsKey = 'api_base_url';
