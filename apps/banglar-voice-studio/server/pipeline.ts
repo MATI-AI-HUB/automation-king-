@@ -669,6 +669,7 @@ Verified Source Count: ${verifiedSources.length}`,
     detail: `TV 10-foot playout queue ${qcReport.passed ? 'PASSED' : 'FLAGGED'} (${qcReport.score}% QC).`,
   }, safeTenantId);
 
+  let youtubeWatchUrl: string | undefined;
   if (videoPath && isVerifiedForAutoPublish) {
     const ytUpload = await uploadBroadcastMp4ToYouTube(
       {
@@ -683,6 +684,7 @@ Verified Source Count: ${verifiedSources.length}`,
       { tenantId: safeTenantId },
     );
     pipelineNotes.push(ytUpload.reason);
+    if (ytUpload.watchUrl) youtubeWatchUrl = ytUpload.watchUrl;
     if (ytUpload.uploaded && ytUpload.youtubeVideoId) {
       upsertYouTubeVideo({
         id: `yt_${packageId}`,
@@ -713,6 +715,8 @@ Verified Source Count: ${verifiedSources.length}`,
     summaryBn: publishedArticleRecord.deck,
     articleUrl: canonicalArticleUrl,
     cardImagePath: broadcastCardPath,
+    videoPath,
+    youtubeWatchUrl,
     categoryBn: articleCategory,
     isBreaking: accentColor === '#D9232E',
     taslCredit: visualResult.taslCredit,
