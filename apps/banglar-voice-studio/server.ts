@@ -630,7 +630,7 @@ async function startServer() {
       return;
     }
 
-    const fallbackSummary = article.deck || article.bodyBn?.slice(0, 320) || article.headline;
+    const fallbackSummary = article.deck || article.deck?.slice(0, 320) || article.headline;
     if (!hasAnyConfiguredAiProvider(process.env, tenantId)) {
       res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
       res.json({
@@ -649,7 +649,7 @@ async function startServer() {
         tenantId,
         timeoutMs: 12_000,
         systemInstruction: 'You are a concise Bangla news editor. Summarize the article in 2-3 clear Bengali sentences without fabricating facts.',
-        prompt: `শিরোনাম: ${article.headline}\nবিবরণ: ${article.deck}\nমূল সংবাদ: ${(article.bodyBn || '').slice(0, 2500)}`,
+        prompt: `শিরোনাম: ${article.headline}\nবিবরণ: ${article.deck}\nমূল সংবাদ: ${(article.deck || '').slice(0, 2500)}`,
       });
       res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
       res.json({
@@ -657,8 +657,8 @@ async function startServer() {
         slug: article.slug,
         headline: article.headline,
         summary: result.text?.trim() || fallbackSummary,
-        engine: result.provider,
-        model: result.model,
+        engine: result.providerUsed,
+        model: result.modelUsed,
       });
     } catch {
       res.json({
@@ -704,8 +704,8 @@ async function startServer() {
       res.json({
         ok: true,
         reply: result.text?.trim() || `সর্বশেষ সংবাদ:\n${headlinesContext}`,
-        engine: result.provider,
-        model: result.model,
+        engine: result.providerUsed,
+        model: result.modelUsed,
       });
     } catch {
       res.json({
