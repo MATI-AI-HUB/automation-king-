@@ -6,7 +6,7 @@ const path = require('path');
 
 // Load env from frontend/.env.local (fallback to process.env)
 const ROOT = path.resolve(__dirname, '../../..');
-const envPath = path.join(ROOT, 'frontend/.env.local');
+const envPath = path.join(ROOT, '.env');
 if (fs.existsSync(envPath)) {
   const content = fs.readFileSync(envPath, 'utf8');
   for (const line of content.split('\n')) {

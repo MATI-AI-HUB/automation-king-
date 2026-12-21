@@ -18,7 +18,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const OUTPUT = path.resolve(__dirname, 'output');
 fs.mkdirSync(OUTPUT, { recursive: true });
 
-const envPath = path.join(ROOT, 'frontend/.env.local');
+const envPath = path.join(ROOT, '.env');
 if (fs.existsSync(envPath)) {
   const envContent = fs.readFileSync(envPath, 'utf8');
   for (const line of envContent.split('\n')) {
