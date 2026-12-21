@@ -82,8 +82,16 @@ export default function App() {
               category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
             }))
           : [];
-        if (rawList.length > 0) {
-          setPublicArticles(rawList);
+        const seedIds = new Set([
+          'dhaka-metro-corridor-2026',
+          'padma-logistics-hub-2026',
+          'chattogram-port-automation-2026',
+          'un-geneva-ai-governance-2026'
+        ]);
+        const realOnly = rawList.filter((a: any) => !seedIds.has(a.id));
+        const finalArticles = (realOnly.length > 0 ? realOnly : rawList).slice().reverse();
+        if (finalArticles.length > 0) {
+          setPublicArticles(finalArticles);
         }
         if (Array.isArray(data.videos)) {
           setVideos(data.videos);
