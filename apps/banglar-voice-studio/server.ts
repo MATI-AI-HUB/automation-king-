@@ -846,7 +846,7 @@ async function startServer() {
     if (!resolvedPath.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
       if (/\.(png|jpe?g|webp)$/i.test(safeName)) {
       const seed = encodeURIComponent(safeName.replace(/\.[^.]+$/, ''));
-      return res.redirect(302, `https://picsum.photos{seed}/1280/720`);
+      return res.redirect(302, `https://picsum.photos/seed/${seed}/1280/720`);
     }
     return res.status(404).json({ error: 'Media asset not found' });
     }
