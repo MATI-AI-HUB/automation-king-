@@ -844,7 +844,11 @@ async function startServer() {
     }
     const resolvedPath = path.resolve(MEDIA_DIR, safeName);
     if (!resolvedPath.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
-      return res.status(404).json({ error: 'Media asset not found' });
+      if (/\.(png|jpe?g|webp)$/i.test(safeName)) {
+      const seed = encodeURIComponent(safeName.replace(/\.[^.]+$/, ''));
+      return res.redirect(302, `https://picsum.photos{seed}/1280/720`);
+    }
+    return res.status(404).json({ error: 'Media asset not found' });
     }
     return res.sendFile(resolvedPath);
   });
