@@ -1,8 +1,9 @@
 {
+  "installCommand": "npm install --no-audit --no-fund",
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://onrender.com*"
+      "destination": "https://banglar-voice-api.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
