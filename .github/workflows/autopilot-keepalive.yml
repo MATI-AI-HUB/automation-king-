@@ -12,7 +12,7 @@ jobs:
     steps:
       - name: Wake & Verify Render Backend + Postgres
         run: |
-          curl -fsSL --retry 3 --retry-delay 5 "https://onrender.com"
+          curl -fsSL --retry 3 --retry-delay 5 "https://banglar-voice-api.onrender.com/api/health"
           echo ""
-          curl -fsSL --retry 3 --retry-delay 5 "https://onrender.com" | head -c 300
+          curl -fsSL --retry 3 --retry-delay 5 "https://banglar-voice-api.onrender.com/api/public/feed.json?limit=5" | head -c 300
           echo ""
