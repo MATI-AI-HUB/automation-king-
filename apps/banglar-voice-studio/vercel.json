@@ -2,6 +2,10 @@
   "installCommand": "npm install --no-audit --no-fund",
   "rewrites": [
     {
+      "source": "/api/public/feed",
+      "destination": "https://banglar-voice-api.onrender.com/api/public/feed.json"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://banglar-voice-api.onrender.com/api/:path*"
     },
