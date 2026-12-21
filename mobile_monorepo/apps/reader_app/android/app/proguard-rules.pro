@@ -1,0 +1,4 @@
+-keep class io.flutter.** { *; }
+-keep class com.banglarvoice.** { *; }
+-dontwarn javax.naming.**
+-dontwarn org.slf4j.**
