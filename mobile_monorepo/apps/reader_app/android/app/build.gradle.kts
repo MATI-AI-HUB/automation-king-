@@ -16,14 +16,14 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-compileOptions {
+    compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-namespace = "com.banglarvoice.reader"
+    namespace = "com.banglarvoice.reader"
     compileSdk = 36
 
-// Release-lint (lintVital) crashes the 2GB CI runner with "Metaspace" OOM
+    // Release-lint (lintVital) crashes the 2GB CI runner with "Metaspace" OOM
     // after the 896m Gradle heap is consumed; Flutter release builds already
     // fail hard on real errors via the compiler, so lint-vital adds no safety.
     lint {
