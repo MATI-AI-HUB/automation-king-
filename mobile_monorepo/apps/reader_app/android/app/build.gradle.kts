@@ -15,6 +15,13 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
     namespace = "com.banglarvoice.reader"
     compileSdk = 36
 
@@ -55,16 +62,11 @@ android {
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             } else {
+                signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = false
             isShrinkResources = false
         }
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
@@ -80,9 +82,3 @@ flutter {
     source = "../.."
 }
 
-
-dependencies {
-}
-dependencies {
-    implementation("androidx.concurrent:concurrent-futures:1.2.0")
-}
