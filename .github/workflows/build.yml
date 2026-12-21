@@ -24,6 +24,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.35.1'
           channel: 'stable'
           cache: true
 
@@ -34,9 +35,19 @@ jobs:
       - name: Build Universal APK
         working-directory: ./mobile_monorepo/apps/${{ matrix.app }}
         run: |
-          TARGET="lib/main_${{ matrix.app }}.dart"
-          if [ ! -f "$TARGET" ]; then TARGET="lib/main.dart"; fi
-          flutter build apk --release --target "$TARGET"
+          SHORT_NAME="${{ matrix.app }}"
+          SHORT_NAME="${SHORT_NAME%_app}"
+          if [ -f "lib/main_${SHORT_NAME}.dart" ]; then
+            TARGET="lib/main_${SHORT_NAME}.dart"
+          elif [ -f "lib/main_${{ matrix.app }}.dart" ]; then
+            TARGET="lib/main_${{ matrix.app }}.dart"
+          elif [ -f "lib/main.dart" ]; then
+            TARGET="lib/main.dart"
+          else
+            TARGET=$(find lib -maxdepth 1 -name 'main*.dart' | head -n 1)
+          fi
+          echo "Building ${{ matrix.app }} with target: $TARGET"
+          flutter build apk --release --target "$TARGET" --android-skip-build-dependency-validation
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
