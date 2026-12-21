@@ -1752,7 +1752,7 @@ export function listPublicArticleTimestamps(
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const rows = db
     .prepare(
-      `SELECT id, slug, created_at_utc FROM articles WHERE tenant_id = ? ORDER BY created_at_utc DESC LIMIT ?`,
+      `SELECT id, slug, created_at_utc FROM articles WHERE tenant_id = ? ORDER BY CASE WHEN id IN ('dhaka-metro-corridor-2026','padma-logistics-hub-2026','chattogram-port-automation-2026','un-geneva-ai-governance-2026') THEN 1 ELSE 0 END ASC, created_at_utc DESC, rowid DESC LIMIT ?`,
     )
     .all(safeTenantId, limit) as Array<{ id: string; slug: string; created_at_utc: number }>;
   const map: Record<string, string> = {};
