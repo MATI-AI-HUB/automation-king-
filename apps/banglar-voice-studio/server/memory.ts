@@ -2607,7 +2607,9 @@ const videoCnt = (
     .prepare(`SELECT COUNT(*) AS cnt FROM videos WHERE tenant_id = ?`)
     .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
 ).cnt;
-if (videoCnt === 0) {
+// Remove legacy test/demo YouTube videos (M7lc1UVf-VE, aqz-KE-bpKQ, YE7VzlLtp-4, LXb3EKWsInQ)
+db.prepare("DELETE FROM videos WHERE tenant_id = ? AND youtube_video_id IN ('M7lc1UVf-VE','aqz-KE-bpKQ','YE7VzlLtp-4','LXb3EKWsInQ')").run(DEFAULT_DB_TENANT_ID);
+if (false && videoCnt === 0) {
   const seedVideos: Array<Omit<YouTubeVideoRecord, 'createdAtUtc'> & { createdAtUtcMs: number }> = [
     {
       id: 'yt_hub_01',
