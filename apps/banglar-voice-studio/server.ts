@@ -573,7 +573,7 @@ async function startServer() {
     const tenantId = getRequestTenantId(req);
     const rawLimit = Number.parseInt(String(req.query?.limit ?? '12'), 10);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 30) : 12;
-    const videos = listYouTubeVideos(limit, tenantId);
+    const videos = listYouTubeVideos(limit, tenantId).filter((v: any) => !['M7lc1UVf-VE','aqz-KE-bpKQ','YE7VzlLtp-4','LXb3EKWsInQ'].includes(v.youtubeVideoId));
     res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
     res.json({
       ok: true,
