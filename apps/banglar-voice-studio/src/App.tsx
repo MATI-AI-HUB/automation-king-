@@ -68,8 +68,22 @@ export default function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
-        if (Array.isArray(data.articles) && data.articles.length > 0) {
-          setPublicArticles(data.articles);
+        const rawList = Array.isArray(data.articles) && data.articles.length > 0
+          ? data.articles
+          : Array.isArray(data.items) && data.items.length > 0
+          ? data.items.map((it: any) => ({
+              ...it,
+              slug: it.slug || it.id,
+              headlineBn: it.headlineBn || it.title || '',
+              summaryBn: it.summaryBn || it.summary || it.content_text || '',
+              bodyBn: it.bodyBn || it.content_text || '',
+              imageUrl: it.imageUrl || it.image || '',
+              publishedAt: it.publishedAt || it.date_published || new Date().toISOString(),
+              category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
+            }))
+          : [];
+        if (rawList.length > 0) {
+          setPublicArticles(rawList);
         }
         if (Array.isArray(data.videos)) {
           setVideos(data.videos);
