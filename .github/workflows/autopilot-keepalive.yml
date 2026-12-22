@@ -62,6 +62,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, urllib.request
+          from datetime import datetime, timezone
 
           base = "https://banglar-voice-api.onrender.com"
           def get(path):
@@ -71,19 +72,44 @@ jobs:
           health = get("/api/health")
           feed = get("/api/public/feed.json?limit=5")
           videos = get("/api/public/videos.json?limit=12")
+          video_items = videos.get("items", videos.get("videos", []))
+          demo_ids = {
+              "M7lc1UVf-VE",
+              "aqz-KE-bpKQ",
+              "YE7VzlLtp-4",
+              "LXb3EKWsInQ",
+          }
+          leaked_demo_ids = sorted({
+              item.get("youtubeVideoId") for item in video_items
+              if item.get("youtubeVideoId") in demo_ids
+          })
           print("LIVE SYSTEM", json.dumps({
               "dbBackend": health.get("dbBackend"),
               "cloudReady": health.get("cloudReady"),
-              "autopilotEnabled": health.get("scheduler", {}).get("autopilotEnabled"),
+              "scheduler": health.get("scheduler"),
               "configuredAiProviders": health.get("configuredAiProviders"),
           }, ensure_ascii=False))
-          print("LATEST ARTICLES", json.dumps([
+          articles = [
               {"title": item.get("title"), "published": item.get("date_published")}
               for item in feed.get("items", [])[:5]
-          ], ensure_ascii=False))
-          video_items = videos.get("items", videos.get("videos", []))
+          ]
+          print("LATEST ARTICLES", json.dumps(articles, ensure_ascii=False))
           print("PUBLIC VIDEOS", json.dumps([
               {"title": item.get("titleBn"), "youtubeVideoId": item.get("youtubeVideoId")}
               for item in video_items
           ], ensure_ascii=False))
+          if leaked_demo_ids:
+              raise SystemExit(f"Legacy demo YouTube videos remain public: {leaked_demo_ids}")
+          published_dates = [
+              datetime.fromisoformat(item["published"].replace("Z", "+00:00"))
+              for item in articles if item.get("published")
+          ]
+          if not published_dates:
+              raise SystemExit("No timestamped verified news articles are public")
+          latest_age_minutes = (
+              datetime.now(timezone.utc) - max(published_dates)
+          ).total_seconds() / 60
+          print(f"LATEST_PUBLISHED_AGE_MINUTES {latest_age_minutes:.1f}")
+          if latest_age_minutes > 60:
+              raise SystemExit(f"News publication is stale: latest article is {latest_age_minutes:.1f} minutes old")
           PY

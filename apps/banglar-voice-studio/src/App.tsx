@@ -5,7 +5,7 @@ import type {
   KillSwitchKey,
   YouTubeVideoRecord,
 } from '../server/types';
-import { ARTICLES, type NewsArticle } from './data/newsroomData';
+import type { NewsArticle } from './data/newsroomData';
 import { AudioMiniPlayer } from './components/AudioMiniPlayer';
 import { PortalView } from './components/PortalView';
 import { PublicPortalExtras } from './components/PublicPortalExtras';
@@ -40,7 +40,7 @@ export default function App() {
     return 'light';
   });
 
-  const [publicArticles, setPublicArticles] = useState<NewsArticle[]>(ARTICLES);
+  const [publicArticles, setPublicArticles] = useState<NewsArticle[]>([]);
   const [videos, setVideos] = useState<YouTubeVideoRecord[]>([]);
   const [epaperEditions, setEpaperEditions] = useState<EpaperEditionRecord[]>([]);
   const [killSwitches, setKillSwitches] = useState<Partial<Record<KillSwitchKey, boolean>>>({
@@ -165,8 +165,12 @@ export default function App() {
   }, []);
 
   const handleNextAudio = useCallback(() => {
+    if (publicArticles.length === 0) {
+      setIsAudioPlaying(false);
+      return;
+    }
     setActiveAudioArticle((current) => {
-      const pool = publicArticles.length > 0 ? publicArticles : ARTICLES;
+      const pool = publicArticles;
       if (!current) return pool[0];
       const idx = pool.findIndex((a) => a.id === current.id);
       return pool[(idx + 1) % pool.length];

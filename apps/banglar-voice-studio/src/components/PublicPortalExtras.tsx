@@ -21,7 +21,7 @@ import chittagongPortImg from '../assets/images/chittagong_port_dawn_17973776461
 import dhakaSkylineImg from '../assets/images/dhaka_skyline_economy_1797377645183.jpg';
 import globalSummitImg from '../assets/images/global_diplomacy_summit_1797377643813.jpg';
 import aiLabImg from '../assets/images/semiconductor_ai_lab_1797377646859.jpg';
-import { ARTICLES, type NewsArticle } from '../data/newsroomData';
+import type { NewsArticle } from '../data/newsroomData';
 
 interface PublicPortalExtrasProps {
   articles: NewsArticle[];
@@ -103,7 +103,7 @@ export function PublicPortalExtras({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [epaperModalOpen]);
 
-  const activeArticles = articles.length > 0 ? articles : ARTICLES;
+  const activeArticles = articles;
   const activeVideos = videos.slice(0, 4);
   const activeEditions = epaperEditions.length > 0 ? epaperEditions : DEFAULT_EPAPER;
   const selectedEdition =
@@ -276,15 +276,20 @@ export function PublicPortalExtras({
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--nyt-border)] pb-3">
           <h2 className="font-bangla text-lg font-bold text-[var(--nyt-ink-primary)]">
-            ভিডিও প্রতিবেদন · ইউটিউব হাব (৪টি যাচাইকৃত বুলেটিন)
+            ভিডিও প্রতিবেদন · যাচাইকৃত ইউটিউব হাব
           </h2>
           <span className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
             বাধ্যতামূলক পর্দার লেবেল ও টিএএসএল স্বীকৃতিযুক্ত
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
-          {activeVideos.map((vid, idx) => {
+        {activeVideos.length === 0 ? (
+          <p className="font-bangla border border-[var(--nyt-border)] bg-[var(--nyt-well)] p-6 text-sm text-[var(--nyt-ink-secondary)]">
+            যাচাইকৃত চ্যানেলের কোনো ভিডিও এখনো প্রকাশিত হয়নি।
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+            {activeVideos.map((vid, idx) => {
             const isLoaded = Boolean(unmaskedVideos[vid.id]);
             const posterSrc = FALLBACK_POSTERS[idx % FALLBACK_POSTERS.length];
             return (
@@ -352,8 +357,9 @@ export function PublicPortalExtras({
                 </div>
               </article>
             );
-          })}
-        </div>
+            })}
+          </div>
+        )}
       </section>
 
       {/* 3. Daily E-Paper Archive + Capped Reader AI Assistant + Newsletter */}

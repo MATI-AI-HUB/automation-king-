@@ -343,7 +343,7 @@ test('buildVisualSearchQueries, getPublicArticleBySlug & upsertDailyEpaperFromAr
   const seed = listPublicArticles(1)[0];
   assert.ok(seed, 'Seed article must exist');
   const fetched = getPublicArticleBySlug(seed.slug);
-  assert.equal(fetched?.id, seed.id);
+  assert.equal(fetched, null, 'Starter articles are not public');
 
   const epaper = upsertDailyEpaperFromArticle(seed);
   assert.ok(epaper.sections.length >= 1);

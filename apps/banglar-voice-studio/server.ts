@@ -376,6 +376,10 @@ async function startServer() {
     const configuredAiProviders = getConfiguredAiProviders(process.env, tenantId);
     const videoCapabilities = getVideoPipelineCapabilities();
     const saasReadiness = getSaaSReadinessReport();
+    const schedulerStatus = getSchedulerStatus(tenantId);
+    const latestArticleRun = schedulerStatus.logs.find(
+      (run) => run.cadence_type === '14_min_article',
+    );
     res.json({
       ok: true,
       service: 'banglar-voice-production-server',
@@ -401,7 +405,13 @@ async function startServer() {
       videoCapabilities,
       staffTokenConfigured: saasReadiness.staffTokenConfigured,
       saasReadiness,
-      scheduler: { autopilotEnabled: getSchedulerStatus(tenantId).autopilotEnabled },
+      scheduler: {
+        autopilotEnabled: schedulerStatus.autopilotEnabled,
+        lastArticleRunAtUtc: schedulerStatus.lastArticleRunUtc
+          ? new Date(schedulerStatus.lastArticleRunUtc).toISOString()
+          : null,
+        lastArticleRunStatus: latestArticleRun?.status ?? null,
+      },
       killSwitches: switches,
     });
   });
@@ -412,7 +422,7 @@ async function startServer() {
     const bridge = getCloudBridgeStatus();
     res.json({
       tenantId,
-      articles: listPublicArticles(30, tenantId),
+      articles: listPublicArticles(30, tenantId, 0, true),
       videos: listYouTubeVideos(12, tenantId),
       epaperEditions: listEpaperEditions(6, tenantId),
       killSwitches: {
@@ -470,8 +480,8 @@ async function startServer() {
   app.get('/sitemap.xml', (req, res) => {
     const base = getPublicOrigin();
     const tenantId = getRequestTenantId(req);
-    const articles = listPublicArticles(100, tenantId);
-    const tsMap = listPublicArticleTimestamps(100, tenantId);
+    const articles = listPublicArticles(100, tenantId, 0, true);
+    const tsMap = listPublicArticleTimestamps(100, tenantId, 0, true);
     const urls = [
       `<url><loc>${xmlEsc(base)}/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>`,
       ...articles.map((a) => {
@@ -487,8 +497,8 @@ async function startServer() {
   app.get('/news-sitemap.xml', (req, res) => {
     const base = getPublicOrigin();
     const tenantId = getRequestTenantId(req);
-    const articles = listPublicArticles(100, tenantId);
-    const tsMap = listPublicArticleTimestamps(100, tenantId);
+    const articles = listPublicArticles(100, tenantId, 0, true);
+    const tsMap = listPublicArticleTimestamps(100, tenantId, 0, true);
     const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
     const entries = articles
       .filter((a) => {
@@ -507,8 +517,8 @@ async function startServer() {
   app.get('/rss.xml', (req, res) => {
     const base = getPublicOrigin();
     const tenantId = getRequestTenantId(req);
-    const articles = listPublicArticles(30, tenantId);
-    const tsMap = listPublicArticleTimestamps(30, tenantId);
+    const articles = listPublicArticles(30, tenantId, 0, true);
+    const tsMap = listPublicArticleTimestamps(30, tenantId, 0, true);
     const items = articles.map((a) => {
       const link = `${base}/news/${encodeURIComponent(a.slug)}`;
       const pubDate = tsMap[a.slug] ? `<pubDate>${new Date(tsMap[a.slug]).toUTCString()}</pubDate>` : '';
@@ -521,7 +531,7 @@ async function startServer() {
 
   app.get('/llms.txt', (req, res) => {
     const base = getPublicOrigin();
-    const articles = listPublicArticles(20, getRequestTenantId(req));
+    const articles = listPublicArticles(20, getRequestTenantId(req), 0, true);
     const lines = [
       '# বাংলার ভয়েস (Banglar Voice 24News)',
       '',
@@ -548,8 +558,8 @@ async function startServer() {
     const rawOffset = Number.parseInt(String(req.query?.offset ?? '0'), 10);
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 50) : 20;
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
-    const articles = listPublicArticles(limit, tenantId, offset);
-    const tsMap = listPublicArticleTimestamps(limit, tenantId, offset);
+    const articles = listPublicArticles(limit, tenantId, offset, true);
+    const tsMap = listPublicArticleTimestamps(limit, tenantId, offset, true);
     const base = getPublicOrigin();
     const items = articles.map((a) => {
       const compactText = a.bodyParagraphs
@@ -605,7 +615,7 @@ async function startServer() {
   app.get('/api/public/live.json', (req, res) => {
     const tenantId = getRequestTenantId(req);
     const switches = getKillSwitchMap(tenantId);
-    const articles = listPublicArticles(10, tenantId);
+    const articles = listPublicArticles(10, tenantId, 0, true);
     const breaking = articles.filter((a) => a.isBreaking);
     const items = (breaking.length > 0 ? breaking : articles.slice(0, 5)).map((a) => ({
       id: a.id,
@@ -698,7 +708,7 @@ async function startServer() {
       return;
     }
 
-    const latest = listPublicArticles(5, tenantId);
+    const latest = listPublicArticles(5, tenantId, 0, true);
     const headlinesContext = latest.map((a, i) => `${i + 1}. ${a.headline} (${a.category})`).join('\n');
 
     if (!hasAnyConfiguredAiProvider(process.env, tenantId)) {
@@ -742,7 +752,7 @@ async function startServer() {
     if (!article) {
       return res.status(404).json({ error: 'Article not found' });
     }
-    const related = listPublicArticles(8, tenantId)
+    const related = listPublicArticles(8, tenantId, 0, true)
       .filter((a) => a.id !== article.id)
       .slice(0, 4);
     return res.json({ article, related });
@@ -790,7 +800,7 @@ async function startServer() {
       });
     }
 
-    const published = listPublicArticles(8, tenantId);
+    const published = listPublicArticles(8, tenantId, 0, true);
     const contextDigest = published
       .map(
         (a, idx) =>

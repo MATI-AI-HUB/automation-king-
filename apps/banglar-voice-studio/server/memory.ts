@@ -51,6 +51,20 @@ const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
+const STARTER_ARTICLE_IDS = [
+  'dhaka-metro-corridor-2026',
+  'geneva-digital-trade-2026',
+  'edge-ai-bangla-newsroom-2026',
+  'chittagong-port-record-2026',
+] as const;
+const DEMO_YOUTUBE_VIDEO_IDS = [
+  'M7lc1UVf-VE',
+  'aqz-KE-bpKQ',
+  'YE7VzlLtp-4',
+  'LXb3EKWsInQ',
+] as const;
+const DEMO_YOUTUBE_VIDEO_ID_SET = new Set<string>(DEMO_YOUTUBE_VIDEO_IDS);
+
 function tableExists(tableName: string): boolean {
   const row = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`)
@@ -545,6 +559,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sqlite_scheduler_logs_tenant ON scheduler_logs (tenant_id, created_at_utc DESC);
   CREATE INDEX IF NOT EXISTS idx_sqlite_phash_tenant ON visual_phash_memory (tenant_id, used_at_utc DESC);
 `);
+
+db.prepare(
+  `DELETE FROM videos WHERE youtube_video_id IN (${DEMO_YOUTUBE_VIDEO_IDS.map(() => '?').join(', ')})`,
+).run(...DEMO_YOUTUBE_VIDEO_IDS);
 
 const bootstrappedTenants = new Set<string>();
 
@@ -1749,13 +1767,22 @@ export function listPublicArticleTimestamps(
   limit = 100,
   tenantId: string = DEFAULT_DB_TENANT_ID,
   offset = 0,
+  excludeStarterContent = false,
 ): Record<string, string> {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const starterFilter = excludeStarterContent
+    ? `AND id NOT IN (${STARTER_ARTICLE_IDS.map(() => '?').join(', ')})`
+    : '';
   const rows = db
     .prepare(
-      `SELECT id, slug, created_at_utc FROM articles WHERE tenant_id = ? ORDER BY CASE WHEN id IN ('dhaka-metro-corridor-2026','geneva-digital-trade-2026','edge-ai-bangla-newsroom-2026','chittagong-port-record-2026') THEN 1 ELSE 0 END ASC, created_at_utc DESC, rowid DESC LIMIT ? OFFSET ?`,
+      `SELECT id, slug, created_at_utc FROM articles WHERE tenant_id = ? ${starterFilter} ORDER BY created_at_utc DESC, rowid DESC LIMIT ? OFFSET ?`,
     )
-    .all(safeTenantId, limit, offset) as Array<{ id: string; slug: string; created_at_utc: number }>;
+    .all(
+      safeTenantId,
+      ...(excludeStarterContent ? STARTER_ARTICLE_IDS : []),
+      limit,
+      offset,
+    ) as Array<{ id: string; slug: string; created_at_utc: number }>;
   const map: Record<string, string> = {};
   for (const r of rows) {
     const ms = Number(r.created_at_utc);
@@ -1771,19 +1798,28 @@ export function listPublicArticles(
   limit = 30,
   tenantId: string = DEFAULT_DB_TENANT_ID,
   offset = 0,
+  excludeStarterContent = false,
 ): PublicArticleRecord[] {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const starterFilter = excludeStarterContent
+    ? `AND id NOT IN (${STARTER_ARTICLE_IDS.map(() => '?').join(', ')})`
+    : '';
   const rows = db
     .prepare(
       `SELECT id, slug, category, headline_bn, deck_bn, body_paragraphs_json, image_url, image_alt, caption_bn, photo_credit,
               aspect_ratio, image_width, image_height, published_label, read_minutes, audio_duration_sec, audio_duration_label,
               anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn
        FROM articles
-       WHERE tenant_id = ?
+       WHERE tenant_id = ? ${starterFilter}
        ORDER BY created_at_utc DESC
        LIMIT ? OFFSET ?`,
     )
-    .all(safeTenantId, limit, offset) as Array<{
+    .all(
+      safeTenantId,
+      ...(excludeStarterContent ? STARTER_ARTICLE_IDS : []),
+      limit,
+      offset,
+    ) as Array<{
     id: string;
     slug: string;
     category: string;
@@ -1849,10 +1885,12 @@ export function getPublicArticleBySlug(
               aspect_ratio, image_width, image_height, published_label, read_minutes, audio_duration_sec, audio_duration_label,
               anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn
        FROM articles
-       WHERE tenant_id = ? AND (slug = ? OR id = ?)
+       WHERE tenant_id = ?
+         AND id NOT IN (${STARTER_ARTICLE_IDS.map(() => '?').join(', ')})
+         AND (slug = ? OR id = ?)
        LIMIT 1`,
     )
-    .get(safeTenantId, key, key) as
+    .get(safeTenantId, ...STARTER_ARTICLE_IDS, key, key) as
     | {
         id: string;
         slug: string;
@@ -1912,6 +1950,9 @@ export function upsertYouTubeVideo(
   tenantId: string = DEFAULT_DB_TENANT_ID,
 ): YouTubeVideoRecord {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
+  if (DEMO_YOUTUBE_VIDEO_ID_SET.has(video.youtubeVideoId.trim())) {
+    throw new Error(`Refusing to publish known demo YouTube ID "${video.youtubeVideoId}".`);
+  }
   if (!isValidYoutubeVideoId(video.youtubeVideoId)) {
     throw new Error(`Invalid YouTube-only youtube_video_id "${video.youtubeVideoId}".`);
   }
@@ -1970,11 +2011,13 @@ export function listYouTubeVideos(
     .prepare(
       `SELECT id, youtube_video_id, title_bn, category, duration_label, screen_label_bn, tasl_credit, published_at_label, sort_order, is_featured, created_at_utc
        FROM videos
-       WHERE tenant_id = ? AND is_featured = 1
+       WHERE tenant_id = ?
+         AND is_featured = 1
+         AND youtube_video_id NOT IN (${DEMO_YOUTUBE_VIDEO_IDS.map(() => '?').join(', ')})
        ORDER BY sort_order ASC, created_at_utc DESC
        LIMIT ?`,
     )
-    .all(safeTenantId, limit) as Array<{
+    .all(safeTenantId, ...DEMO_YOUTUBE_VIDEO_IDS, limit) as Array<{
     id: string;
     youtube_video_id: string;
     title_bn: string;
@@ -2943,6 +2986,10 @@ export async function bootstrapDatabaseBridge(
       );
       for (const v of cloudVideos) {
         const ytId = String(v.youtube_video_id ?? '').trim();
+        if (DEMO_YOUTUBE_VIDEO_ID_SET.has(ytId)) {
+          await mirrorDeleteFromCloud('videos', 'youtube_video_id', ytId, safeTenantId);
+          continue;
+        }
         if (!isValidYoutubeVideoId(ytId)) continue;
         hydrateVideoStmt.run(
           String(v.id ?? ''),

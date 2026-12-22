@@ -126,6 +126,47 @@ test('formats strict YYYY-MM-DDTHH:MM:SS+06:00 BDT timestamp and 64-bit pHash di
   );
 });
 
+test('public listings omit starter stories and known demo YouTube videos', () => {
+  const starterArticleIds = new Set([
+    'dhaka-metro-corridor-2026',
+    'geneva-digital-trade-2026',
+    'edge-ai-bangla-newsroom-2026',
+    'chittagong-port-record-2026',
+  ]);
+  const demoVideoIds = [
+    'M7lc1UVf-VE',
+    'aqz-KE-bpKQ',
+    'YE7VzlLtp-4',
+    'LXb3EKWsInQ',
+  ];
+
+  const publicArticles = listPublicArticles(100, DEFAULT_DB_TENANT_ID, 0, true);
+  assert.equal(publicArticles.some((article) => starterArticleIds.has(article.id)), false);
+  assert.equal(getPublicArticleBySlug('dhaka-metro-corridor-2026'), null);
+  assert.equal(
+    listYouTubeVideos(50, DEFAULT_DB_TENANT_ID).some((video) =>
+      demoVideoIds.includes(video.youtubeVideoId),
+    ),
+    false,
+  );
+  for (const [index, youtubeVideoId] of demoVideoIds.entries()) {
+    assert.throws(() =>
+      upsertYouTubeVideo({
+        id: `test_demo_video_${index}`,
+        youtubeVideoId,
+        titleBn: 'Demo video',
+        category: 'Test',
+        durationLabel: '00:01',
+        screenLabelBn: 'প্রতীকী ছবি',
+        taslCredit: 'Test | Author | Source | License',
+        publishedAtLabel: '',
+        sortOrder: index,
+        isFeatured: true,
+      }),
+    );
+  }
+});
+
 test('QC Gate blocks raw URLs, unnormalized digits, and missing mandatory non-exact labels', () => {
   const compliantContract: StrictNewsContract = {
     pipeline_meta: {

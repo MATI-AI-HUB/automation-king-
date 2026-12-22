@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import type { BroadcastPackageRecord } from '../../server/types';
 import {
-  ARTICLES,
   NEWS_CATEGORIES,
   type NewsArticle,
   type NewsCategory,
@@ -124,8 +123,7 @@ export function PortalView({
 
   const combinedArticles = useMemo(() => {
     const liveArticles = livePackages.map(packageToPortalArticle);
-    const baseArticles =
-      publicArticles && publicArticles.length > 0 ? publicArticles : ARTICLES;
+    const baseArticles = publicArticles ?? [];
     const seen = new Set(liveArticles.map((a) => a.id));
     return [...liveArticles, ...baseArticles.filter((a) => !seen.has(a.id))];
   }, [livePackages, publicArticles]);
@@ -350,6 +348,22 @@ export function PortalView({
             </div>
           </section>
         )}
+      </div>
+    );
+  }
+
+  if (!leadArticle) {
+    return (
+      <div
+        data-surface="reader"
+        className="border-y-2 border-[var(--nyt-border-strong)] py-10 text-center"
+      >
+        <h1 className="font-editorial text-xl font-bold text-[var(--nyt-ink-primary)]">
+          যাচাইকৃত সংবাদ এখনো উপলব্ধ নয়
+        </h1>
+        <p className="font-bangla mt-2 text-sm text-[var(--nyt-ink-secondary)]">
+          নতুন প্রতিবেদন প্রকাশিত হলে এখানে দেখানো হবে।
+        </p>
       </div>
     );
   }
