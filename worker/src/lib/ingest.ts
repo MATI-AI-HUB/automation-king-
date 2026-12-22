@@ -103,7 +103,7 @@ export async function publishViaSupabase(cfg: WorkerConfig, draft: DraftArticle)
   const now = new Date().toISOString();
   const imageUrl =
     (draft.imageUrl || "").trim() ||
-    "https://www.banglarvoice24news.com/banglar-voice-logo.png";
+    "http://localhost:10000/banglar-voice-logo.png";
   const imageCredit = (draft.imageAlt || "").trim() || "বাংলার ভয়েস";
 
   if (sourceUrl) {
@@ -243,7 +243,7 @@ export async function publishViaHttp(cfg: WorkerConfig, draft: DraftArticle): Pr
       tags: draft.tags,
       imageUrl:
         (draft.imageUrl || "").trim() ||
-        "https://www.banglarvoice24news.com/banglar-voice-logo.png",
+        "http://localhost:10000/banglar-voice-logo.png",
       imageAlt: draft.imageAlt,
       imageCredit: (draft.imageAlt || "").trim() || "বাংলার ভয়েস",
       imageLicense: draft.imageLicense,

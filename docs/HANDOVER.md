@@ -1,8 +1,8 @@
 # Banglar Voice - Project Handover & Operations Manual
 
 ## 🚀 Live URLs
-- **Frontend (Web):** https://banglarvoice24news.com
-- **Admin Dashboard:** https://banglarvoice24news.com/admin/analytics
+- **Frontend (Web):** http://localhost:10000
+- **Admin Dashboard:** http://localhost:10000/admin/analytics
 - **Worker (AI Pipeline):** Railway App (Check Logs)
 
 ## 🏗️ Architecture Summary

@@ -35,7 +35,7 @@ async function vaultSecret(serviceName) {
 const siteUrl = (
   (await vaultSecret('SITE_URL')) ||
   process.env.SITE_URL ||
-  'https://www.banglarvoice24news.com'
+  'http://localhost:10000'
 ).replace(/\/$/, '');
 const dhakaDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
 const editionDate = process.env.EDITION_DATE || dhakaDate;

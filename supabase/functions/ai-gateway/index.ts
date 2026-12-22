@@ -145,7 +145,7 @@ async function callProvider(row: KeyRow, key: string, model: string, messages: C
       } else {
         const headers: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${key}` };
         if (row.provider === "openrouter") {
-          headers["HTTP-Referer"] = "https://www.banglarvoice24news.com";
+          headers["HTTP-Referer"] = "http://localhost:10000";
           headers["X-Title"] = "Banglar Voice AI Gateway";
         }
         const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;

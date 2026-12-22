@@ -2,7 +2,7 @@
 
 **Audit time:** 2026-10-08 (BDT)  
 **Repository:** `MATI-AI-HUB/automation-king-`  
-**Production site:** https://www.banglarvoice24news.com
+**Production site:** http://localhost:10000
 
 ## Executive finding
 

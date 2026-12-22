@@ -95,7 +95,7 @@ export const ARTICLES: NewsArticle[] = [
     anchorScriptBn:
       'ঢাকার প্রধান বাণিজ্যিক করিডোর ঘিরে নতুন বিনিয়োগ বাড়তে শুরু করেছে। অর্থনৈতিক সমীক্ষায় দেখা গেছে, মেট্রোরেল সংযোগের ফলে যাতায়াত সময় কমেছে এবং পরিবহন ব্যয় আঠারো শতাংশ পর্যন্ত কমতে পারে।',
     sourceName: 'Bangladesh Economic Review',
-    sourceUrl: 'https://banglarvoice24news.com/sources/economic-review',
+    sourceUrl: 'http://localhost:10000/sources/economic-review',
     isBreaking: true,
     screenLabelBn: 'প্রতীকী ছবি',
   },
@@ -123,7 +123,7 @@ export const ARTICLES: NewsArticle[] = [
     anchorScriptBn:
       'জেনেভায় আন্তর্জাতিক বাণিজ্য সম্মেলনে ডিজিটাল শুল্ক ও সরবরাহ নিরাপত্তা চুক্তিতে বিয়াল্লিশটি দেশ একমত হয়েছে। এর ফলে বন্দর থেকে পণ্য খালাস প্রক্রিয়া আরও দ্রুত হবে।',
     sourceName: 'Geneva Trade Wire',
-    sourceUrl: 'https://banglarvoice24news.com/sources/geneva-trade',
+    sourceUrl: 'http://localhost:10000/sources/geneva-trade',
     isBreaking: false,
     screenLabelBn: 'আর্কাইভ ফুটেজ',
   },
@@ -151,7 +151,7 @@ export const ARTICLES: NewsArticle[] = [
     anchorScriptBn:
       'বাংলা ভাষায় স্বয়ংক্রিয় সংবাদ প্রক্রিয়াকরণ ও অডিও সিন্থেসিসের জন্য নতুন লো-ল্যাটেন্সি অবকাঠামো চালু হয়েছে। এতে ব্রডকাস্ট উৎপাদন গতি দ্বিগুণ হয়েছে।',
     sourceName: 'South Asia Tech Desk',
-    sourceUrl: 'https://banglarvoice24news.com/sources/tech-desk',
+    sourceUrl: 'http://localhost:10000/sources/tech-desk',
     isBreaking: false,
     screenLabelBn: 'প্রতীকী ছবি',
   },
@@ -179,7 +179,7 @@ export const ARTICLES: NewsArticle[] = [
     anchorScriptBn:
       'চট্টগ্রাম বন্দরে স্বয়ংক্রিয় কনটেইনার ব্যবস্থাপনার ফলে জাহাজের গড় অবস্থানকাল চব্বিশ ঘণ্টার নিচে নেমে এসেছে এবং রপ্তানি কার্যক্রম আরও গতিশীল হয়েছে।',
     sourceName: 'Maritime Logistics Bulletin',
-    sourceUrl: 'https://banglarvoice24news.com/sources/port-bulletin',
+    sourceUrl: 'http://localhost:10000/sources/port-bulletin',
     isBreaking: false,
     screenLabelBn: 'আর্কাইভ ফুটেজ',
   },

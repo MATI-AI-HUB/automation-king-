@@ -24,7 +24,7 @@ Reporter is larger because it includes Agora live video, camera, audio and nativ
 - Local latest migration: `20261104225016_reduce_vercel_cron_frequency`
 - No unapplied repository migration was identified.
 - Latest recorded newsroom cron run returned success: fetched 48, processed 2, published 2, failed 0.
-- Public API checks currently return HTTP 402 `DEPLOYMENT_DISABLED` for `https://banglarvoice24news.com/api/public/feed.json` and `/api/bv/health`. This is a hosting/deployment availability blocker, not a Supabase schema mismatch.
+- Public API checks currently return HTTP 402 `DEPLOYMENT_DISABLED` for `http://localhost:10000/api/public/feed.json` and `/api/bv/health`. This is a hosting/deployment availability blocker, not a Supabase schema mismatch.
 - Direct Supabase REST access without an API key correctly returns HTTP 401; no key was embedded in the APK.
 
 ## Signing limitation

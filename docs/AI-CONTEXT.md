@@ -2,7 +2,7 @@
 
 ## Project
 Bangladeshi news portal — Next.js 15 frontend + Supabase backend + AI news pipeline + Termux dev environment.
-Live: https://www.banglarvoice24news.com
+Live: http://localhost:10000
 Repo: https://github.com/banglarvoice33-byte/BANGLARVOICE-APPS
 
 ## Critical environment facts

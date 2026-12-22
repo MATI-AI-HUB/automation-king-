@@ -6,7 +6,7 @@ def rawBaseUrl = (
     project.findProperty("APP_BASE_URL")
         ?: System.getenv("APP_BASE_URL")
         ?: System.getenv("VITE_API_BASE_URL")
-        ?: "https://banglarvoice24news.com"
+        ?: "http://localhost:10000"
 ).toString().replaceAll(/\/+$/, "")
 
 def parsedHost = URI.create(rawBaseUrl).getHost() ?: "banglarvoice24news.com"

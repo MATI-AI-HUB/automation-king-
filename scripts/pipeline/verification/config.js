@@ -172,7 +172,7 @@ module.exports = {
       headers: {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY,
-        'HTTP-Referer': 'https://banglarvoice24news.com',
+        'HTTP-Referer': 'http://localhost:10000',
         'X-Title': 'Banglar Voice Verification',
       },
       body: JSON.stringify({

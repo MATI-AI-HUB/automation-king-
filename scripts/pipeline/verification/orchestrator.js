@@ -129,7 +129,7 @@ async function verifyArticle(article) {
   console.log('  ✅ COMPLETE in ' + (duration / 1000).toFixed(1) + 's');
   console.log('══════════════════════════════════════════════');
   console.log('  Queue ID: ' + queueId);
-  console.log('  Admin: https://banglarvoice24news.com/admin/verification');
+  console.log('  Admin: http://localhost:10000/admin/verification');
   console.log('');
 
   await db.closeClient();

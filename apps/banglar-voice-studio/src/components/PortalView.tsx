@@ -72,7 +72,7 @@ function packageToPortalArticle(pkg: BroadcastPackageRecord): NewsArticle {
     audioDurationLabel: durLabel,
     anchorScriptBn: pkg.contract.broadcast_script.normalized_tts_script_bn,
     sourceName: firstSrc?.name ?? 'বাংলার ভয়েস ডেস্ক',
-    sourceUrl: firstSrc?.url ?? 'https://banglarvoice24news.com',
+    sourceUrl: firstSrc?.url ?? 'http://localhost:10000',
     isBreaking: pkg.contract.render_directives.accent_color === '#D9232E',
     audioUrl: pkg.audioUrl,
     screenLabelBn: firstVisual?.mandatory_screen_label_bn ?? null,
@@ -149,7 +149,7 @@ export function PortalView({
     const baseOrigin =
       typeof window !== 'undefined' && window.location.origin.startsWith('https://')
         ? window.location.origin
-        : 'https://banglarvoice24news.com';
+        : 'http://localhost:10000';
     const url = `${baseOrigin}/news/${encodeURIComponent(article.slug)}`;
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {

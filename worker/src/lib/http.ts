@@ -1,5 +1,5 @@
 export const WORKER_UA =
-  "Mozilla/5.0 (compatible; BanglarVoiceNewsBot/1.0; +https://banglarvoice24news.com/contact; banglarvoice24news@gmail.com) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (compatible; BanglarVoiceNewsBot/1.0; +http://localhost:10000/contact; banglarvoice24news@gmail.com) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
 export const FEED_ACCEPT =
   "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5";

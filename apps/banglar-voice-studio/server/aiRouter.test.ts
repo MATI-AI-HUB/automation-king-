@@ -216,7 +216,7 @@ test('uploadBroadcastMp4ToYouTube executes OAuth2 resumable upload and deferred 
         categoryBn: 'অর্থনীতি',
         screenLabelBn: 'প্রতীকী ছবি',
         taslCredit: 'BVAI | Author | Wikimedia | CC-BY',
-        articleUrl: 'https://banglarvoice24news.com/news/test-slug',
+        articleUrl: 'http://localhost:10000/news/test-slug',
       },
       { env: {}, vaultReader: () => null },
     );
@@ -253,7 +253,7 @@ test('uploadBroadcastMp4ToYouTube executes OAuth2 resumable upload and deferred 
         categoryBn: 'বাণিজ্য',
         screenLabelBn: 'আর্কাইভ ফুটেজ',
         taslCredit: 'BVAI | Desk | Wikimedia | CC-BY',
-        articleUrl: 'https://banglarvoice24news.com/news/ctg-port',
+        articleUrl: 'http://localhost:10000/news/ctg-port',
       },
       {
         fetchImpl: mockFetch,
@@ -290,7 +290,7 @@ test('dispatchVerifiedPackageToSocial dispatches Facebook Graph & SSRF-safe X we
       packageId: `test_pkg_social_${Date.now()}`,
       headlineBn: 'ঢাকা বাণিজ্যিক করিডোর প্রতিবেদন',
       summaryBn: 'পরিবহন ব্যয় হ্রাসের নতুন অর্থনৈতিক সমীক্ষা।',
-      articleUrl: 'https://banglarvoice24news.com/news/dhaka-corridor',
+      articleUrl: 'http://localhost:10000/news/dhaka-corridor',
       cardImagePath: cardPath,
       categoryBn: 'অর্থনীতি',
       isBreaking: true,

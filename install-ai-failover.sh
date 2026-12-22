@@ -629,7 +629,7 @@ function clamp(n: number, lo: number, hi: number) { return Math.min(hi, Math.max
 /* ------------------------------------------------------------------------------------ */
 
 export function createRouterFromEnv(env: Record<string, string | undefined>, deps?: RouterDeps): AiRouter {
-  const site = env.PUBLICSITE_URL || env.APP_URL || 'https://banglarvoice24news.com';
+  const site = env.PUBLICSITE_URL || env.APP_URL || 'http://localhost:10000';
   return new AiRouter({
     providers: [
       {

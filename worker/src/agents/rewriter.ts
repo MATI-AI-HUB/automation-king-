@@ -144,7 +144,7 @@ async function fetchTimed(url: string, timeoutMs: number, headers: Record<string
       redirect: "follow",
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (compatible; BanglarVoiceNewsBot/1.0; +https://banglarvoice24news.com/contact)",
+          "Mozilla/5.0 (compatible; BanglarVoiceNewsBot/1.0; +http://localhost:10000/contact)",
         Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
         ...headers,
       },
@@ -190,7 +190,7 @@ export async function fetchArticlePageText(articleUrl: string): Promise<string |
   try {
     if (!(await robotsAllows(articleUrl))) return null;
     const userAgents = [
-      "Mozilla/5.0 (compatible; BanglarVoiceNewsBot/1.0; +https://banglarvoice24news.com/contact)",
+      "Mozilla/5.0 (compatible; BanglarVoiceNewsBot/1.0; +http://localhost:10000/contact)",
       BROWSER_UA,
     ];
     for (const userAgent of userAgents) {

@@ -87,7 +87,7 @@ select cron.unschedule('social-manager-weekly')
 
 select cron.schedule('social-manager-daily', '10 1 * * *', $$
   select net.http_post(
-    url := 'https://www.banglarvoice24news.com/api/social/manager',
+    url := 'http://localhost:10000/api/social/manager',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'Authorization', 'Bearer ' || coalesce((select ds.decrypted_secret from vault.decrypted_secrets ds join public.api_vault v on v.key_encrypted = ds.id where v.service_name = 'NEWSROOM_INGEST_KEY' and v.environment = 'prod' and v.is_active = true limit 1), '')
@@ -99,7 +99,7 @@ $$);
 
 select cron.schedule('social-manager-metrics', '20 */6 * * *', $$
   select net.http_post(
-    url := 'https://www.banglarvoice24news.com/api/social/manager',
+    url := 'http://localhost:10000/api/social/manager',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'Authorization', 'Bearer ' || coalesce((select ds.decrypted_secret from vault.decrypted_secrets ds join public.api_vault v on v.key_encrypted = ds.id where v.service_name = 'NEWSROOM_INGEST_KEY' and v.environment = 'prod' and v.is_active = true limit 1), '')
@@ -111,7 +111,7 @@ $$);
 
 select cron.schedule('social-manager-weekly', '40 1 * * 1', $$
   select net.http_post(
-    url := 'https://www.banglarvoice24news.com/api/social/manager',
+    url := 'http://localhost:10000/api/social/manager',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'Authorization', 'Bearer ' || coalesce((select ds.decrypted_secret from vault.decrypted_secrets ds join public.api_vault v on v.key_encrypted = ds.id where v.service_name = 'NEWSROOM_INGEST_KEY' and v.environment = 'prod' and v.is_active = true limit 1), '')

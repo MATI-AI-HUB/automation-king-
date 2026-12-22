@@ -79,9 +79,9 @@ sb-error-code: UNAUTHORIZED_NO_AUTH_HEADER
 
 | Endpoint | Result | Evidence |
 |---|---:|---|
-| `https://www.banglarvoice24news.com/api/health` | 200 | `status=ok`, `stale=false`, `published=326` |
-| `https://www.banglarvoice24news.com/api/public/epaper/latest` | 200 | Non-empty edition, date `2026-10-14` |
-| `https://www.banglarvoice24news.com/api/cron/epaper` without secret | 401 | `{"error":"unauthorized"}` |
+| `http://localhost:10000/api/health` | 200 | `status=ok`, `stale=false`, `published=326` |
+| `http://localhost:10000/api/public/epaper/latest` | 200 | Non-empty edition, date `2026-10-14` |
+| `http://localhost:10000/api/cron/epaper` without secret | 401 | `{"error":"unauthorized"}` |
 | `https://fqqdpngmftoddffvdukn.supabase.co/functions/v1/getApiKey` without JWT | 401 | `UNAUTHORIZED_NO_AUTH_HEADER` |
 
 ## ৪. বর্তমান production data evidence

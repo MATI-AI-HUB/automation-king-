@@ -31,7 +31,7 @@ jobs:
           from urllib.parse import urlparse
           from urllib.request import urlopen
 
-          targets = ["https://banglarvoice24news.com"]
+          targets = ["http://localhost:10000"]
           supplied = os.environ.get("DEPLOYMENT_URL", "").strip()
           if supplied:
               targets.append(supplied.rstrip("/"))

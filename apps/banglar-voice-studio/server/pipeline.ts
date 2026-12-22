@@ -694,7 +694,7 @@ ${JSON.stringify(editorial)}`,
     audioDurationLabel: durLabel,
     anchorScriptBn: strictContract.broadcast_script.normalized_tts_script_bn,
     sourceName: verifiedSources[0]?.name ?? 'বাংলার ভয়েস ডেস্ক',
-    sourceUrl: verifiedSources[0]?.url ?? 'https://banglarvoice24news.com',
+    sourceUrl: verifiedSources[0]?.url ?? 'http://localhost:10000',
     isBreaking: accentColor === '#D9232E',
     audioUrl: audioMirror?.publicUrl ?? (audioPath ? `/api/media/${packageId}.wav` : null),
     screenLabelBn: visualResult.mandatoryScreenLabelBn,
@@ -717,7 +717,7 @@ ${JSON.stringify(editorial)}`,
   const canonicalOrigin =
     appOriginRaw && appOriginRaw.startsWith('https://')
       ? appOriginRaw
-      : 'https://banglarvoice24news.com';
+      : 'http://localhost:10000';
   const canonicalArticleUrl = `${canonicalOrigin}/news/${articleSlug}`;
 
   recordSocialPublishLog({
@@ -737,7 +737,7 @@ ${JSON.stringify(editorial)}`,
       qcReport.passed && strictContract.pipeline_meta.verification_status === 'VERIFIED'
         ? 'published'
         : 'queued',
-    externalRef: 'https://banglarvoice24news.com/editorial-desk?role=tv',
+    externalRef: 'http://localhost:10000/editorial-desk?role=tv',
     detail: `TV 10-foot playout queue ${qcReport.passed ? 'PASSED' : 'FLAGGED'} (${qcReport.score}% QC).`,
   }, safeTenantId);
 

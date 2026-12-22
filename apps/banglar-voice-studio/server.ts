@@ -104,7 +104,7 @@ export function injectArticleSeoMeta(html: string, article: PublicArticleRecord,
   const siteOrigin =
     rawAppOrigin && rawAppOrigin.startsWith('https://')
       ? rawAppOrigin
-      : 'https://banglarvoice24news.com';
+      : 'http://localhost:10000';
   const canonicalUrl = `${siteOrigin}/news/${encodeURIComponent(article.slug)}`;
   const fullTitle = `${article.headline} — বাংলার ভয়েস (Banglar Voice)`;
   const safeTitle = escapeHtmlAttr(fullTitle);
@@ -130,7 +130,7 @@ export function injectArticleSeoMeta(html: string, article: PublicArticleRecord,
     publisher: {
       '@type': 'NewsMediaOrganization',
       name: 'বাংলার ভয়েস (Banglar Voice 24News)',
-      url: 'https://banglarvoice24news.com',
+      url: 'http://localhost:10000',
     },
     author: {
       '@type': 'Organization',
@@ -437,7 +437,7 @@ async function startServer() {
 
   const getPublicOrigin = () => {
     const raw = process.env.APP_URL?.trim().replace(/\/+$/, '');
-    return raw && raw.startsWith('https://') ? raw : 'https://banglarvoice24news.com';
+    return raw && raw.startsWith('https://') ? raw : 'http://localhost:10000';
   };
   const xmlEsc = (v: string) =>
     String(v ?? '')
@@ -1595,7 +1595,7 @@ async function startServer() {
         visualType: 'stock',
         mandatoryScreenLabelBn: 'প্রতীকী ছবি',
         taslCredit: 'Dhaka Skyline | BVAI Economics | Wikimedia Commons | CC-BY-4.0',
-        sourceCitation: 'https://banglarvoice24news.com/economy/remittance-2026',
+        sourceCitation: 'http://localhost:10000/economy/remittance-2026',
         exifVerified: true,
         c2paStatus: 'valid',
         licenseVerified: true,
@@ -1609,7 +1609,7 @@ async function startServer() {
         visualType: 'archive',
         mandatoryScreenLabelBn: 'আর্কাইভ ফুটেজ',
         taslCredit: 'Semiconductor AI Lab | BVAI Tech | Wikimedia Commons | CC-BY-SA-4.0',
-        sourceCitation: 'https://banglarvoice24news.com/tech/semiconductor-lab',
+        sourceCitation: 'http://localhost:10000/tech/semiconductor-lab',
         exifVerified: true,
         c2paStatus: 'absent',
         licenseVerified: true,

@@ -69,7 +69,7 @@ async function uploadVideo(accessToken, videoPath, meta, isPublic) {
   const cleanScript = meta.script_bn.replace(/\n+/g, ' ').trim();
   const description = `${cleanScript}\n\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `📰 সম্পূর্ণ সংবাদ পড়ুন: https://banglarvoice24news.com\n` +
+    `📰 সম্পূর্ণ সংবাদ পড়ুন: http://localhost:10000\n` +
     `🔔 সাবস্ক্রাইব: https://youtube.com/@banglarvoice-d6d6g\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `#BanglarVoice #বাংলারভয়েস #${meta.category || 'news'}`;
@@ -221,7 +221,7 @@ async function main() {
   console.log('  ✅ UPLOAD COMPLETE');
   console.log('══════════════════════════════════════');
   console.log('  YouTube: https://youtu.be/' + videoId);
-  console.log('  Website: https://banglarvoice24news.com');
+  console.log('  Website: http://localhost:10000');
   console.log('  Privacy: ' + (isPublic ? 'PUBLIC' : 'UNLISTED'));
   console.log('');
 }

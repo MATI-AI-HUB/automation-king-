@@ -49,8 +49,8 @@ Architecture: **Supabase** (Postgres + RLS + Storage) → **Render** (Docker Nod
 1. In Render → **New → Blueprint** → connect `parliamentarianahosan-razib/Bn`.
 2. Render reads `render.yaml` and builds `Dockerfile` (installs Node 22, `/usr/bin/ffmpeg`, `/usr/bin/ffprobe`, `fonts-noto-core`, `fonts-beng`).
 3. Fill in all required env vars (`sync: false` in `render.yaml`):
-   - `APP_URL`: `https://banglarvoice24news.com`
-   - `ALLOWED_ORIGINS`: `https://banglarvoice24news.com,https://www.banglarvoice24news.com`
+   - `APP_URL`: `http://localhost:10000`
+   - `ALLOWED_ORIGINS`: `http://localhost:10000,http://localhost:10000`
    - `BVAI_STAFF_TOKEN`: strong random 32+ char secret
    - `VAULT_ENCRYPTION_KEY`: strong random 32+ char secret
    - `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`

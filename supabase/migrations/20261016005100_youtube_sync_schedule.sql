@@ -4,7 +4,7 @@ where exists (select 1 from cron.job where jobname = 'youtube-sync-daily');
 
 select cron.schedule('youtube-sync-daily', '30 18 * * *', $$
   select net.http_post(
-    url := 'https://www.banglarvoice24news.com/api/cron/youtube-sync',
+    url := 'http://localhost:10000/api/cron/youtube-sync',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', coalesce((

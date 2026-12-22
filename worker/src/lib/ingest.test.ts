@@ -99,7 +99,7 @@ describe("publishViaHttp image fallback", () => {
     vi.stubGlobal("fetch", fetchMock);
     await publishViaHttp(cfg, draft({ imageUrl: "", imageAlt: "" }));
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
-    expect(body.imageUrl).toBe("https://www.banglarvoice24news.com/banglar-voice-logo.png");
+    expect(body.imageUrl).toBe("http://localhost:10000/banglar-voice-logo.png");
     expect(body.imageCredit).toBe("বাংলার ভয়েস");
     expect(body.status).toBe("published");
   });

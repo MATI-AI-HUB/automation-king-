@@ -5,7 +5,7 @@ where exists (select 1 from cron.job where jobname = 'epaper-daily');
 
 select cron.schedule('epaper-daily', '0 18 * * *', $$
   select net.http_post(
-    url := 'https://www.banglarvoice24news.com/api/cron/epaper',
+    url := 'http://localhost:10000/api/cron/epaper',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', coalesce((

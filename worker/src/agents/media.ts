@@ -132,7 +132,7 @@ export function rssThumbnail(url: string | undefined): MediaResult | null {
 
 export function brandedFallback(): MediaResult {
   return {
-    url: "https://www.banglarvoice24news.com/banglar-voice-logo.png",
+    url: "http://localhost:10000/banglar-voice-logo.png",
     width: 1200,
     height: 675,
     attribution: "বাংলার ভয়েস",

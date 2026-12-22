@@ -14,7 +14,7 @@ const runtimeEnv =
 const APP_BASE_URL = (
   runtimeEnv.APP_BASE_URL ||
   runtimeEnv.VITE_API_BASE_URL ||
-  'https://banglarvoice24news.com'
+  'http://localhost:10000'
 ).replace(/\/+$/, '');
 
 export const ANDROID_FLAVORS: Record<AndroidFlavorConfig['flavor'], AndroidFlavorConfig> = {

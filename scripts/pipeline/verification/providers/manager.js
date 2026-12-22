@@ -115,7 +115,7 @@ async function callProvider(provider, model, messages, options = {}) {
     Authorization: 'Bearer ' + provider.key,
   };
   if (provider.name === 'openrouter') {
-    headers['HTTP-Referer'] = 'https://banglarvoice24news.com';
+    headers['HTTP-Referer'] = 'http://localhost:10000';
     headers['X-Title'] = 'Banglar Voice Verify';
   }
 

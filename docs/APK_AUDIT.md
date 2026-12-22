@@ -18,7 +18,7 @@ No APK sha256 / signature / minSdk recorded: files absent.
 
 Hardcoded Supabase anon JWTs that previously lived as `defaultValue` in admin/reporter/studio `config.dart` were removed. Clients now take `--dart-define=SUPABASE_URL` and `SUPABASE_ANON_KEY` only. `service_role` was not present in those Dart files. **Rotate the published anon key in the Supabase dashboard** because it was in git history. Do not put `service_role` in any APK.
 
-Reader and TV talk to `https://banglarvoice24news.com/api/public/...` which currently returns `DEPLOYMENT_NOT_FOUND`.
+Reader and TV talk to `http://localhost:10000/api/public/...` which currently returns `DEPLOYMENT_NOT_FOUND`.
 
 ## Manual checklist (user device)
 

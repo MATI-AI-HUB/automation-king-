@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-11-02 (Asia/Dhaka)  
 **Repository:** `MATI-AI-HUB/automation-king-`  
-**Production domain:** `https://www.banglarvoice24news.com`  
+**Production domain:** `http://localhost:10000`  
 **Supabase project:** `fqqdpngmftoddffvdukn`  
 **Audit standard:** Claims are marked complete only when verified from live HTTP responses, GitHub state, Vercel runtime evidence, or production Supabase telemetry.
 
@@ -51,7 +51,7 @@ The direct deployment workflow was not successful:
 
 ### 3. Live public HTTP verification
 
-Verified against `https://www.banglarvoice24news.com` during this audit:
+Verified against `http://localhost:10000` during this audit:
 
 | Surface | Result | Meaning |
 |---|---:|---|

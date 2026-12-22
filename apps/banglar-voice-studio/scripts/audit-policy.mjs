@@ -64,7 +64,7 @@ async function run() {
       {
         actorRole: 'Field Reporter',
         headlineBn: 'যাচাইবিহীন ছবি পরীক্ষার শিরোনাম',
-        sourceCitation: 'https://banglarvoice24news.com/test',
+        sourceCitation: 'http://localhost:10000/test',
         visualType: 'stock',
         mandatoryScreenLabelBn: 'প্রতীকী ছবি',
         licenseVerified: false,
@@ -81,7 +81,7 @@ async function run() {
       {
         actorRole: 'Field Reporter',
         headlineBn: 'অসম্পূর্ণ টিএএসএল পরীক্ষার শিরোনাম',
-        sourceCitation: 'https://banglarvoice24news.com/test',
+        sourceCitation: 'http://localhost:10000/test',
         visualType: 'archive',
         mandatoryScreenLabelBn: 'আর্কাইভ ফুটেজ',
         licenseVerified: true,
@@ -98,7 +98,7 @@ async function run() {
       {
         actorRole: 'Field Reporter',
         headlineBn: 'লেবেলবিহীন আর্কাইভ ছবি পরীক্ষা',
-        sourceCitation: 'https://banglarvoice24news.com/test',
+        sourceCitation: 'http://localhost:10000/test',
         visualType: 'archive',
         mandatoryScreenLabelBn: null,
         licenseVerified: true,
