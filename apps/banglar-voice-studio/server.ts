@@ -380,6 +380,7 @@ async function startServer() {
     const latestArticleRun = schedulerStatus.logs.find(
       (run) => run.cadence_type === '14_min_article',
     );
+    const holdReasons = latestArticleRun?.detail.match(/hold_reasons=([a-z_,]+)/)?.[1] ?? null;
     res.json({
       ok: true,
       service: 'banglar-voice-production-server',
@@ -411,6 +412,7 @@ async function startServer() {
           ? new Date(schedulerStatus.lastArticleRunUtc).toISOString()
           : null,
         lastArticleRunStatus: latestArticleRun?.status ?? null,
+        lastArticleRunHoldReasons: holdReasons,
       },
       killSwitches: switches,
     });

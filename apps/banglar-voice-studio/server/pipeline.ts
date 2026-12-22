@@ -445,12 +445,16 @@ Verified Source Count: ${verifiedSources.length}`,
     );
   }
 
+  const holdReasons: string[] = [];
+  if (verifiedSources.length === 0) holdReasons.push('no_verified_sources');
+  if (editorial.verification_status === 'FLAGGED_FOR_HUMAN_REVIEW') {
+    holdReasons.push('editorial_flagged');
+  }
+  if (!visualResult.contextualWeatherShadowMatch) {
+    holdReasons.push('visual_context_mismatch');
+  }
   const initialStatus: VerificationStatus =
-    verifiedSources.length === 0 ||
-    editorial.verification_status === 'FLAGGED_FOR_HUMAN_REVIEW' ||
-    !visualResult.contextualWeatherShadowMatch
-      ? 'FLAGGED_FOR_HUMAN_REVIEW'
-      : 'VERIFIED';
+    holdReasons.length > 0 ? 'FLAGGED_FOR_HUMAN_REVIEW' : 'VERIFIED';
 
   const strictContract: StrictNewsContract = {
     pipeline_meta: {
@@ -521,6 +525,7 @@ Verified Source Count: ${verifiedSources.length}`,
   const qcReport = evaluateBroadcastQcGate(strictContract);
   if (!qcReport.passed) {
     strictContract.pipeline_meta.verification_status = 'FLAGGED_FOR_HUMAN_REVIEW';
+    holdReasons.push('qc_gate_failed');
   }
   pipelineNotes.push(
     `Pre-Publish QC Gate: ${qcReport.score}% (${qcReport.passed ? 'PASS' : 'FLAGGED'})`,
@@ -632,6 +637,7 @@ Verified Source Count: ${verifiedSources.length}`,
   if (isSensitiveStoryText(`${params.topicQuery} ${editorial.headline_bn}`)) {
     strictContract.pipeline_meta.verification_status = 'FLAGGED_FOR_HUMAN_REVIEW';
     pipelineNotes.push('Sensitive-story gate held article for human editor approval.');
+    holdReasons.push('sensitive_story');
   }
   const isVerifiedForAutoPublish = qcReport.passed && strictContract.pipeline_meta.verification_status === 'VERIFIED';
   if (isVerifiedForAutoPublish) {
@@ -740,7 +746,7 @@ Verified Source Count: ${verifiedSources.length}`,
   updateSchedulerRun(
     params.cadenceType,
     strictContract.pipeline_meta.verification_status,
-    `Published ${articleSlug} [${articleCategory}] via ${primaryProviderUsed}: ${editorial.headline_bn}`,
+    `Pipeline ${isVerifiedForAutoPublish ? 'published' : 'held'} ${articleSlug} [${articleCategory}] via ${primaryProviderUsed}; hold_reasons=${holdReasons.length ? [...new Set(holdReasons)].join(',') : 'none'}`,
     safeTenantId,
     params.videoSlotKey,
   );
