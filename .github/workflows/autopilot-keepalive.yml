@@ -42,7 +42,13 @@ jobs:
                   raise SystemExit(f"Rejected non-Vercel deployment URL: {target}")
               with urlopen(target + "/", timeout=30) as response:
                   page = response.read().decode("utf-8", errors="replace")
-                  assert response.status == 200 and '<div id="root"></div>' in page, f"frontend check failed: {target}"
+                  if response.status != 200 or '<div id="root"></div>' not in page:
+                      print(
+                          f"Frontend mismatch: status={response.status} final_url={response.url} "
+                          f"x_vercel_id={response.headers.get('x-vercel-id')} "
+                          f"body_prefix={page[:400]!r}"
+                      )
+                      raise SystemExit(f"frontend check failed: {target}")
               with urlopen(target + "/api/health", timeout=30) as response:
                   health = json.loads(response.read())
                   assert response.status == 200 and health.get("ok") is True, f"API proxy check failed: {target}: {health}"
