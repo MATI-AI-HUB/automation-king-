@@ -1,0 +1,115 @@
+name: Production Autopilot & Free-Tier KeepAlive
+
+on:
+  schedule:
+    - cron: '*/12 * * * *'
+  workflow_dispatch:
+    inputs:
+      deployment_url:
+        description: Optional immutable Vercel deployment URL to compare with production
+        required: false
+        type: string
+
+jobs:
+  health-and-feed-pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake & Verify Render Backend + Postgres
+        run: |
+          curl -fsSL --retry 3 --retry-delay 5 "https://banglar-voice-api.onrender.com/api/health"
+          echo ""
+          curl -fsSL --retry 3 --retry-delay 5 "https://banglar-voice-api.onrender.com/api/public/feed.json?limit=5" | head -c 300
+          echo ""
+
+      - name: Verify Vercel Deployment(s) and Render API Proxy
+        env:
+          DEPLOYMENT_URL: ${{ inputs.deployment_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from urllib.parse import urlparse
+          from urllib.request import urlopen
+
+          targets = ["http://localhost:10000"]
+          supplied = os.environ.get("DEPLOYMENT_URL", "").strip()
+          if supplied:
+              targets.append(supplied.rstrip("/"))
+
+          for target in targets:
+              parsed = urlparse(target)
+              if parsed.scheme != "https" or not parsed.hostname or not (parsed.hostname.endswith("banglarvoice24news.com") or parsed.hostname.endswith("banglar-voice-api.onrender.com")):
+                  raise SystemExit(f"Rejected non-Vercel deployment URL: {target}")
+              with urlopen(target + "/", timeout=30) as response:
+                  page = response.read().decode("utf-8", errors="replace")
+                  if urlparse(response.url).hostname == "vercel.com" and "/login" in urlparse(response.url).path:
+                      print(f"LOCKED {target}: Vercel Deployment Protection requires sign-in")
+                      continue
+                  if response.status != 200 or '<div id="root"></div>' not in page:
+                      print(
+                          f"Frontend mismatch: status={response.status} final_url={response.url} "
+                          f"x_vercel_id={response.headers.get('x-vercel-id')} "
+                          f"body_prefix={page[:400]!r}"
+                      )
+                      raise SystemExit(f"frontend check failed: {target}")
+              with urlopen(target + "/api/health", timeout=30) as response:
+                  health = json.loads(response.read())
+                  assert response.status == 200 and health.get("ok") is True, f"API proxy check failed: {target}: {health}"
+              print(f"PASS {target}: frontend 200; proxied API healthy")
+          PY
+
+      - name: Audit live newsroom freshness and video provenance
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          from datetime import datetime, timezone
+
+          base = "https://banglar-voice-api.onrender.com"
+          def get(path):
+              with urllib.request.urlopen(base + path, timeout=30) as response:
+                  return json.loads(response.read())
+
+          health = get("/api/health")
+          feed = get("/api/public/feed.json?limit=5")
+          videos = get("/api/public/videos.json?limit=12")
+          video_items = videos.get("items", videos.get("videos", []))
+          demo_ids = {
+              "M7lc1UVf-VE",
+              "aqz-KE-bpKQ",
+              "YE7VzlLtp-4",
+              "LXb3EKWsInQ",
+          }
+          leaked_demo_ids = sorted({
+              item.get("youtubeVideoId") for item in video_items
+              if item.get("youtubeVideoId") in demo_ids
+          })
+          print("LIVE SYSTEM", json.dumps({
+              "dbBackend": health.get("dbBackend"),
+              "cloudReady": health.get("cloudReady"),
+              "scheduler": health.get("scheduler"),
+              "configuredAiProviders": health.get("configuredAiProviders"),
+          }, ensure_ascii=False))
+          articles = [
+              {"title": item.get("title"), "published": item.get("date_published")}
+              for item in feed.get("items", [])[:5]
+          ]
+          print("LATEST ARTICLES", json.dumps(articles, ensure_ascii=False))
+          print("PUBLIC VIDEOS", json.dumps([
+              {"title": item.get("titleBn"), "youtubeVideoId": item.get("youtubeVideoId")}
+              for item in video_items
+          ], ensure_ascii=False))
+          if leaked_demo_ids:
+              raise SystemExit(f"Legacy demo YouTube videos remain public: {leaked_demo_ids}")
+          published_dates = [
+              datetime.fromisoformat(item["published"].replace("Z", "+00:00"))
+              for item in articles if item.get("published")
+          ]
+          if not published_dates:
+              raise SystemExit("No timestamped verified news articles are public")
+          latest_age_minutes = (
+              datetime.now(timezone.utc) - max(published_dates)
+          ).total_seconds() / 60
+          print(f"LATEST_PUBLISHED_AGE_MINUTES {latest_age_minutes:.1f}")
+          if latest_age_minutes > 60:
+              raise SystemExit(f"News publication is stale: latest article is {latest_age_minutes:.1f} minutes old")
+          PY

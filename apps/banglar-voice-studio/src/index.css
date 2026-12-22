@@ -1,0 +1,314 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Optical font metric fallback overrides for CLS = 0.00 across English and Bengali */
+@font-face {
+  font-family: 'Source Serif 4 Fallback';
+  src: local('Georgia'), local('Times New Roman'), local('Liberation Serif');
+  ascent-override: 96%;
+  descent-override: 25%;
+  line-gap-override: 0%;
+  size-adjust: 100%;
+}
+
+@font-face {
+  font-family: 'Noto Serif Bengali Fallback';
+  src: local('Georgia'), local('Times New Roman'), local('Noto Serif');
+  ascent-override: 98%;
+  descent-override: 28%;
+  line-gap-override: 0%;
+  size-adjust: 102%;
+}
+
+@font-face {
+  font-family: 'Plus Jakarta Sans Fallback';
+  src: local('Arial'), local('Helvetica Neue'), local('Liberation Sans');
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+  size-adjust: 101%;
+}
+
+@font-face {
+  font-family: 'Hind Siliguri Fallback';
+  src: local('Noto Sans Bengali'), local('Arial'), local('Liberation Sans');
+  ascent-override: 97%;
+  descent-override: 27%;
+  line-gap-override: 0%;
+  size-adjust: 100%;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono Fallback';
+  src: local('Liberation Mono'), local('Courier New'), monospace;
+  ascent-override: 95%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+  size-adjust: 100%;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    /* Core Editorial Tokens (Reader Light Baseline) */
+    --nyt-canvas: #ffffff;
+    --nyt-well: #f7f7f5;
+    --nyt-surface: #ffffff;
+    --nyt-ink-primary: #121212;
+    --nyt-ink-secondary: #5a5a5a;
+    --nyt-ink-credit: #727272;
+    --nyt-border: #e2e2e2;
+    --nyt-border-strong: #121212;
+    --nyt-signal-red: #d0021b;
+    --nyt-signal-red-ink: #d0021b;
+    --nyt-editorial-blue: #326891;
+    --nyt-editorial-blue-ink: #326891;
+    --nyt-accent-ink: #ffffff;
+    --nyt-focus-ring: #326891;
+    --nyt-photo-filter: saturate(0.92) contrast(1.04) brightness(0.99);
+
+    /* Surface Broadcast Tokens */
+    --bv-broadcast-navy: #0a0f1a;
+    --bv-broadcast-charcoal: #121417;
+    --bv-broadcast-gold: #d4af37;
+    --bv-broadcast-red: #d9232e;
+    --bv-tv-safe-inset: 5%;
+    --bv-motion-broadcast: 0.5s ease-out;
+
+    /* Exact 8 / 16 / 24 / 32 / 48px Spacing Rhythm */
+    --space-1: 8px;
+    --space-2: 16px;
+    --space-3: 24px;
+    --space-4: 32px;
+    --space-6: 48px;
+
+    /* Typography Tokens */
+    --font-display: 'Source Serif 4', 'Noto Serif Bengali', 'Source Serif 4 Fallback', 'Noto Serif Bengali Fallback', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', 'Plus Jakarta Sans Fallback', 'Hind Siliguri', 'Hind Siliguri Fallback', system-ui, sans-serif;
+    --font-bangla: 'Hind Siliguri', 'Hind Siliguri Fallback', 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', ui-monospace, monospace;
+    --measure-prose: 65ch;
+  }
+
+  .dark {
+    color-scheme: dark;
+    /* Core Editorial Tokens (Reader OLED Dark Mode) */
+    --nyt-canvas: #121212;
+    --nyt-well: #1e1e1e;
+    --nyt-surface: #1e1e1e;
+    --nyt-ink-primary: #f4f4f4;
+    --nyt-ink-secondary: #a8a8a8;
+    --nyt-ink-credit: #a8a8a8;
+    --nyt-border: #333333;
+    --nyt-border-strong: #f4f4f4;
+    --nyt-signal-red: #d0021b;
+    --nyt-signal-red-ink: #ff6b7a;
+    --nyt-editorial-blue: #326891;
+    --nyt-editorial-blue-ink: #72b2e0;
+    --nyt-accent-ink: #ffffff;
+    --nyt-focus-ring: #72b2e0;
+    --nyt-photo-filter: saturate(0.90) contrast(1.06) brightness(0.95);
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--nyt-canvas);
+    color: var(--nyt-ink-primary);
+  }
+
+  body {
+    background-color: var(--nyt-canvas);
+    color: var(--nyt-ink-primary);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--nyt-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* ============================================================================
+ * MULTI-PLATFORM SURFACE CONTRACT OVERRIDES
+ * ============================================================================ */
+
+[data-surface="reader"] {
+  --surface-canvas: var(--nyt-canvas);
+  --surface-well: var(--nyt-well);
+  --surface-card: var(--nyt-surface);
+  --surface-ink-primary: var(--nyt-ink-primary);
+  --surface-ink-secondary: var(--nyt-ink-secondary);
+  --surface-border: var(--nyt-border);
+  --surface-border-strong: var(--nyt-border-strong);
+  --surface-accent: var(--nyt-editorial-blue);
+}
+
+/* Reporter Surface: High-Contrast Daylight UI (>=48px touch targets) */
+[data-surface="reporter"] {
+  --surface-canvas: #ffffff;
+  --surface-well: #f4f4f0;
+  --surface-card: #ffffff;
+  --surface-ink-primary: #121212;
+  --surface-ink-secondary: #404040;
+  --nyt-ink-credit: #5a5a5a;
+  --surface-border: #c8c8c4;
+  --surface-border-strong: #121212;
+  --surface-accent: #326891;
+  --surface-accent-ink: #ffffff;
+  --surface-signal-red: #d0021b;
+  background-color: var(--surface-canvas);
+  color: var(--surface-ink-primary);
+}
+
+/* Studio Dark-Room Surface: Deep Navy #0A0F1A / Charcoal #121417 + Metallic Gold #D4AF37 / Red #D9232E */
+[data-surface="studio"] {
+  --surface-canvas: #0a0f1a;
+  --surface-well: #121417;
+  --surface-card: #121417;
+  --surface-ink-primary: #f4f4f4;
+  --surface-ink-secondary: #a8a8a8;
+  --surface-ink-credit: #a8a8a8;
+  --nyt-canvas: #0a0f1a;
+  --nyt-well: #121417;
+  --nyt-surface: #121417;
+  --nyt-ink-primary: #f4f4f4;
+  --nyt-ink-secondary: #a8a8a8;
+  --nyt-ink-credit: #a8a8a8;
+  --nyt-border: #262d3a;
+  --nyt-border-strong: #d4af37;
+  --nyt-editorial-blue-ink: #d4af37;
+  --nyt-signal-red-ink: #ff6b7a;
+  --nyt-focus-ring: #d4af37;
+  --surface-border: #262d3a;
+  --surface-border-strong: #d4af37;
+  --surface-accent: #d4af37;
+  --surface-accent-ink: #0a0f1a;
+  --surface-signal-red: #d9232e;
+  background-color: var(--surface-canvas);
+  color: var(--surface-ink-primary);
+}
+
+/* Admin Governance Surface: High-Density Tabular Audit Interface */
+[data-surface="admin"] {
+  --surface-canvas: var(--nyt-canvas);
+  --surface-well: var(--nyt-well);
+  --surface-card: var(--nyt-surface);
+  --surface-ink-primary: var(--nyt-ink-primary);
+  --surface-ink-secondary: var(--nyt-ink-secondary);
+  --surface-border: var(--nyt-border);
+  --surface-border-strong: var(--nyt-border-strong);
+  --surface-accent: var(--nyt-editorial-blue);
+}
+
+/* Smart TV 10-Foot Playout Surface: Deep Navy #0A0F1A / Charcoal #121417 + 5% Safe Zone */
+[data-surface="tv"] {
+  --surface-canvas: #0a0f1a;
+  --surface-well: #121417;
+  --surface-card: #121417;
+  --surface-ink-primary: #f4f4f4;
+  --surface-ink-secondary: #b8c0cc;
+  --nyt-ink-primary: #f4f4f4;
+  --nyt-ink-secondary: #b8c0cc;
+  --nyt-ink-credit: #b8c0cc;
+  --nyt-border: #283142;
+  --nyt-focus-ring: #d4af37;
+  --surface-border: #283142;
+  --surface-accent: #d4af37;
+  --surface-signal-red: #d9232e;
+  background-color: var(--surface-canvas);
+  color: var(--surface-ink-primary);
+}
+
+.tv-safe-zone {
+  padding: 5%;
+}
+
+.tv-motion-ease {
+  transition:
+    transform 0.5s ease-out,
+    opacity 0.5s ease-out,
+    border-color 0.4s ease-out;
+}
+
+.tv-dpad-focus:focus-visible,
+.tv-dpad-active {
+  outline: 3px solid #d4af37;
+  outline-offset: 2px;
+  transform: scale(1.01);
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+  letter-spacing: 0;
+}
+
+.font-bangla {
+  font-family: var(--font-bangla);
+  letter-spacing: 0;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.editorial-prose {
+  max-width: var(--measure-prose);
+  line-height: 1.7;
+}
+
+.nyt-photojournalism {
+  filter: var(--nyt-photo-filter);
+}
+
+.nyt-rule-anchor {
+  border-color: var(--nyt-border-strong);
+}
+
+.nyt-rule-hairline {
+  border-color: var(--nyt-border);
+}
+
+.nyt-rule-dotted {
+  border-bottom: 1px dotted var(--nyt-border);
+}
+
+.nyt-credit-line {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--nyt-ink-credit);
+}
+
+.studio-micro-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.studio-ambient-glow {
+  background:
+    radial-gradient(circle at 86% 14%, rgba(217, 35, 46, 0.16) 0%, transparent 45%),
+    radial-gradient(circle at 12% 88%, rgba(212, 175, 55, 0.14) 0%, transparent 55%),
+    linear-gradient(155deg, #0a0f1a 0%, #121417 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

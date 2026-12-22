@@ -1,0 +1,406 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { Moon, Sun } from 'lucide-react';
+import type {
+  EpaperEditionRecord,
+  KillSwitchKey,
+  YouTubeVideoRecord,
+} from '../server/types';
+import type { NewsArticle } from './data/newsroomData';
+import { AudioMiniPlayer } from './components/AudioMiniPlayer';
+import { PortalView } from './components/PortalView';
+import { PublicPortalExtras } from './components/PublicPortalExtras';
+
+const EditorialDeskShell = lazy(() => import('./components/EditorialDeskShell'));
+
+type ThemeMode = 'light' | 'dark';
+
+function isEditorialDeskRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname;
+  return p === '/editorial-desk' || p.startsWith('/editorial-desk/');
+}
+
+function parseArticleSlugFromPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/news\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+export default function App() {
+  const [isEditorialDesk] = useState<boolean>(isEditorialDeskRoute);
+  const [routeSlug, setRouteSlug] = useState<string | null>(parseArticleSlugFromPath);
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search).get('theme');
+      if (p === 'dark' || p === 'light') return p;
+    }
+    if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
+      return 'dark';
+    }
+    return 'light';
+  });
+
+  const [publicArticles, setPublicArticles] = useState<NewsArticle[]>([]);
+  const [videos, setVideos] = useState<YouTubeVideoRecord[]>([]);
+  const [epaperEditions, setEpaperEditions] = useState<EpaperEditionRecord[]>([]);
+  const [killSwitches, setKillSwitches] = useState<Partial<Record<KillSwitchKey, boolean>>>({
+    tv_breaking_banner_override: true,
+    emergency_broadcast_freeze: false,
+  });
+
+  const [activeAudioArticle, setActiveAudioArticle] = useState<NewsArticle | null>(null);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem('bvai-theme', theme);
+    } catch {
+      // Storage unavailable
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (isEditorialDesk) return;
+    let active = true;
+    fetch('/api/public/feed')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const rawList = Array.isArray(data.articles) && data.articles.length > 0
+          ? data.articles
+          : Array.isArray(data.items) && data.items.length > 0
+          ? data.items.map((it: any) => ({
+              ...it,
+              slug: it.slug || it.id,
+              headlineBn: it.headlineBn || it.title || '',
+              summaryBn: it.summaryBn || it.summary || it.content_text || '',
+              bodyBn: it.bodyBn || it.content_text || '',
+              imageUrl: it.imageUrl || it.image || '',
+              publishedAt: it.publishedAt || it.date_published || new Date().toISOString(),
+              category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
+            }))
+          : [];
+        const seedIds = new Set([
+          'dhaka-metro-corridor-2026',
+          'geneva-digital-trade-2026',
+          'edge-ai-bangla-newsroom-2026',
+          'chittagong-port-record-2026'
+        ]);
+        const realOnly = rawList.filter((a: any) => !seedIds.has(a.id));
+        const finalArticles = realOnly.length > 0 ? realOnly : rawList;
+        if (finalArticles.length > 0) {
+          setPublicArticles(finalArticles);
+        }
+        if (Array.isArray(data.videos)) {
+          setVideos(data.videos);
+        }
+        if (Array.isArray(data.epaperEditions)) {
+          setEpaperEditions(data.epaperEditions);
+        }
+        if (data.killSwitches) {
+          setKillSwitches(data.killSwitches);
+        }
+      })
+      .catch(() => {
+        // Fallback to bundled flagship seed seamlessly
+      });
+    return () => {
+      active = false;
+    };
+  }, [isEditorialDesk]);
+
+  useEffect(() => {
+    if (isEditorialDesk) return;
+    const onPopState = () => {
+      setRouteSlug(parseArticleSlugFromPath());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isEditorialDesk]);
+
+  useEffect(() => {
+    if (isEditorialDesk || !routeSlug) return;
+    const already = publicArticles.find((a) => a.slug === routeSlug || a.id === routeSlug);
+    if (already) {
+      document.title = `${already.headline} — বাংলার ভয়েস (Banglar Voice)`;
+      return;
+    }
+    let active = true;
+    fetch(`/api/public/articles/${encodeURIComponent(routeSlug)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.article) return;
+        const fetched = data.article as NewsArticle;
+        document.title = `${fetched.headline} — বাংলার ভয়েস (Banglar Voice)`;
+        setPublicArticles((prev) =>
+          prev.some((a) => a.id === fetched.id) ? prev : [fetched, ...prev],
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isEditorialDesk, routeSlug, publicArticles]);
+
+  const handleNavigateArticle = useCallback((article: NewsArticle | null) => {
+    if (article) {
+      const targetUrl = `/news/${encodeURIComponent(article.slug)}`;
+      window.history.pushState({ slug: article.slug }, '', targetUrl);
+      setRouteSlug(article.slug);
+      document.title = `${article.headline} — বাংলার ভয়েস (Banglar Voice)`;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      window.history.pushState({}, '', '/');
+      setRouteSlug(null);
+      document.title = 'বাংলার ভয়েস (Banglar Voice) | AI Automated Bangla Newsroom';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const handlePlayArticle = useCallback((article: NewsArticle) => {
+    setActiveAudioArticle(article);
+    setIsAudioPlaying(true);
+  }, []);
+
+  const handleNextAudio = useCallback(() => {
+    if (publicArticles.length === 0) {
+      setIsAudioPlaying(false);
+      return;
+    }
+    setActiveAudioArticle((current) => {
+      const pool = publicArticles;
+      if (!current) return pool[0];
+      const idx = pool.findIndex((a) => a.id === current.id);
+      return pool[(idx + 1) % pool.length];
+    });
+    setIsAudioPlaying(true);
+  }, [publicArticles]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  if (isEditorialDesk) {
+    return (
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center bg-[var(--nyt-canvas)] text-xs font-semibold text-[var(--nyt-ink-secondary)]">
+            Loading /editorial-desk...
+          </div>
+        }
+      >
+        <EditorialDeskShell theme={theme} onToggleTheme={toggleTheme} />
+      </Suspense>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--nyt-canvas)] text-[var(--nyt-ink-primary)] transition-colors duration-200">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-4 focus:z-50 focus:border focus:border-[var(--nyt-border-strong)] focus:bg-[var(--nyt-canvas)] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-[var(--nyt-ink-primary)]"
+      >
+        Skip to main content
+      </a>
+
+      {/* Strict 3-Zone Public Reader Header (ZERO links/tabs to Reporter, Studio, Admin, TV, or /editorial-desk) */}
+      <header
+        role="banner"
+        className="sticky top-0 z-40 border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)]"
+      >
+        <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-4 px-4 sm:h-16 sm:px-6 lg:gap-8">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              handleNavigateArticle(null);
+            }}
+            className="font-editorial text-lg font-bold tracking-tight text-[var(--nyt-ink-primary)] whitespace-nowrap shrink-0 sm:text-2xl"
+          >
+            বাংলার ভয়েস
+          </a>
+
+          <nav
+            aria-label="Primary sections"
+            className="font-bangla hidden items-center gap-6 text-sm font-medium md:flex"
+          >
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigateArticle(null);
+              }}
+              className="min-h-[44px] py-2.5 text-[var(--nyt-ink-primary)] hover:text-[var(--nyt-editorial-blue-ink)]"
+            >
+              প্রচ্ছদ
+            </a>
+            <a
+              href="#unified-archive-search"
+              onClick={() => {
+                if (routeSlug) handleNavigateArticle(null);
+              }}
+              className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
+            >
+              আর্কাইভ অনুসন্ধান
+            </a>
+            <a
+              href="#youtube-video-hub"
+              onClick={() => {
+                if (routeSlug) handleNavigateArticle(null);
+              }}
+              className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
+            >
+              ভিডিও হাব
+            </a>
+            <a
+              href="#epaper-and-assistant"
+              onClick={() => {
+                if (routeSlug) handleNavigateArticle(null);
+              }}
+              className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
+            >
+              ই-পেপার
+            </a>
+          </nav>
+
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              data-testid="theme-toggle"
+              aria-pressed={theme === 'dark'}
+              onClick={toggleTheme}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-surface)] px-4 py-2 text-xs font-medium text-[var(--nyt-ink-primary)] whitespace-nowrap shrink-0 transition-colors hover:border-[var(--nyt-border-strong)]"
+            >
+              {theme === 'light' ? (
+                <>
+                  <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Dark Edition</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Light Edition</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <nav
+        aria-label="Mobile sections"
+        className="font-bangla border-b border-[var(--nyt-border)] bg-[var(--nyt-well)] px-4 py-1.5 md:hidden"
+      >
+        <div className="grid grid-cols-4 gap-1 text-center text-xs font-medium">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              handleNavigateArticle(null);
+            }}
+            className="flex min-h-[40px] items-center justify-center border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] px-1 font-semibold text-[var(--nyt-ink-primary)] whitespace-nowrap"
+          >
+            প্রচ্ছদ
+          </a>
+          <a
+            href="#unified-archive-search"
+            onClick={() => {
+              if (routeSlug) handleNavigateArticle(null);
+            }}
+            className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
+          >
+            অনুসন্ধান
+          </a>
+          <a
+            href="#youtube-video-hub"
+            onClick={() => {
+              if (routeSlug) handleNavigateArticle(null);
+            }}
+            className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
+          >
+            ভিডিও হাব
+          </a>
+          <a
+            href="#epaper-and-assistant"
+            onClick={() => {
+              if (routeSlug) handleNavigateArticle(null);
+            }}
+            className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
+          >
+            ই-পেপার
+          </a>
+        </div>
+      </nav>
+
+      {/* Main Public NYT-Grade Reader Portal */}
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className={`mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8 ${
+          activeAudioArticle ? 'pb-24' : 'pb-12'
+        }`}
+      >
+        <PortalView
+          livePackages={[]}
+          publicArticles={publicArticles}
+          publicMode={true}
+          activeArticleSlug={routeSlug}
+          onNavigateArticle={handleNavigateArticle}
+          activeAudioId={activeAudioArticle?.id ?? null}
+          isAudioPlaying={isAudioPlaying}
+          breakingOverride={killSwitches.tv_breaking_banner_override ?? true}
+          freezeActive={Boolean(killSwitches.emergency_broadcast_freeze)}
+          onPlayArticle={handlePlayArticle}
+          onOpenInStudio={() => {}}
+        />
+
+        <PublicPortalExtras
+          articles={publicArticles}
+          videos={videos}
+          epaperEditions={epaperEditions}
+          onPlayArticle={handlePlayArticle}
+        />
+      </main>
+
+      {/* Top-Level Public Editorial Footer */}
+      <footer
+        role="contentinfo"
+        className={`mx-auto max-w-[1280px] px-4 sm:px-6 ${
+          activeAudioArticle ? 'pb-24' : 'pb-12'
+        }`}
+      >
+        <div className="border-t-2 border-[var(--nyt-border-strong)] pt-8 text-xs text-[var(--nyt-ink-secondary)]">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <p className="font-editorial text-sm font-bold text-[var(--nyt-ink-primary)]">
+                বাংলার ভয়েস · 24NEWS
+              </p>
+              <p className="font-bangla text-[var(--nyt-ink-secondary)]">
+                সম্পাদকীয় ও কারিগরি যোগাযোগ: info@banglarvoice24news.com
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-[var(--nyt-ink-secondary)]">
+              <span>banglarvoice24news.com</span>
+              <span aria-hidden="true">·</span>
+              <span>© ২০২৬ বাংলার ভয়েস প্রোডাকশন হাউস</span>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+      {/* Persistent Bottom Broadcast Audio Player */}
+      <AudioMiniPlayer
+        article={activeAudioArticle}
+        isPlaying={isAudioPlaying}
+        onTogglePlay={() => setIsAudioPlaying((prev) => !prev)}
+        onNext={handleNextAudio}
+        onClose={() => {
+          setIsAudioPlaying(false);
+          setActiveAudioArticle(null);
+        }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,130 @@
+name: Build & Release 5 Banglar Voice APKs
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-5-apks:
+    name: Build 5 Flavor APKs (Reader, Reporter, Studio, Admin, TV)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+          cache: "npm"
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '13114758'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 platforms;android-34 build-tools;34.0.0'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run backend security & pipeline test suite
+        run: npx tsx --test server/*.test.ts
+
+      - name: Build production web bundle
+        env:
+          VITE_API_BASE_URL: http://localhost:10000
+        run: npm run build
+
+      - name: Verify zero server secrets in client bundle & Android project
+        run: |
+          SECRET_PATTERN='BVAI_STAFF_TOKEN|VAULT_ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY|GEMINI_API_KEY|AIzaSy'
+          if grep -rnE "$SECRET_PATTERN" dist/ android/ capacitor.config.ts; then
+            echo "::error::Sensitive key or credential marker detected in client bundle or Android sources!"
+            exit 1
+          fi
+          echo "Secret hygiene scan passed with 0 matches."
+
+      - name: Configure Android release signing keystore (with debug fallback)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/banglarvoice-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=${RUNNER_TEMP}/banglarvoice-release.jks" >> "$GITHUB_ENV"
+            echo "Using release signing keystore from GitHub Secrets."
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 secret not set; falling back to Android debug signing config."
+          fi
+
+      - name: Build all 5 Android Release APKs via Gradle
+        env:
+          APP_BASE_URL: http://localhost:10000
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          gradle -p android \
+            assembleReaderRelease \
+            assembleReporterRelease \
+            assembleStudioRelease \
+            assembleAdminRelease \
+            assembleTvRelease \
+            --no-daemon
+
+      - name: Collect and name all 5 APK outputs
+        run: |
+          mkdir -p release-apks
+          cp android/app/build/outputs/apk/reader/release/app-reader-release*.apk release-apks/banglar-voice-reader.apk
+          cp android/app/build/outputs/apk/reporter/release/app-reporter-release*.apk release-apks/bv-reporter.apk
+          cp android/app/build/outputs/apk/studio/release/app-studio-release*.apk release-apks/bv-studio.apk
+          cp android/app/build/outputs/apk/admin/release/app-admin-release*.apk release-apks/bv-admin.apk
+          cp android/app/build/outputs/apk/tv/release/app-tv-release*.apk release-apks/banglar-voice-tv.apk
+          ls -lh release-apks/*.apk
+
+      - name: Upload 5 APKs as GitHub Actions Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: banglar-voice-5-apks
+          path: release-apks/*.apk
+          if-no-files-found: error
+
+      - name: Publish 5 APKs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('bvai-apks-build-{0}', github.run_number) }}
+          name: "Banglar Voice 5-APK Suite (${{ github.run_number }})"
+          body: |
+            Automated HTTPS release build for http://localhost:10000:
+            - `banglar-voice-reader.apk` (`com.banglarvoice.reader`)
+            - `bv-reporter.apk` (`com.banglarvoice.reporter`)
+            - `bv-studio.apk` (`com.banglarvoice.studio`)
+            - `bv-admin.apk` (`com.banglarvoice.admin`)
+            - `banglar-voice-tv.apk` (`com.banglarvoice.tv`)
+          files: release-apks/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

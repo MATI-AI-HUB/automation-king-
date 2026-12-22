@@ -1,0 +1,126 @@
+plugins {
+    id "com.android.application"
+}
+
+def rawBaseUrl = (
+    project.findProperty("APP_BASE_URL")
+        ?: System.getenv("APP_BASE_URL")
+        ?: System.getenv("VITE_API_BASE_URL")
+        ?: "http://localhost:10000"
+).toString().replaceAll(/\/+$/, "")
+
+def parsedHost = URI.create(rawBaseUrl).getHost() ?: "banglarvoice24news.com"
+
+def releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: ""
+def releaseStoreFile = releaseStorePath ? file(releaseStorePath) : null
+def hasReleaseKeystore = releaseStoreFile != null && releaseStoreFile.exists()
+
+android {
+    namespace "com.banglarvoice.app"
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 24
+        targetSdk 35
+        versionCode 100
+        versionName "1.0.0"
+
+        buildConfigField "String", "APP_BASE_URL", "\"${rawBaseUrl}\""
+        manifestPlaceholders = [deepLinkHost: parsedHost]
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                storeFile releaseStoreFile
+                storePassword System.getenv("ANDROID_KEYSTORE_PASS")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASS")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    flavorDimensions "surface"
+    productFlavors {
+        reader {
+            dimension "surface"
+            applicationId "com.banglarvoice.reader"
+            resValue "string", "app_name", "বাংলার ভয়েস"
+            buildConfigField "String", "START_ROUTE", "\"/\""
+            buildConfigField "String", "FLAVOR_ROLE", "\"reader\""
+            buildConfigField "boolean", "IS_TV_FLAVOR", "false"
+        }
+        reporter {
+            dimension "surface"
+            applicationId "com.banglarvoice.reporter"
+            resValue "string", "app_name", "BV রিপোর্টার"
+            buildConfigField "String", "START_ROUTE", "\"/editorial-desk?role=reporter\""
+            buildConfigField "String", "FLAVOR_ROLE", "\"reporter\""
+            buildConfigField "boolean", "IS_TV_FLAVOR", "false"
+        }
+        studio {
+            dimension "surface"
+            applicationId "com.banglarvoice.studio"
+            resValue "string", "app_name", "BV স্টুডিও"
+            buildConfigField "String", "START_ROUTE", "\"/editorial-desk?role=studio\""
+            buildConfigField "String", "FLAVOR_ROLE", "\"studio\""
+            buildConfigField "boolean", "IS_TV_FLAVOR", "false"
+        }
+        admin {
+            dimension "surface"
+            applicationId "com.banglarvoice.admin"
+            resValue "string", "app_name", "BV অ্যাডমিন"
+            buildConfigField "String", "START_ROUTE", "\"/editorial-desk?role=admin\""
+            buildConfigField "String", "FLAVOR_ROLE", "\"admin\""
+            buildConfigField "boolean", "IS_TV_FLAVOR", "false"
+        }
+        tv {
+            dimension "surface"
+            applicationId "com.banglarvoice.tv"
+            resValue "string", "app_name", "বাংলার ভয়েস TV"
+            buildConfigField "String", "START_ROUTE", "\"/editorial-desk?role=tv\""
+            buildConfigField "String", "FLAVOR_ROLE", "\"tv\""
+            buildConfigField "boolean", "IS_TV_FLAVOR", "true"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    constraints {
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22") {
+            because("Align transitive kotlin-stdlib-jdk7 with kotlin-stdlib:1.8.22")
+        }
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22") {
+            because("Align transitive kotlin-stdlib-jdk8 with kotlin-stdlib:1.8.22")
+        }
+    }
+    implementation "androidx.appcompat:appcompat:1.7.0"
+    implementation "androidx.core:core:1.13.1"
+    implementation "androidx.webkit:webkit:1.12.1"
+}
