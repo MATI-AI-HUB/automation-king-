@@ -31,14 +31,14 @@ jobs:
           from urllib.parse import urlparse
           from urllib.request import urlopen
 
-          targets = ["https://banglar-voice-studio.vercel.app"]
+          targets = ["https://banglarvoice24news.com"]
           supplied = os.environ.get("DEPLOYMENT_URL", "").strip()
           if supplied:
               targets.append(supplied.rstrip("/"))
 
           for target in targets:
               parsed = urlparse(target)
-              if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".vercel.app"):
+              if parsed.scheme != "https" or not parsed.hostname or not (parsed.hostname.endswith("banglarvoice24news.com") or parsed.hostname.endswith("banglar-voice-api.onrender.com")):
                   raise SystemExit(f"Rejected non-Vercel deployment URL: {target}")
               with urlopen(target + "/", timeout=30) as response:
                   page = response.read().decode("utf-8", errors="replace")
