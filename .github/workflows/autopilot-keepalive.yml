@@ -57,3 +57,33 @@ jobs:
                   assert response.status == 200 and health.get("ok") is True, f"API proxy check failed: {target}: {health}"
               print(f"PASS {target}: frontend 200; proxied API healthy")
           PY
+
+      - name: Audit live newsroom freshness and video provenance
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+
+          base = "https://banglar-voice-api.onrender.com"
+          def get(path):
+              with urllib.request.urlopen(base + path, timeout=30) as response:
+                  return json.loads(response.read())
+
+          health = get("/api/health")
+          feed = get("/api/public/feed.json?limit=5")
+          videos = get("/api/public/videos.json?limit=12")
+          print("LIVE SYSTEM", json.dumps({
+              "dbBackend": health.get("dbBackend"),
+              "cloudReady": health.get("cloudReady"),
+              "autopilotEnabled": health.get("scheduler", {}).get("autopilotEnabled"),
+              "configuredAiProviders": health.get("configuredAiProviders"),
+          }, ensure_ascii=False))
+          print("LATEST ARTICLES", json.dumps([
+              {"title": item.get("title"), "published": item.get("date_published")}
+              for item in feed.get("items", [])[:5]
+          ], ensure_ascii=False))
+          video_items = videos.get("items", videos.get("videos", []))
+          print("PUBLIC VIDEOS", json.dumps([
+              {"title": item.get("titleBn"), "youtubeVideoId": item.get("youtubeVideoId")}
+              for item in video_items
+          ], ensure_ascii=False))
+          PY
