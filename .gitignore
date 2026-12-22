@@ -40,3 +40,4 @@ worker/allm-openai-bridge.py
 # Flutter & Keystore (canonical)
 *.jks
 key.properties
+**/.gradle/
