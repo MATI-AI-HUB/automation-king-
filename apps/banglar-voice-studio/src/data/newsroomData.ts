@@ -277,7 +277,7 @@ export const OPS_OPPORTUNITIES: OpsOpportunitySpec[] = [
     whatCouldGoWrong: 'All 5 providers lack valid keys or return rate-limit HTTP 429 simultaneously.',
     humanReview: 'Admin Vault logs sanitized ProviderAttemptTrace diagnostics for rapid rotation.',
     easiestTest: 'npx tsx --test server/*.test.ts',
-    setupSteps: 'Configure GEMINI_API_KEY or store backup provider keys in Admin > AI Key Vault.',
+    setupSteps: 'Configure a provider API credential or store backup provider keys in Admin > AI Key Vault.',
   },
   {
     rank: 2,
@@ -319,7 +319,7 @@ export const OPS_OPPORTUNITIES: OpsOpportunitySpec[] = [
     roi: 'Isolates newsroom outlets at both application query level and Postgres Row-Level Security policies.',
     toolsNeeded: 'supabase/schema.sql, server/db.ts, server/objectStorage.ts',
     mcpApps: ['Supabase RLS', 'Cloudflare R2 / S3'],
-    whatCouldGoWrong: 'Missing VAULT_ENCRYPTION_KEY or S3 credentials leaves uploads on ephemeral local disk.',
+    whatCouldGoWrong: 'Missing vault or object-storage credentials leaves uploads on ephemeral local disk.',
     humanReview: 'Verify readiness matrix via GET /api/health and Admin Governance diagnostics.',
     easiestTest: 'Run cross-tenant isolation tests in server/bvaiCore.test.ts.',
     setupSteps: 'Apply supabase/schema.sql + supabase/saas_multitenant_migration.sql and set env vars.',
