@@ -598,6 +598,11 @@ test('SQLite multi-tenant layer enforces strict isolation across all newsroom ta
     updateSchedulerRun('14_min_article', 'VERIFIED', 'Alpha run', tenantA);
     assert.equal(getSchedulerStatus(tenantA).autopilotEnabled, true);
     assert.equal(getSchedulerStatus(tenantB).autopilotEnabled, false);
+    assert.equal(
+      getSchedulerStatus(tenantA).logs.find((log) => log.cadence_type === '14_min_article')
+        ?.status,
+      'VERIFIED',
+    );
     assert.ok(listAutopilotEnabledTenants().includes(tenantA));
     assert.equal(listAutopilotEnabledTenants().includes(tenantB), false);
 

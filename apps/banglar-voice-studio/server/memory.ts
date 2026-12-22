@@ -3189,6 +3189,37 @@ export async function bootstrapDatabaseBridge(
     );
   }
 
+  const cloudSchedulerLogs = await fetchTableRowsFromCloud<{
+    slot_bdt: string;
+    cadence_type: string;
+    status: string;
+    detail: string;
+    created_at_utc: number;
+  }>('scheduler_logs', 20, safeTenantId);
+  if (cloudSchedulerLogs?.length) {
+    const hydrateSchedulerLog = db.prepare(
+      `INSERT INTO scheduler_logs (tenant_id, slot_bdt, cadence_type, status, detail, created_at_utc)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM scheduler_logs
+         WHERE tenant_id = ? AND cadence_type = ? AND created_at_utc = ?
+       )`,
+    );
+    for (const log of [...cloudSchedulerLogs].reverse()) {
+      hydrateSchedulerLog.run(
+        safeTenantId,
+        String(log.slot_bdt ?? ''),
+        String(log.cadence_type ?? ''),
+        String(log.status ?? ''),
+        String(log.detail ?? ''),
+        Number(log.created_at_utc) || 0,
+        safeTenantId,
+        String(log.cadence_type ?? ''),
+        Number(log.created_at_utc) || 0,
+      );
+    }
+  }
+
   if (
     process.env.AUTOPILOT_AUTO_START?.trim().toLowerCase() === 'true' &&
     !getKillSwitchMap(safeTenantId).autopilot_master_pause

@@ -544,9 +544,11 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
     const pool = getPgPool();
     if (!pool) return null;
     try {
+      const orderBy =
+        table === 'scheduler_logs' ? ' ORDER BY created_at_utc DESC' : '';
       const result = await withTenantPgTransaction(pool, safeTenantId, (client) =>
         client.query(
-          `SELECT * FROM ${pgSchema()}.${table} WHERE ${tenantCol} = $1 LIMIT $2`,
+          `SELECT * FROM ${pgSchema()}.${table} WHERE ${tenantCol} = $1${orderBy} LIMIT $2`,
           [safeTenantId, limit],
         ),
       );
@@ -561,8 +563,9 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
     const baseUrl = process.env.SUPABASE_URL!.trim().replace(/\/+$/, '');
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
     try {
+      const orderBy = table === 'scheduler_logs' ? '&order=created_at_utc.desc' : '';
       const res = await fetch(
-        `${baseUrl}/rest/v1/${table}?select=*&${tenantCol}=eq.${encodeURIComponent(safeTenantId)}&limit=${limit}`,
+        `${baseUrl}/rest/v1/${table}?select=*&${tenantCol}=eq.${encodeURIComponent(safeTenantId)}${orderBy}&limit=${limit}`,
         {
           headers: {
             apikey: serviceKey,
