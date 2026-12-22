@@ -544,36 +544,55 @@ async function startServer() {
 
   app.get('/api/public/feed.json', (req, res) => {
     const tenantId = getRequestTenantId(req);
-    const rawLimit = Number.parseInt(String(req.query?.limit ?? '15'), 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 30) : 15;
-    const articles = listPublicArticles(limit, tenantId);
-    const tsMap = listPublicArticleTimestamps(limit, tenantId);
+    const rawLimit = Number.parseInt(String(req.query?.limit ?? '20'), 10);
+    const rawOffset = Number.parseInt(String(req.query?.offset ?? '0'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 50) : 20;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    const articles = listPublicArticles(limit, tenantId, offset);
+    const tsMap = listPublicArticleTimestamps(limit, tenantId, offset);
     const base = getPublicOrigin();
-    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
-    res.type('application/feed+json; charset=utf-8').json({
-      version: 'https://jsonfeed.org/version/1.1',
-      title: 'বাংলার ভয়েস (Banglar Voice 24News)',
-      home_page_url: base,
-      feed_url: `${base}/api/public/feed.json`,
-      items: articles.map((a) => ({
+    const items = articles.map((a) => {
+      const compactText = a.bodyParagraphs
+        .join('\n\n')
+        .replace(/(?:data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)/gi, '[base64 payload removed]')
+        .slice(0, 4000);
+      return {
         id: a.id,
         url: `${base}/news/${a.slug}`,
         title: a.headline,
-        summary: a.deck,
-        content_text: a.bodyParagraphs.join('\n\n'),
+        summary: a.deck.slice(0, 500),
+        content_text: compactText,
         image: a.imageUrl,
         ...(tsMap[a.slug] ? { date_published: tsMap[a.slug] } : {}),
         ...(a.publishedLabel ? { _published_label: a.publishedLabel } : {}),
         authors: [{ name: a.sourceName }],
-      })),
+      };
     });
+    const payload = {
+      version: 'https://jsonfeed.org/version/1.1',
+      title: 'বাংলার ভয়েস (Banglar Voice 24News)',
+      home_page_url: base,
+      feed_url: `${base}/api/public/feed.json?limit=${limit}&offset=${offset}`,
+      items,
+      pagination: { limit, offset, count: items.length, has_more: items.length === limit },
+    };
+    const etag = `"${crypto.createHash('sha1').update(JSON.stringify(payload)).digest('hex')}"`;
+    if (req.headers['if-none-match'] === etag) {
+      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+      res.setHeader('ETag', etag);
+      res.status(304).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    res.setHeader('ETag', etag);
+    res.type('application/feed+json; charset=utf-8').json(payload);
   });
 
   app.get('/api/public/videos.json', (req, res) => {
     const tenantId = getRequestTenantId(req);
     const rawLimit = Number.parseInt(String(req.query?.limit ?? '12'), 10);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 30) : 12;
-    const videos = listYouTubeVideos(limit, tenantId).filter((v: any) => !['M7lc1UVf-VE','aqz-KE-bpKQ','YE7VzlLtp-4','LXb3EKWsInQ'].includes(v.youtubeVideoId));
+    const videos = listYouTubeVideos(limit, tenantId);
     res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
     res.json({
       ok: true,
@@ -1175,7 +1194,7 @@ async function startServer() {
         imagePreviewUrl,
         policyPassed: true,
         policyViolations: [],
-        reviewStatus: 'pending_review',
+        reviewStatus: 'pending_human_approval',
       }, tenantId);
 
       appendComplianceAuditLog({
@@ -1193,7 +1212,7 @@ async function startServer() {
   app.get('/api/admin/pending', requireStaffAuth(), (req: AuthenticatedRequest, res) => {
     const tenantId = req.tenantId ?? getRequestTenantId(req);
     const pending = listFieldSubmissions(100, tenantId).filter(
-      (s) => s.reviewStatus === 'pending_review',
+      (s) => s.reviewStatus === 'pending_human_approval',
     );
     res.json({ pending_count: pending.length, items: pending });
   });

@@ -137,7 +137,7 @@ test('QC Gate blocks raw URLs, unnormalized digits, and missing mandatory non-ex
     },
     editorial_article: {
       headline_bn: 'ঢাকার মেট্রো করিডোরে নতুন বিনিয়োগ',
-      rewritten_body_bn: 'ঢাকায় নতুন বিনিয়োগ এসেছে। পরিবহন ব্যয় কমেছে।',
+      rewritten_body_bn: Array.from({ length: 300 }, () => 'প্রতিবেদন').join(' '),
       sources: [
         {
           name: 'Reuters',

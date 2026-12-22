@@ -160,7 +160,7 @@ function createFreshMultiTenantSqliteSchema(): void {
       image_preview_url TEXT NOT NULL,
       policy_passed INTEGER NOT NULL,
       policy_violations_json TEXT NOT NULL,
-      review_status TEXT NOT NULL DEFAULT 'pending_review',
+      review_status TEXT NOT NULL DEFAULT 'pending_human_approval',
       reviewed_by_role TEXT,
       reviewed_at_utc INTEGER,
       review_note TEXT,
@@ -513,7 +513,7 @@ function migrateLegacySqliteTablesIfNeeded(): void {
     }
     if (tableExists('field_submissions')) {
       for (const [col, def] of [
-        ['review_status', "TEXT NOT NULL DEFAULT 'pending_review'"],
+        ['review_status', "TEXT NOT NULL DEFAULT 'pending_human_approval'"],
         ['reviewed_by_role', 'TEXT'],
         ['reviewed_at_utc', 'INTEGER'],
         ['review_note', 'TEXT'],
@@ -1407,7 +1407,7 @@ export function saveFieldSubmission(
     imagePreviewUrl: string;
     policyPassed: boolean;
     policyViolations: string[];
-    reviewStatus?: 'pending_review' | 'approved' | 'rejected';
+    reviewStatus?: 'pending_human_approval' | 'approved' | 'rejected';
     reviewedByRole?: string | null;
     reviewedAtUtc?: number | null;
     reviewNote?: string | null;
@@ -1416,7 +1416,7 @@ export function saveFieldSubmission(
 ): FieldSubmissionRecord {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const now = Date.now();
-  const reviewStatus = entry.reviewStatus ?? 'pending_review';
+  const reviewStatus = entry.reviewStatus ?? 'pending_human_approval';
   const reviewedByRole = entry.reviewedByRole ?? null;
   const reviewedAtUtc = entry.reviewedAtUtc ?? null;
   const reviewNote = entry.reviewNote ?? null;
@@ -1498,7 +1498,7 @@ export function saveFieldSubmission(
 
 export function setFieldSubmissionReviewStatus(
   id: string,
-  reviewStatus: 'pending_review' | 'approved' | 'rejected',
+  reviewStatus: 'pending_human_approval' | 'approved' | 'rejected',
   reviewedByRole: string,
   reviewNote: string = '',
   tenantId: string = DEFAULT_DB_TENANT_ID,
@@ -1586,7 +1586,7 @@ export function listFieldSubmissions(
     image_preview_url: string;
     policy_passed: number;
     policy_violations_json: string;
-    review_status: 'pending_review' | 'approved' | 'rejected' | null;
+    review_status: 'pending_human_approval' | 'approved' | 'rejected' | null;
     reviewed_by_role: string | null;
     reviewed_at_utc: number | null;
     review_note: string | null;
@@ -1612,7 +1612,7 @@ export function listFieldSubmissions(
     imagePreviewUrl: r.image_preview_url,
     policyPassed: Boolean(r.policy_passed),
     policyViolations: JSON.parse(r.policy_violations_json),
-    reviewStatus: r.review_status ?? 'pending_review',
+    reviewStatus: r.review_status ?? 'pending_human_approval',
     reviewedByRole: r.reviewed_by_role,
     reviewedAtUtc: r.reviewed_at_utc ? new Date(r.reviewed_at_utc).toISOString() : null,
     reviewNote: r.review_note,
@@ -1748,13 +1748,14 @@ export function upsertPublicArticle(
 export function listPublicArticleTimestamps(
   limit = 100,
   tenantId: string = DEFAULT_DB_TENANT_ID,
+  offset = 0,
 ): Record<string, string> {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const rows = db
     .prepare(
-      `SELECT id, slug, created_at_utc FROM articles WHERE tenant_id = ? ORDER BY CASE WHEN id IN ('dhaka-metro-corridor-2026','geneva-digital-trade-2026','edge-ai-bangla-newsroom-2026','chittagong-port-record-2026') THEN 1 ELSE 0 END ASC, created_at_utc DESC, rowid DESC LIMIT ?`,
+      `SELECT id, slug, created_at_utc FROM articles WHERE tenant_id = ? ORDER BY CASE WHEN id IN ('dhaka-metro-corridor-2026','geneva-digital-trade-2026','edge-ai-bangla-newsroom-2026','chittagong-port-record-2026') THEN 1 ELSE 0 END ASC, created_at_utc DESC, rowid DESC LIMIT ? OFFSET ?`,
     )
-    .all(safeTenantId, limit) as Array<{ id: string; slug: string; created_at_utc: number }>;
+    .all(safeTenantId, limit, offset) as Array<{ id: string; slug: string; created_at_utc: number }>;
   const map: Record<string, string> = {};
   for (const r of rows) {
     const ms = Number(r.created_at_utc);
@@ -1769,6 +1770,7 @@ export function listPublicArticleTimestamps(
 export function listPublicArticles(
   limit = 30,
   tenantId: string = DEFAULT_DB_TENANT_ID,
+  offset = 0,
 ): PublicArticleRecord[] {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const rows = db
@@ -1779,9 +1781,9 @@ export function listPublicArticles(
        FROM articles
        WHERE tenant_id = ?
        ORDER BY created_at_utc DESC
-       LIMIT ?`,
+       LIMIT ? OFFSET ?`,
     )
-    .all(safeTenantId, limit) as Array<{
+    .all(safeTenantId, limit, offset) as Array<{
     id: string;
     slug: string;
     category: string;
@@ -2602,72 +2604,8 @@ if (articleCnt === 0) {
   }
 }
 
-const videoCnt = (
-  db
-    .prepare(`SELECT COUNT(*) AS cnt FROM videos WHERE tenant_id = ?`)
-    .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
-).cnt;
-// Remove legacy test/demo YouTube videos (M7lc1UVf-VE, aqz-KE-bpKQ, YE7VzlLtp-4, LXb3EKWsInQ)
-db.prepare("DELETE FROM videos WHERE tenant_id = ? AND youtube_video_id IN ('M7lc1UVf-VE','aqz-KE-bpKQ','YE7VzlLtp-4','LXb3EKWsInQ')").run(DEFAULT_DB_TENANT_ID);
-if (false && videoCnt === 0) {
-  const seedVideos: Array<Omit<YouTubeVideoRecord, 'createdAtUtc'> & { createdAtUtcMs: number }> = [
-    {
-      id: 'yt_hub_01',
-      youtubeVideoId: 'M7lc1UVf-VE',
-      titleBn: 'ঢাকা মেট্রো ও বাণিজ্যিক করিডোর: অর্থনৈতিক প্রভাব বিশ্লেষণ',
-      category: 'অর্থনীতি',
-      durationLabel: '০২:১৫',
-      screenLabelBn: 'প্রতীকী ছবি',
-      taslCredit: 'Dhaka Corridor Brief | BVAI Broadcast | YouTube Archive | CC-BY-4.0',
-      publishedAtLabel: 'সন্ধ্যা ৭:৩০ BDT',
-      sortOrder: 1,
-      isFeatured: true,
-      createdAtUtcMs: nowUtc,
-    },
-    {
-      id: 'yt_hub_02',
-      youtubeVideoId: 'aqz-KE-bpKQ',
-      titleBn: 'চট্টগ্রাম বন্দরে অটোমেটেড টার্মিনাল ও রপ্তানি গতি প্রতিবেদন',
-      category: 'বাণিজ্য',
-      durationLabel: '০১:৪৫',
-      screenLabelBn: 'আর্কাইভ ফুটেজ',
-      taslCredit: 'Chittagong Port Report | BVAI Bureau | YouTube Archive | CC-BY-4.0',
-      publishedAtLabel: 'বিকেল ৪:০০ BDT',
-      sortOrder: 2,
-      isFeatured: true,
-      createdAtUtcMs: nowUtc - 1000,
-    },
-    {
-      id: 'yt_hub_03',
-      youtubeVideoId: 'YE7VzlLtp-4',
-      titleBn: 'লো-ল্যাটেন্সি বাংলা এজ এআই ও ভয়েস যাচাইকরণ প্রক্রিয়া',
-      category: 'প্রযুক্তি',
-      durationLabel: '০২:০২',
-      screenLabelBn: 'প্রতীকী ছবি',
-      taslCredit: 'Bangla Edge AI | BVAI Tech Desk | YouTube Archive | CC-BY-4.0',
-      publishedAtLabel: 'দুপুর ২:০০ BDT',
-      sortOrder: 3,
-      isFeatured: true,
-      createdAtUtcMs: nowUtc - 2000,
-    },
-    {
-      id: 'yt_hub_04',
-      youtubeVideoId: 'LXb3EKWsInQ',
-      titleBn: 'জেনেভা ডিজিটাল কাস্টমস ও দক্ষিণ এশীয় সরবরাহ করিডোর',
-      category: 'বিশ্ব',
-      durationLabel: '০১:৫২',
-      screenLabelBn: 'আর্কাইভ ফুটেজ',
-      taslCredit: 'Geneva Trade Dispatch | BVAI Global | YouTube Archive | CC-BY-4.0',
-      publishedAtLabel: 'সকাল ১০:০০ BDT',
-      sortOrder: 4,
-      isFeatured: true,
-      createdAtUtcMs: nowUtc - 3000,
-    },
-  ];
-  for (const v of seedVideos) {
-    upsertYouTubeVideo(v, DEFAULT_DB_TENANT_ID);
-  }
-}
+// Legacy seed videos are intentionally never inserted. Only OAuth-uploaded
+// or explicitly verified YouTube IDs may enter the public video hub.
 
 const epaperCnt = (
   db
@@ -2760,7 +2698,7 @@ if (socialCnt === 0) {
       packageId: 'dhaka-metro-corridor-2026',
       channel: 'youtube',
       status: 'published',
-      externalRef: 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
+      externalRef: 'https://banglarvoice24news.com/news/dhaka-metro-corridor-2026',
       detail: 'Verified broadcast bulletin published with 4-part TASL credit and mandatory screen label.',
     },
     DEFAULT_DB_TENANT_ID,
@@ -3100,8 +3038,9 @@ export async function bootstrapDatabaseBridge(
       for (const s of cloudSubmissions) {
         const sid = String(s.id ?? '').trim();
         if (!sid) continue;
-        const rs = String(s.review_status ?? 'pending_review');
-        const safeReviewStatus = rs === 'approved' || rs === 'rejected' ? rs : 'pending_review';
+        const rs = String(s.review_status ?? 'pending_human_approval');
+        const safeReviewStatus =
+          rs === 'approved' || rs === 'rejected' ? rs : 'pending_human_approval';
         hydrateSubStmt.run(
           sid, safeTenantId, String(s.reporter_name ?? ''), String(s.location_bn ?? ''),
           String(s.headline_bn ?? ''), String(s.summary_bn ?? ''), String(s.source_citation ?? ''),

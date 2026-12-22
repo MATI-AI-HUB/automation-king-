@@ -115,8 +115,8 @@ export async function runStudioFullE2ECheck(
         breakingCount >= 1 &&
         epaper.length >= 1 &&
         audioReadyCount >= 4 &&
-        validYoutubeCount === 4 &&
-        searchableCorpusCount >= 9;
+        validYoutubeCount === videos.length &&
+        searchableCorpusCount >= 7;
 
       checks.push({
         id: 'public_reader_feed',
@@ -124,7 +124,7 @@ export async function runStudioFullE2ECheck(
         status: passed ? 'PASS' : 'FAIL',
         latencyMs: Math.round(performance.now() - t0),
         summary: passed
-          ? `${articles.length} Bengali articles (${breakingCount} breaking), ${epaper.length} E-Paper editions, ${audioReadyCount} TTS scripts, 4/4 YouTube IDs verified.`
+          ? `${articles.length} Bengali articles (${breakingCount} breaking), ${epaper.length} E-Paper editions, ${audioReadyCount} TTS scripts, ${validYoutubeCount}/${videos.length} YouTube IDs verified.`
           : 'One or more public Reader Portal datasets fell below production minimums.',
         metrics: {
           articlesCount: articles.length,

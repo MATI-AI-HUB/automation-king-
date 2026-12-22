@@ -7,7 +7,17 @@
 
 # বাংলার ভয়েস — ফুল-স্ট্যাক সোর্স (v5.0.0 — APK-Ready + সমৃদ্ধ কনটেন্ট)
 
-বাংলা সংবাদ প্ল্যাটফর্মের সম্পূর্ণ সোর্স: **Go/PocketBase ব্যাকএন্ড + Next.js ফ্রন্টএন্ড + ৪টি Flutter অ্যাপ (Reader / Admin / Reporter / TV)** — সাথে CI/CD ও commit-করা রিলিজ সাইনিং। v5.0.0-এ ব্যাকএন্ডে **৩৭টি ডেমো আর্টিকেল (১০ ক্যাটাগরি), লাইভ ব্লগ, ভিডিও ফিড এবং AI-সারাংশ এন্ডপয়েন্ট (কী ছাড়াই কাজ করে)** যোগ হয়েছে।
+## Active production architecture
+
+The current production application is:
+
+- **Web/public portal and editorial console:** `apps/banglar-voice-studio` — React 19 + Vite + Express/TypeScript
+- **Mobile:** five Gradle Android flavors in `apps/banglar-voice-studio/android` — Reader, Reporter, Studio, Admin, and TV
+- **Database/Realtime:** Supabase PostgreSQL, RLS, Realtime, Storage, and Edge Functions
+- **Automation:** `worker/`, `apps/banglar-voice-studio/server/`, and `video-render/`
+- **Shared publishing contract:** `packages/news-contract`
+
+Older Next.js, PocketBase, and `mobile_monorepo` paths referenced in historical sections are not the active production topology.
 
 ---
 

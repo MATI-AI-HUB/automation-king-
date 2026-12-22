@@ -37,61 +37,6 @@ const FALLBACK_POSTERS = [
   globalSummitImg,
 ];
 
-const DEFAULT_VIDEOS: YouTubeVideoRecord[] = [
-  {
-    id: 'yt_hub_01',
-    youtubeVideoId: 'M7lc1UVf-VE',
-    titleBn: 'ঢাকা মেট্রো ও বাণিজ্যিক করিডোর: অর্থনৈতিক প্রভাব বিশ্লেষণ',
-    category: 'অর্থনীতি',
-    durationLabel: '০২:১৫',
-    screenLabelBn: 'প্রতীকী ছবি',
-    taslCredit: 'Dhaka Corridor Brief | BVAI Broadcast | YouTube Archive | CC-BY-4.0',
-    publishedAtLabel: 'সন্ধ্যা ৭:৩০ BDT',
-    sortOrder: 1,
-    isFeatured: true,
-    createdAtUtc: '2026-12-17T00:00:00.000Z',
-  },
-  {
-    id: 'yt_hub_02',
-    youtubeVideoId: 'aqz-KE-bpKQ',
-    titleBn: 'চট্টগ্রাম বন্দরে অটোমেটেড টার্মিনাল ও রপ্তানি গতি প্রতিবেদন',
-    category: 'বাণিজ্য',
-    durationLabel: '০১:৪৫',
-    screenLabelBn: 'আর্কাইভ ফুটেজ',
-    taslCredit: 'Chittagong Port Report | BVAI Bureau | YouTube Archive | CC-BY-4.0',
-    publishedAtLabel: 'বিকেল ৪:০০ BDT',
-    sortOrder: 2,
-    isFeatured: true,
-    createdAtUtc: '2026-12-17T00:00:00.000Z',
-  },
-  {
-    id: 'yt_hub_03',
-    youtubeVideoId: 'YE7VzlLtp-4',
-    titleBn: 'লো-ল্যাটেন্সি বাংলা এজ এআই ও ভয়েস যাচাইকরণ প্রক্রিয়া',
-    category: 'প্রযুক্তি',
-    durationLabel: '০২:০২',
-    screenLabelBn: 'প্রতীকী ছবি',
-    taslCredit: 'Bangla Edge AI | BVAI Tech Desk | YouTube Archive | CC-BY-4.0',
-    publishedAtLabel: 'দুপুর ২:০০ BDT',
-    sortOrder: 3,
-    isFeatured: true,
-    createdAtUtc: '2026-12-17T00:00:00.000Z',
-  },
-  {
-    id: 'yt_hub_04',
-    youtubeVideoId: 'LXb3EKWsInQ',
-    titleBn: 'জেনেভা ডিজিটাল কাস্টমস ও দক্ষিণ এশীয় সরবরাহ করিডোর',
-    category: 'বিশ্ব',
-    durationLabel: '০১:৫২',
-    screenLabelBn: 'আর্কাইভ ফুটেজ',
-    taslCredit: 'Geneva Trade Dispatch | BVAI Global | YouTube Archive | CC-BY-4.0',
-    publishedAtLabel: 'সকাল ১০:০০ BDT',
-    sortOrder: 4,
-    isFeatured: true,
-    createdAtUtc: '2026-12-17T00:00:00.000Z',
-  },
-];
-
 const DEFAULT_EPAPER: EpaperEditionRecord[] = [
   {
     id: 'epaper_2026_12_17',
@@ -159,7 +104,7 @@ export function PublicPortalExtras({
   }, [epaperModalOpen]);
 
   const activeArticles = articles.length > 0 ? articles : ARTICLES;
-  const activeVideos = (videos.length > 0 ? videos : DEFAULT_VIDEOS).slice(0, 4);
+  const activeVideos = videos.slice(0, 4);
   const activeEditions = epaperEditions.length > 0 ? epaperEditions : DEFAULT_EPAPER;
   const selectedEdition =
     activeEditions.find((e) => e.id === selectedEditionId) ?? activeEditions[0];

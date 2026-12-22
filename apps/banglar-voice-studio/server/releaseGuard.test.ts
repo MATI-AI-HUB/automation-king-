@@ -34,9 +34,9 @@ test('resolveDbBackendMode selects postgres, supabase_rest, or sqlite_local dete
 });
 
 test('YouTube-only video ID validation rejects arbitrary URLs or non-11-char IDs', () => {
-  assert.equal(isValidYoutubeVideoId('M7lc1UVf-VE'), true);
-  assert.equal(isValidYoutubeVideoId('aqz-KE-bpKQ'), true);
-  assert.equal(isValidYoutubeVideoId('https://youtube.com/watch?v=M7lc1UVf-VE'), false);
+  assert.equal(isValidYoutubeVideoId('dQw4w9WgXcQ'), true);
+  assert.equal(isValidYoutubeVideoId('aqzKEbpKQ01'), true);
+  assert.equal(isValidYoutubeVideoId('https://youtube.com/watch?v=dQw4w9WgXcQ'), false);
   assert.equal(isValidYoutubeVideoId('short'), false);
 });
 

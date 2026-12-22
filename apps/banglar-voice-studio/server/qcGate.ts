@@ -21,6 +21,12 @@ const RAW_URL_REGEX = /(https?:\/\/\S+|www\.\S+)/i;
 const PERSONAL_EMAIL_REGEX = /@gmail\.com/i;
 const LEFTOVER_DIGIT_OR_SYMBOL_REGEX = /[0-9০-৯%$৳?!]/;
 const BDT_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+06:00$/;
+const ARTICLE_MIN_WORDS = 300;
+const ARTICLE_MAX_WORDS = 500;
+
+function countBanglaTextWords(text: string): number {
+  return text.trim().split(/\s+/u).filter((token) => token.length > 0).length;
+}
 
 export function evaluateBroadcastQcGate(contract: StrictNewsContract): QcGateReport {
   const checks: QcCheckItem[] = [];
@@ -60,6 +66,18 @@ export function evaluateBroadcastQcGate(contract: StrictNewsContract): QcGateRep
     passed: bdtValid,
     severity: 'blocking',
     detail: contract.pipeline_meta.publish_slot_bdt,
+  });
+
+  // 4. Autonomous article depth (300-500 words). This is blocking for autopilot.
+  const articleWordCount = countBanglaTextWords(contract.editorial_article.rewritten_body_bn);
+  const articleDepthOk =
+    articleWordCount >= ARTICLE_MIN_WORDS && articleWordCount <= ARTICLE_MAX_WORDS;
+  checks.push({
+    id: 'autopilot_article_depth',
+    label: 'Autopilot Article Depth (300-500 Bangla Words)',
+    passed: articleDepthOk,
+    severity: 'blocking',
+    detail: `${articleWordCount} words`,
   });
 
   // 4. Broadcast Script Word Budget (149 WPM, 40-45s)
