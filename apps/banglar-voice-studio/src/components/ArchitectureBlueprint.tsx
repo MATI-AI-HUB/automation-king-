@@ -30,7 +30,7 @@ export function ArchitectureBlueprint() {
             </h1>
             <p className="editorial-prose mt-2 text-sm text-[var(--nyt-ink-primary)]">
               Four-module autonomous production architecture and pre-publish verification contract
-              for banglarvoice24news.com.
+              for localhost.
             </p>
           </div>
           <span className="font-mono-code text-xs font-medium text-[var(--nyt-editorial-blue-ink)]">

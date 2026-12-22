@@ -64,7 +64,7 @@ Architecture: **Supabase** (Postgres + RLS + Storage) → **Render** (Docker Nod
 1. Before deploying, replace `http://localhost:10000` inside `vercel.json` if your Render service URL differs.
 2. In Vercel → **Add New Project** → import `parliamentarianahosan-razib/Bn`.
 3. Leave framework preset as **Vite** (`npm run build`, output `dist`). **Do not** add any server secrets (`SUPABASE_SERVICE_ROLE_KEY`, `BVAI_STAFF_TOKEN`, `GEMINI_API_KEY`, `YOUTUBE_*`) to Vercel!
-4. Optional custom domain: attach `banglarvoice24news.com` and `www.banglarvoice24news.com`.
+4. Optional custom domain: attach `localhost` and `localhost`.
 5. Vercel serves static HTML/CSS/JS while proxying `/api/*`, `/news/:slug` (SSR OpenGraph meta), `/media/*`, and `/.well-known/assetlinks.json` straight to Render.
 
 ### Step 5 — GitHub Actions Fallback Video Renderer

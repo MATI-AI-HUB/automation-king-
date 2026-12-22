@@ -311,7 +311,7 @@ test('objectStorage resolves S3/R2, Supabase Storage, and signs AWS SigV4 PUT he
 });
 
 test('tenantContext resolves host/header tenants, Android Asset Links for 5 packages, and SaaS readiness', () => {
-  assert.equal(resolveTenantContext({ host: 'banglarvoice24news.com' }).tenantId, 'banglarvoice-main');
+  assert.equal(resolveTenantContext({ host: 'localhost' }).tenantId, 'banglarvoice-main');
   assert.equal(resolveTenantContext({ host: 'dhaka.saasnews.example.com' }).tenantId, 'dhaka');
   assert.equal(resolveTenantContext({ 'x-bvai-tenant-id': 'chittagong_desk' }).tenantId, 'chittagong_desk');
 

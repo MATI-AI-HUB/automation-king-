@@ -9,7 +9,7 @@ Repo: https://github.com/banglarvoice33-byte/BANGLARVOICE-APPS
 - Termux on Android (no /tmp writable — use $HOME or repo for scripts)
 - Push to origin only (old-origin repo deleted)
 - Vercel project: TBD (new account) — previous: hizlanews46-1285s-projects / banglarvoice-apps
-- Vercel domain: www.banglarvoice24news.com
+- Vercel domain: localhost
 - Vercel auto-GitHub-integration works; `.github/workflows/vercel-deploy.yml` is BROKEN and redundant (ignore red X)
 
 ## i18n system (current state, as of 2026-09-19)

@@ -31,7 +31,7 @@
 
 ## English
 
-Health JSON booleans + counts only. Ingest writes Supabase directly when `SUPABASE_URL` + service role exist, so a Vercel deploy is not required for content. Custom domain `banglarvoice24news.com` must map to a live Vercel (or other) deployment before Reader/TV APKs work. Production SQL in `supabase/migrations/20260929_platform_contract.sql` is **not applied** until you confirm.
+Health JSON booleans + counts only. Ingest writes Supabase directly when `SUPABASE_URL` + service role exist, so a Vercel deploy is not required for content. Custom domain `localhost` must map to a live Vercel (or other) deployment before Reader/TV APKs work. Production SQL in `supabase/migrations/20260929_platform_contract.sql` is **not applied** until you confirm.
 
 Identity for new commits: local `user.email=matiailearninghub@gmail.com`, `user.name=MATI-AI-HUB`. Push needs an owner-account PAT in the environment; none is present in this session.
 
@@ -53,4 +53,4 @@ Identity for new commits: local `user.email=matiailearninghub@gmail.com`, `user.
 | 401 on ingest | key mismatch GitHub vs Vercel | Reset both to same new secret |
 | 500 ingest_unconfigured | env missing or `change-me` | Set real key |
 | Vercel 402 | Hobby quota | Stop retry; wait/upgrade |
-| Domain DEPLOYMENT_NOT_FOUND | Vercel project mapping | Map `banglarvoice24news.com` after quota clear |
+| Domain DEPLOYMENT_NOT_FOUND | Vercel project mapping | Map `localhost` after quota clear |

@@ -36,8 +36,8 @@ import java.util.Set;
 public class MainActivity extends AppCompatActivity {
 
     private static final Set<String> ALLOWED_HOSTS = new HashSet<>(Arrays.asList(
-        "banglarvoice24news.com",
-        "www.banglarvoice24news.com",
+        "localhost",
+        "localhost",
         "youtube-nocookie.com",
         "www.youtube-nocookie.com"
     ));
@@ -294,7 +294,7 @@ public class MainActivity extends AppCompatActivity {
             return false;
         }
         String lowerHost = host.toLowerCase(Locale.US);
-        return ALLOWED_HOSTS.contains(lowerHost) || lowerHost.endsWith(".banglarvoice24news.com");
+        return ALLOWED_HOSTS.contains(lowerHost) || lowerHost.endsWith(".localhost");
     }
 
     private String resolveTargetUrl(Intent intent) {

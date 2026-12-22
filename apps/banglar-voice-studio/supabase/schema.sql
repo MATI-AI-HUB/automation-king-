@@ -41,7 +41,7 @@ END $$;
 -- ============================================================================
 
 -- ============================================================================
--- Banglar Voice (বাংলার ভয়েস · banglarvoice24news.com)
+-- Banglar Voice (বাংলার ভয়েস · localhost)
 -- Production Multi-Tenant PostgreSQL / Supabase Schema with Row-Level Security
 -- ============================================================================
 
@@ -65,7 +65,7 @@ VALUES (
   'banglarvoice-main',
   'banglarvoice-main',
   'বাংলার ভয়েস',
-  'banglarvoice24news.com',
+  'localhost',
   'flagship',
   5000,
   1000,

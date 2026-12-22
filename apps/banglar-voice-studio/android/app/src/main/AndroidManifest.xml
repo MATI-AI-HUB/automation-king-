@@ -30,7 +30,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="${deepLinkHost}" />
-                <data android:scheme="https" android:host="www.banglarvoice24news.com" />
+                <data android:scheme="https" android:host="localhost" />
             </intent-filter>
 
             <intent-filter>

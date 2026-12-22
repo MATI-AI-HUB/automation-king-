@@ -144,7 +144,7 @@ export async function uploadBroadcastMp4ToYouTube(
       `প্রতিবেদন লিংক: ${params.articleUrl}`,
       `পর্দার লেবেল: ${params.screenLabelBn}`,
       `তথ্য ও চিত্র স্বীকৃতি (TASL): ${params.taslCredit}`,
-      'বাংলার ভয়েস (Banglar Voice 24News) · banglarvoice24news.com',
+      'বাংলার ভয়েস (Banglar Voice 24News) · localhost',
     ]
       .join('\n')
       .slice(0, 4800);

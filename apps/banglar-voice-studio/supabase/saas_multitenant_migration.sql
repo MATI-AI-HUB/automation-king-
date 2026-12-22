@@ -22,7 +22,7 @@ VALUES (
   'banglarvoice-main',
   'banglarvoice-main',
   'বাংলার ভয়েস',
-  'banglarvoice24news.com',
+  'localhost',
   'flagship',
   5000,
   1000,

@@ -79,7 +79,7 @@ const config = {
   server: {
     url: APP_BASE_URL,
     cleartext: false,
-    allowNavigation: ['banglarvoice24news.com', '*.banglarvoice24news.com', 'youtube-nocookie.com'],
+    allowNavigation: ['localhost', '*.localhost', 'youtube-nocookie.com'],
   },
   android: {
     allowMixedContent: false,

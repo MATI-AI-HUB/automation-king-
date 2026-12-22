@@ -580,7 +580,7 @@ export function ensureTenantBootstrapped(tenantId: string = DEFAULT_DB_TENANT_ID
     safeTenantId,
     safeTenantId,
     safeTenantId === DEFAULT_DB_TENANT_ID ? 'বাংলার ভয়েস' : safeTenantId,
-    safeTenantId === DEFAULT_DB_TENANT_ID ? 'banglarvoice24news.com' : null,
+    safeTenantId === DEFAULT_DB_TENANT_ID ? 'localhost' : null,
     safeTenantId === DEFAULT_DB_TENANT_ID ? 'flagship' : 'newsroom_pro',
     nowUtc,
   );
@@ -2770,7 +2770,7 @@ export async function bootstrapDatabaseBridge(
       id: safeTenantId,
       slug: safeTenantId,
       brand_name_bn: safeTenantId === DEFAULT_DB_TENANT_ID ? 'বাংলার ভয়েস' : safeTenantId,
-      primary_domain: safeTenantId === DEFAULT_DB_TENANT_ID ? 'banglarvoice24news.com' : null,
+      primary_domain: safeTenantId === DEFAULT_DB_TENANT_ID ? 'localhost' : null,
       plan_tier: safeTenantId === DEFAULT_DB_TENANT_ID ? 'flagship' : 'newsroom_pro',
       monthly_article_quota: safeTenantId === DEFAULT_DB_TENANT_ID ? 5000 : 500,
       monthly_video_quota: safeTenantId === DEFAULT_DB_TENANT_ID ? 1000 : 120,

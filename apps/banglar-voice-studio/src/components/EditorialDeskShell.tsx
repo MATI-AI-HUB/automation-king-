@@ -523,7 +523,7 @@ export default function EditorialDeskShell({
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-[var(--nyt-border)] pb-4">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--nyt-ink-secondary)]">
             <span className="font-semibold text-[var(--nyt-ink-primary)]">
-              banglarvoice24news.com/editorial-desk
+              localhost/editorial-desk
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-code">Staff RBAC Authenticated</span>

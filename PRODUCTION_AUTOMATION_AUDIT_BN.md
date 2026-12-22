@@ -154,7 +154,7 @@ Supabase Vault-এ valid keys **সঠিক নতুন names**-এ যোগ/
 - Commit `2388a7c`: `fix: enqueue and dispatch social posts for auto-published news`
 - Vercel deployment `dpl_DfjZgwTxtuVHsLGM43TTdJeToNRs`
 - State: `READY`
-- Production aliases: `www.banglarvoice24news.com`, `banglarvoice24news.com`
+- Production aliases: `localhost`, `localhost`
 
 ### Request 96
 

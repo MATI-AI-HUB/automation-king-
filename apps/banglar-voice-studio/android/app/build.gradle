@@ -9,7 +9,7 @@ def rawBaseUrl = (
         ?: "http://localhost:10000"
 ).toString().replaceAll(/\/+$/, "")
 
-def parsedHost = URI.create(rawBaseUrl).getHost() ?: "banglarvoice24news.com"
+def parsedHost = URI.create(rawBaseUrl).getHost() ?: "localhost"
 
 def releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: ""
 def releaseStoreFile = releaseStorePath ? file(releaseStorePath) : null

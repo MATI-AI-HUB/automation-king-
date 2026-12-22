@@ -52,7 +52,7 @@ export function resolveTenantContext(headers: {
   const host = String(headers.host ?? '')
     .trim()
     .toLowerCase()
-    .split(':')[0] || 'banglarvoice24news.com';
+    .split(':')[0] || 'localhost';
 
   if (rawHeaderTenant && TENANT_ID_REGEX.test(rawHeaderTenant)) {
     return { tenantId: rawHeaderTenant, host, source: 'header' };
@@ -64,7 +64,7 @@ export function resolveTenantContext(headers: {
   const isPlatformOrFlagshipHost =
     host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app') ||
     host.endsWith('.onrender.com') || host.endsWith('.vercel.app') ||
-    host === 'banglarvoice24news.com' || host === 'www.banglarvoice24news.com';
+    host === 'localhost' || host === 'localhost';
   if (host && !singleTenantForced && !isPlatformOrFlagshipHost) {
     const derived = host.split('.')[0].replace(/[^a-z0-9_-]/g, '-').slice(0, 48);
     if (TENANT_ID_REGEX.test(derived)) return { tenantId: derived, host, source: 'host' };
