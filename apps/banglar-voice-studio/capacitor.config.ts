@@ -14,7 +14,7 @@ const runtimeEnv =
 const APP_BASE_URL = (
   runtimeEnv.APP_BASE_URL ||
   runtimeEnv.VITE_API_BASE_URL ||
-  'https://banglar-voice-studio..vercel.app'
+  'https://banglar-voice-studio.vercel.app'
 ).replace(/\/+$/, '');
 
 export const ANDROID_FLAVORS: Record<AndroidFlavorConfig['flavor'], AndroidFlavorConfig> = {

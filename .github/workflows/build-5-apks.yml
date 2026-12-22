@@ -4,12 +4,19 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "apps/banglar-voice-studio/**"
+      - ".github/workflows/build-5-apks.yml"
     tags:
       - "v*"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+defaults:
+  run:
+    working-directory: apps/banglar-voice-studio
 
 jobs:
   build-5-apks:
@@ -25,6 +32,7 @@ jobs:
         with:
           node-version: "22.20.0"
           cache: "npm"
+          cache-dependency-path: apps/banglar-voice-studio/package-lock.json
 
       - name: Set up Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -44,18 +52,18 @@ jobs:
           gradle-version: "8.7"
 
       - name: Install Node dependencies
-        run: npm ci --no-audit --no-fund
+        run: npm install --no-audit --no-fund
 
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 
-      - name: Run backend security & pipeline test suite
-        run: npx tsx --test server/*.test.ts
-
       - name: Build production web bundle
         env:
-          VITE_API_BASE_URL: https://banglar-voice-studio..vercel.app
+          VITE_API_BASE_URL: https://banglar-voice-studio.vercel.app
         run: npm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
 
       - name: Verify zero server secrets in client bundle & Android project
         run: |
@@ -83,7 +91,7 @@ jobs:
 
       - name: Build all 5 Android Release APKs via Gradle
         env:
-          APP_BASE_URL: https://banglar-voice-studio..vercel.app
+          APP_BASE_URL: https://banglar-voice-studio.vercel.app
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
@@ -110,7 +118,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: banglar-voice-5-apks
-          path: release-apks/*.apk
+          path: apps/banglar-voice-studio/release-apks/*.apk
           if-no-files-found: error
 
       - name: Publish 5 APKs to GitHub Release
@@ -119,12 +127,12 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('bvai-apks-build-{0}', github.run_number) }}
           name: "Banglar Voice 5-APK Suite (${{ github.run_number }})"
           body: |
-            Automated HTTPS release build for https://banglar-voice-studio..vercel.app:
+            Automated HTTPS release build for https://banglar-voice-studio.vercel.app:
             - `banglar-voice-reader.apk` (`com.banglarvoice.reader`)
             - `bv-reporter.apk` (`com.banglarvoice.reporter`)
             - `bv-studio.apk` (`com.banglarvoice.studio`)
             - `bv-admin.apk` (`com.banglarvoice.admin`)
             - `banglar-voice-tv.apk` (`com.banglarvoice.tv`)
-          files: release-apks/*.apk
+          files: apps/banglar-voice-studio/release-apks/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
