@@ -273,11 +273,11 @@ test('objectStorage resolves S3/R2, Supabase Storage, and signs AWS SigV4 PUT he
     S3_BUCKET: 'bvai-media',
     S3_ACCESS_KEY_ID: 'AKIAEXAMPLE',
     S3_SECRET_ACCESS_KEY: 'secret-example-key',
-    STORAGE_PUBLIC_BASE_URL: 'https://cdn.banglarvoice24news.com',
+    STORAGE_PUBLIC_BASE_URL: 'http://localhost:10000',
   });
   assert.equal(s3Cfg.backend, 's3_compatible');
   assert.equal(s3Cfg.configured, true);
-  assert.equal(s3Cfg.publicBaseUrl, 'https://cdn.banglarvoice24news.com');
+  assert.equal(s3Cfg.publicBaseUrl, 'http://localhost:10000');
 
   const signed = signS3PutRequest({
     endpoint: 'https://account123.r2.cloudflarestorage.com',

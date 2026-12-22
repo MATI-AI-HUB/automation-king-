@@ -300,7 +300,7 @@ test('dispatchVerifiedPackageToSocial dispatches Facebook Graph & SSRF-safe X we
       env: {
         FACEBOOK_PAGE_ID: '100200300',
         FACEBOOK_PAGE_ACCESS_TOKEN: 'fb_page_tok_abc',
-        SOCIAL_WEBHOOK_URL: 'https://hooks.banglarvoice24news.com/x-wire',
+        SOCIAL_WEBHOOK_URL: 'http://localhost:10000/x-wire',
       },
       fetchImpl: async (input) => {
         const url = typeof input === 'string' ? input : input.toString();
@@ -321,7 +321,7 @@ test('dispatchVerifiedPackageToSocial dispatches Facebook Graph & SSRF-safe X we
   assert.equal(logs[1].channel, 'x_wire');
   assert.equal(logs[1].status, 'published');
   assert.ok(postedUrls.some((u) => u.includes('graph.facebook.com/v21.0/100200300/photos')));
-  assert.ok(postedUrls.includes('https://hooks.banglarvoice24news.com/x-wire'));
+  assert.ok(postedUrls.includes('http://localhost:10000/x-wire'));
 });
 
 test('buildVisualSearchQueries, getPublicArticleBySlug & upsertDailyEpaperFromArticle behave deterministically', async () => {

@@ -61,7 +61,7 @@ Architecture: **Supabase** (Postgres + RLS + Storage) → **Render** (Docker Nod
    - `GET https://<your-render-service>.onrender.com/api/health` returns `ok: true`, `videoCapabilities.ffmpegAvailable: true`, `videoCapabilities.ffprobeAvailable: true`, and `cloudReady: true`.
 
 ### Step 4 — Vercel (Static Frontsite)
-1. Before deploying, replace `https://banglar-voice-api.onrender.com` inside `vercel.json` if your Render service URL differs.
+1. Before deploying, replace `http://localhost:10000` inside `vercel.json` if your Render service URL differs.
 2. In Vercel → **Add New Project** → import `parliamentarianahosan-razib/Bn`.
 3. Leave framework preset as **Vite** (`npm run build`, output `dist`). **Do not** add any server secrets (`SUPABASE_SERVICE_ROLE_KEY`, `BVAI_STAFF_TOKEN`, `GEMINI_API_KEY`, `YOUTUBE_*`) to Vercel!
 4. Optional custom domain: attach `banglarvoice24news.com` and `www.banglarvoice24news.com`.
