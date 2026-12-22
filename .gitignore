@@ -41,3 +41,4 @@ worker/allm-openai-bridge.py
 *.jks
 key.properties
 **/.gradle/
+mobile_monorepo/
