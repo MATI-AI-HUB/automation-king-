@@ -525,7 +525,11 @@ Verified Source Count: ${verifiedSources.length}`,
   const qcReport = evaluateBroadcastQcGate(strictContract);
   if (!qcReport.passed) {
     strictContract.pipeline_meta.verification_status = 'FLAGGED_FOR_HUMAN_REVIEW';
-    holdReasons.push('qc_gate_failed');
+    holdReasons.push(
+      ...qcReport.checks
+        .filter((check) => !check.passed && check.severity === 'blocking')
+        .map((check) => `qc_${check.id}`),
+    );
   }
   pipelineNotes.push(
     `Pre-Publish QC Gate: ${qcReport.score}% (${qcReport.passed ? 'PASS' : 'FLAGGED'})`,
