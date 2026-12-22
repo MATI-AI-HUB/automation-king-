@@ -62,9 +62,6 @@ jobs:
           VITE_API_BASE_URL: https://banglar-voice-studio.vercel.app
         run: npm run build
 
-      - name: Sync Capacitor Android project
-        run: npx cap sync android
-
       - name: Verify zero server secrets in client bundle & Android project
         run: |
           SECRET_PATTERN='BVAI_STAFF_TOKEN|VAULT_ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY|GEMINI_API_KEY|AIzaSy'
