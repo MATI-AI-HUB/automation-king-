@@ -1882,7 +1882,16 @@ async function startServer() {
           topic = freshWireItem.title;
         } else {
           const unusedFallback = AUTOPILOT_TOPICS.find((t) => !isSimilarWireStory(t, recentTexts));
-          if (!unusedFallback) continue;
+          if (!unusedFallback) {
+            updateSchedulerRun(
+              cadenceType,
+              'SKIPPED_NO_FRESH_TOPIC',
+              'No eligible, non-duplicate wire story or fallback topic was available.',
+              tenantId,
+              isPeakSlot ? bdtSlotKey : undefined,
+            );
+            continue;
+          }
           topic = unusedFallback;
         }
       } catch {
