@@ -31,7 +31,7 @@ import {
   normalizeEditorialCategory,
   PORTAL_CATEGORIES,
 } from './normalizer.ts';
-import { evaluateBroadcastQcGate } from './qcGate.ts';
+import { evaluateBroadcastQcGate, getEditorialRepairCheckIds } from './qcGate.ts';
 import { mirrorMediaFileToObjectStorage } from './objectStorage.ts';
 import { dispatchGitHubVideoRenderFallback } from './renderFallback.ts';
 import { fetchLightweightWireContext, isSensitiveStoryText } from './retriever.ts';
@@ -232,7 +232,7 @@ Extract only confirmed facts (Who, What, Where, When, Causes/Impact, Current Sta
   const verifiedSources = Array.from(citationMap.values()).slice(0, 5);
 
   // Module 3 + Editor-in-Chief + Fact-Checker: Strict JSON Schema Synthesis with 5-Provider Failover
-  const synthesisResult = await executeAiWithFailover({
+  let synthesisResult = await executeAiWithFailover({
     task: 'json',
     jsonSchema: EDITORIAL_SCHEMA,
     tenantId: safeTenantId,
@@ -245,7 +245,7 @@ Strict rules:
    - Final sentence: Current status or next steps.
 3. NEVER include raw URLs or @gmail addresses inside headline_bn, screen_headline_bn, rewritten_body_bn, or broadcast_script_bn.
 4. Keep headline_bn and screen_headline_bn concise (<= 75 characters).
-5. rewritten_body_bn MUST contain 300-500 standard Bangla words. broadcast_script_bn MUST be strictly between ${wordBudget.minWords} and ${wordBudget.maxWords} words (for a ${targetSec}-second broadcast at 149 WPM).
+5. rewritten_body_bn MUST contain 340-440 standard Bangla words using only sourced facts; if the sources cannot support that length, flag for human review rather than padding. broadcast_script_bn MUST be strictly between ${wordBudget.minWords} and ${wordBudget.maxWords} words (for a ${targetSec}-second broadcast at 149 WPM).
 6. Keep every broadcast sentence 12-15 words max, serious neutral Somoy TV / Jamuna TV anchor tone, zero exclamation or question marks, use commas (,) and danda (।).
 7. Spell out numbers, dates, percentages, and abbreviations in standard Bengali words or clear numeric tokens for the downstream normalizer.
 8. Set verification_status to "FLAGGED_FOR_HUMAN_REVIEW" if any key detail lacks corroboration or sources < 1; otherwise "VERIFIED".
@@ -266,7 +266,68 @@ Verified Source Count: ${verifiedSources.length}`,
   allTraces.push(...synthesisResult.traces);
   primaryProviderUsed = synthesisResult.providerUsed;
 
-  const editorial = parseJsonWithFenceStrip<EditorialLlmOutput>(synthesisResult.text);
+  let editorial = parseJsonWithFenceStrip<EditorialLlmOutput>(synthesisResult.text);
+  const editorialRepairNotes: string[] = [];
+  for (let attempt = 1; attempt <= 2 && verifiedSources.length > 0; attempt += 1) {
+    const normalizedDraftScript = normalizeBanglaBroadcastScript(
+      editorial.broadcast_script_bn,
+      safeTenantId,
+    );
+    const failedChecks = getEditorialRepairCheckIds({
+      headline: editorial.headline_bn,
+      body: editorial.rewritten_body_bn,
+      verificationStatus: editorial.verification_status,
+      normalizedScript: normalizedDraftScript.normalizedText,
+      scriptWordCount: normalizedDraftScript.wordCount,
+      targetDurationSec: targetSec,
+    });
+    if (failedChecks.length === 0) break;
+
+    const repairResult = await executeAiWithFailover({
+      task: 'json',
+      jsonSchema: EDITORIAL_SCHEMA,
+      tenantId: safeTenantId,
+      systemInstruction: `You are repairing a Bangladeshi newsroom draft that failed deterministic checks. Correct only these failed checks: ${failedChecks.join(', ')}. Use only facts directly supported by the verified grounded brief and approved wire citations below. Never invent or pad facts to meet length. The body must be 300-500 Bangla words; target 340-440 only when the verified facts support that length. Keep URLs out of all prose. Set verification_status to VERIFIED only when every material claim is supported by the supplied evidence; otherwise keep FLAGGED_FOR_HUMAN_REVIEW. Return the complete required JSON object matching the supplied schema.`,
+      prompt: `Failed check IDs: ${failedChecks.join(', ')}
+Repair attempt: ${attempt} of 2
+Topic: ${params.topicQuery}
+
+Verified grounded brief:
+${groundedBrief}
+
+Approved wire citations:
+${verifiedSources.map((source) => `- ${source.name}: ${source.url}`).join('\n')}
+
+Current draft to repair:
+${JSON.stringify(editorial)}`,
+    });
+    allTraces.push(...repairResult.traces);
+    const repairedEditorial = parseJsonWithFenceStrip<EditorialLlmOutput>(repairResult.text);
+    const normalizedRepairedScript = normalizeBanglaBroadcastScript(
+      repairedEditorial.broadcast_script_bn,
+      safeTenantId,
+    );
+    const remainingChecks = getEditorialRepairCheckIds({
+      headline: repairedEditorial.headline_bn,
+      body: repairedEditorial.rewritten_body_bn,
+      verificationStatus: repairedEditorial.verification_status,
+      normalizedScript: normalizedRepairedScript.normalizedText,
+      scriptWordCount: normalizedRepairedScript.wordCount,
+      targetDurationSec: targetSec,
+    });
+    if (remainingChecks.length >= failedChecks.length) {
+      editorialRepairNotes.push(
+        `Editorial repair attempt ${attempt} did not reduce failed checks (${remainingChecks.join(', ') || 'none'}); original draft retained.`,
+      );
+      break;
+    }
+
+    editorial = repairedEditorial;
+    primaryProviderUsed = repairResult.providerUsed;
+    editorialRepairNotes.push(
+      `Editorial repair attempt ${attempt} reduced failed checks from ${failedChecks.join(',')} to ${remainingChecks.join(',') || 'none'} via ${repairResult.providerUsed}.`,
+    );
+  }
   const articleCategory = normalizeEditorialCategory(
     editorial.category,
     `${editorial.topic_normalized_en || ''} ${params.topicQuery}`,
@@ -387,6 +448,7 @@ Verified Source Count: ${verifiedSources.length}`,
   let ttsEngineUsed = 'silent_fallback_aac';
   let audioDurationSec = targetSec;
   const pipelineNotes: string[] = [
+    ...editorialRepairNotes,
     ...(retrievalFailureNote ? [`Retrieval failover note: ${retrievalFailureNote}`] : []),
     `AI Synthesis Provider: ${primaryProviderUsed} (${synthesisResult.modelUsed})`,
     ...allTraces

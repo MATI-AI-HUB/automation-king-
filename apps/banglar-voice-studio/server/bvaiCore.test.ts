@@ -61,7 +61,7 @@ import {
   getBdtTimestamp,
   hammingDistanceHex64,
 } from './memoryUtils';
-import { evaluateBroadcastQcGate } from './qcGate';
+import { evaluateBroadcastQcGate, getEditorialRepairCheckIds } from './qcGate';
 import { resolveObjectStorageConfig, signS3PutRequest } from './objectStorage';
 import {
   buildAndroidAssetLinksPayload,
@@ -247,6 +247,24 @@ test('QC Gate blocks raw URLs, unnormalized digits, and missing mandatory non-ex
   const failReport = evaluateBroadcastQcGate(badContract);
   assert.equal(failReport.passed, false);
   assert.ok(failReport.blockingFailures.length >= 2);
+});
+
+test('editorial repair identifies exact article and broadcast draft failures', () => {
+  const checks = getEditorialRepairCheckIds({
+    headline: 'A'.repeat(90),
+    body: 'সংক্ষিপ্ত প্রতিবেদন',
+    verificationStatus: 'FLAGGED_FOR_HUMAN_REVIEW',
+    normalizedScript: 'সংখ্যা ১০% বেড়েছে!',
+    scriptWordCount: 2,
+    targetDurationSec: 42,
+  });
+  assert.deepEqual(checks, [
+    'autopilot_article_depth',
+    'tts_word_budget',
+    'tts_normalization_clean',
+    'headline_length',
+    'editorial_flagged',
+  ]);
 });
 
 test('objectStorage resolves S3/R2, Supabase Storage, and signs AWS SigV4 PUT headers deterministically', () => {

@@ -28,6 +28,44 @@ function countBanglaTextWords(text: string): number {
   return text.trim().split(/\s+/u).filter((token) => token.length > 0).length;
 }
 
+export function getEditorialRepairCheckIds(params: {
+  headline: string;
+  body: string;
+  verificationStatus: StrictNewsContract['pipeline_meta']['verification_status'];
+  normalizedScript: string;
+  scriptWordCount: number;
+  targetDurationSec: number;
+}): string[] {
+  const checks: string[] = [];
+  const { headline, body, verificationStatus, normalizedScript } = params;
+  const articleWordCount = countBanglaTextWords(body);
+  const hasRawUrlOrGmail =
+    RAW_URL_REGEX.test(headline) ||
+    RAW_URL_REGEX.test(body) ||
+    RAW_URL_REGEX.test(normalizedScript) ||
+    PERSONAL_EMAIL_REGEX.test(body) ||
+    PERSONAL_EMAIL_REGEX.test(normalizedScript);
+  if (hasRawUrlOrGmail) checks.push('clean_prose_no_urls');
+  if (articleWordCount < ARTICLE_MIN_WORDS || articleWordCount > ARTICLE_MAX_WORDS) {
+    checks.push('autopilot_article_depth');
+  }
+  const budget = computeWordBudget(params.targetDurationSec);
+  if (
+    params.scriptWordCount < budget.minWords - 5 ||
+    params.scriptWordCount > budget.maxWords + 5
+  ) {
+    checks.push('tts_word_budget');
+  }
+  if (LEFTOVER_DIGIT_OR_SYMBOL_REGEX.test(normalizedScript)) {
+    checks.push('tts_normalization_clean');
+  }
+  if (headline.trim().length > 88) checks.push('headline_length');
+  if (verificationStatus === 'FLAGGED_FOR_HUMAN_REVIEW') {
+    checks.push('editorial_flagged');
+  }
+  return checks;
+}
+
 export function evaluateBroadcastQcGate(contract: StrictNewsContract): QcGateReport {
   const checks: QcCheckItem[] = [];
 
