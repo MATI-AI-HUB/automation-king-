@@ -6,7 +6,7 @@ import type { AiProviderId, ProviderAttemptTrace } from './types.ts';
  * Runtime Multi-Provider AI Failover Chain.
  *
  * All five providers execute identically on server-side routes (never browser bundles):
- *   1. `gemini`     — @google/genai Interactions API (`gemini-2.5-flash` default)
+ *   1. `gemini`     — @google/genai Interactions API (`gemini-3.5-flash-lite` default)
  *   2. `groq`       — OpenAI-compatible Chat Completions (`https://api.groq.com/openai/v1/chat/completions`)
  *   3. `openrouter` — OpenAI-compatible Chat Completions (`https://openrouter.ai/api/v1/chat/completions`)
  *   4. `meta`       — Meta Llama OpenAI-compatible endpoint (`https://api.llama.com/compat/v1/chat/completions`)
@@ -44,8 +44,8 @@ export function getProviderCandidateModels(provider: AiProviderId, env: NodeJS.P
   };
   const extra = (v?: string) => (v ? v.split(',').map((s) => s.trim()) : []);
   switch (provider) {
-    case 'gemini': return dedupe([env.GEMINI_MODEL || 'gemini-2.5-flash', ...extra(env.GEMINI_FALLBACK_MODELS), 'gemini-2.5-flash', 'gemini-2.0-flash']);
-    case 'groq': return dedupe([env.GROQ_MODEL, ...extra(env.GROQ_FALLBACK_MODELS), 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
+    case 'gemini': return dedupe([env.GEMINI_MODEL || 'gemini-3.5-flash-lite', ...extra(env.GEMINI_FALLBACK_MODELS), 'gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+    case 'groq': return dedupe([env.GROQ_MODEL, ...extra(env.GROQ_FALLBACK_MODELS), 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
     case 'openrouter': return dedupe([env.OPENROUTER_MODEL, ...extra(env.OPENROUTER_FALLBACK_MODELS), 'google/gemma-4-31b-it:free', 'z-ai/glm-5.3:free', 'google/gemma-4-26b-a4b-it:free']);
     case 'meta': return dedupe([env.META_LLAMA_MODEL || 'Llama-3.3-70B-Instruct', ...extra(env.META_FALLBACK_MODELS)]);
     case 'agnes': return dedupe([env.AGNES_AI_MODEL || 'agnes-3.0-flash', ...extra(env.AGNES_FALLBACK_MODELS)]);
@@ -189,7 +189,7 @@ export function getProviderConfig(
   switch (provider) {
     case 'gemini':
       return {
-        model: env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
+        model: env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite',
         endpoint: 'https://generativelanguage.googleapis.com',
       };
     case 'groq':
