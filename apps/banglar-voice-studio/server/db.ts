@@ -559,7 +559,7 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
         ),
       );
       if (result.rows.length === 0 && table === "articles" && safeTenantId === DEFAULT_DB_TENANT_ID) {
-        const fallbackRes = await client.query(
+        const fallbackRes = await pool.query(
           `SELECT * FROM ${pgSchema()}.articles LIMIT $1`,
           [limit],
         );
