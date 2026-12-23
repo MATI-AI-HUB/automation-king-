@@ -64,7 +64,7 @@ services:
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: GEMINI_TTS_MODEL
-        value: gemini-3.8-flash-lite-tts
+        value: gemini-2.5-flash-preview-tts
       - key: GROQ_API_KEY
         sync: false
       - key: OPENROUTER_API_KEY

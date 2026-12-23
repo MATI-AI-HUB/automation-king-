@@ -245,7 +245,7 @@ Strict rules:
    - Final sentence: Current status or next steps.
 3. NEVER include raw URLs or @gmail addresses inside headline_bn, screen_headline_bn, rewritten_body_bn, or broadcast_script_bn.
 4. Keep headline_bn and screen_headline_bn concise (<= 75 characters).
-5. rewritten_body_bn MUST contain 340-440 standard Bangla words using only sourced facts; if the sources cannot support that length, flag for human review rather than padding. broadcast_script_bn MUST be strictly between ${wordBudget.minWords} and ${wordBudget.maxWords} words (for a ${targetSec}-second broadcast at 149 WPM).
+5. rewritten_body_bn MUST contain 220-450 standard Bangla words using only sourced facts; if the sources cannot support that length, flag for human review rather than padding. broadcast_script_bn MUST be strictly between ${wordBudget.minWords} and ${wordBudget.maxWords} words (for a ${targetSec}-second broadcast at 149 WPM).
 6. Keep every broadcast sentence 12-15 words max, serious neutral Somoy TV / Jamuna TV anchor tone, zero exclamation or question marks, use commas (,) and danda (।).
 7. Spell out numbers, dates, percentages, and abbreviations in standard Bengali words or clear numeric tokens for the downstream normalizer.
 8. Set verification_status to "FLAGGED_FOR_HUMAN_REVIEW" if any key detail lacks corroboration or sources < 1; otherwise "VERIFIED".
@@ -287,7 +287,7 @@ Verified Source Count: ${verifiedSources.length}`,
       task: 'json',
       jsonSchema: EDITORIAL_SCHEMA,
       tenantId: safeTenantId,
-      systemInstruction: `You are repairing a Bangladeshi newsroom draft that failed deterministic checks. Correct only these failed checks: ${failedChecks.join(', ')}. Use only facts directly supported by the verified grounded brief and approved wire citations below. Never invent or pad facts to meet length. The body must be 300-500 Bangla words; target 340-440 only when the verified facts support that length. Keep URLs out of all prose. Set verification_status to VERIFIED only when every material claim is supported by the supplied evidence; otherwise keep FLAGGED_FOR_HUMAN_REVIEW. Return the complete required JSON object matching the supplied schema.`,
+      systemInstruction: `You are repairing a Bangladeshi newsroom draft that failed deterministic checks. Correct only these failed checks: ${failedChecks.join(', ')}. Use only facts directly supported by the verified grounded brief and approved wire citations below. Never invent or pad facts to meet length. The body must be 180-550 Bangla words; target 220-450 only when the verified facts support that length. Keep URLs out of all prose. Set verification_status to VERIFIED only when every material claim is supported by the supplied evidence; otherwise keep FLAGGED_FOR_HUMAN_REVIEW. Return the complete required JSON object matching the supplied schema.`,
       prompt: `Failed check IDs: ${failedChecks.join(', ')}
 Repair attempt: ${attempt} of 2
 Topic: ${params.topicQuery}

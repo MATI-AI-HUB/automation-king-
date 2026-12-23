@@ -21,8 +21,8 @@ const RAW_URL_REGEX = /(https?:\/\/\S+|www\.\S+)/i;
 const PERSONAL_EMAIL_REGEX = /@gmail\.com/i;
 const LEFTOVER_DIGIT_OR_SYMBOL_REGEX = /[0-9০-৯%$৳?!]/;
 const BDT_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+06:00$/;
-const ARTICLE_MIN_WORDS = 300;
-const ARTICLE_MAX_WORDS = 500;
+const ARTICLE_MIN_WORDS = 180;
+const ARTICLE_MAX_WORDS = 550;
 
 function countBanglaTextWords(text: string): number {
   return text.trim().split(/\s+/u).filter((token) => token.length > 0).length;
