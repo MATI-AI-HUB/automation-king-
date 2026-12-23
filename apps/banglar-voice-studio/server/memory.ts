@@ -2941,17 +2941,17 @@ export async function bootstrapDatabaseBridge(
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const row of existingCloudArticles) {
-      const bodyRaw = row.body_paragraphs_json;
+      const bodyRaw = row.body_paragraphs_json ?? (row.body ? [String(row.body)] : []);
       const bodyJson = typeof bodyRaw === 'string' ? bodyRaw : JSON.stringify(bodyRaw ?? []);
       hydrateArticleStmt.run(
         String(row.id ?? ''),
         safeTenantId,
         String(row.slug ?? row.id ?? ''),
         String(row.category ?? 'বাংলাদেশ'),
-        String(row.headline_bn ?? ''),
-        String(row.deck_bn ?? ''),
+        String(row.headline_bn ?? row.title ?? ''),
+        String(row.deck_bn ?? row.summary ?? row.excerpt ?? ''),
         bodyJson,
-        String(row.image_url ?? '/api/media/sample_dhaka.jpg'),
+        String(row.image_url ?? row.cover_image ?? '/api/media/sample_dhaka.jpg'),
         String(row.image_alt ?? row.headline_bn ?? ''),
         String(row.caption_bn ?? ''),
         String(row.photo_credit ?? ''),
