@@ -385,11 +385,11 @@ export default function App() {
                 বাংলার ভয়েস · 24NEWS
               </p>
               <p className="font-bangla text-[var(--nyt-ink-secondary)]">
-                সম্পাদকীয় ও কারিগরি যোগাযোগ: info@localhost
+                সম্পাদকীয় ও কারিগরি যোগাযোগ: contact@banglar-voice-studio.vercel.app
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-4 text-[var(--nyt-ink-secondary)]">
-              <span>localhost</span>
+              <span>banglar-voice-studio.vercel.app</span>
               <span aria-hidden="true">·</span>
               <span>© ২০২৬ বাংলার ভয়েস প্রোডাকশন হাউস</span>
             </div>

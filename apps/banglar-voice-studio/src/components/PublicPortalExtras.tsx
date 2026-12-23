@@ -37,35 +37,6 @@ const FALLBACK_POSTERS = [
   globalSummitImg,
 ];
 
-const DEFAULT_EPAPER: EpaperEditionRecord[] = [
-  {
-    id: 'epaper_2026_12_17',
-    editionDate: '2026-12-17',
-    editionLabelBn: 'বৃহস্পতিবার, ১৭ ডিসেম্বর ২০২৬ · ঢাকা সংস্করণ',
-    leadHeadlineBn: 'বাণিজ্য করিডোর ও ডিজিটাল বন্দরে নতুন বিনিয়োগ কাঠামো',
-    leadSummaryBn:
-      'প্রথম পাতায় ঢাকার মেট্রো করিডোর সমীক্ষা, চট্টগ্রাম বন্দরের রেকর্ড ও জেনেভা ডিজিটাল শুল্ক চুক্তির পূর্ণাঙ্গ বিশ্লেষণ।',
-    pageCount: 8,
-    sections: [
-      {
-        pageNumber: 1,
-        sectionBn: 'প্রথম পাতা',
-        headlineBn: 'ঢাকার মেট্রো করিডোরে নতুন বাণিজ্যিক বিনিয়োগ, পরিবহন ব্যয় কমবে ১৮ শতাংশ',
-        summaryBn: 'দ্রুতগতির গণপরিবহন ও ফিডার রুট সমন্বয়ে নগর সরবরাহ ব্যবস্থায় উল্লেখযোগ্য গতি।',
-      },
-      {
-        pageNumber: 2,
-        sectionBn: 'জাতীয় ও বন্দর',
-        headlineBn: 'চট্টগ্রাম বন্দরে অটোমেটেড কনটেইনার হ্যান্ডলিংয়ে নতুন দৈনিক রেকর্ড',
-        summaryBn: 'নিউমুরিং টার্মিনালে জাহাজের গড় অবস্থানকাল ২৪ ঘণ্টার নিচে নেমে এসেছে।',
-      },
-    ],
-    coverImageUrl: dhakaSkylineImg,
-    taslCredit: 'Dhaka Morning Broadsheet | BVAI Print Desk | Wikimedia Commons | CC-BY-4.0',
-    createdAtUtc: '2026-12-17T00:00:00.000Z',
-  },
-];
-
 export function PublicPortalExtras({
   articles,
   videos,
@@ -105,9 +76,9 @@ export function PublicPortalExtras({
 
   const activeArticles = articles;
   const activeVideos = videos.slice(0, 4);
-  const activeEditions = epaperEditions.length > 0 ? epaperEditions : DEFAULT_EPAPER;
+  const activeEditions = epaperEditions;
   const selectedEdition =
-    activeEditions.find((e) => e.id === selectedEditionId) ?? activeEditions[0];
+    activeEditions.find((e) => e.id === selectedEditionId) ?? activeEditions[0] ?? null;
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -384,9 +355,9 @@ export function PublicPortalExtras({
                   key={ed.id}
                   type="button"
                   onClick={() => setSelectedEditionId(ed.id)}
-                  aria-pressed={selectedEdition.id === ed.id}
+                  aria-pressed={selectedEdition?.id === ed.id}
                   className={`font-mono-code min-h-[36px] rounded-sm border px-3 py-1 text-xs font-medium ${
-                    selectedEdition.id === ed.id
+                    selectedEdition?.id === ed.id
                       ? 'border-[var(--nyt-border-strong)] bg-[var(--nyt-ink-primary)] font-semibold text-[var(--nyt-canvas)]'
                       : 'border-[var(--nyt-border)] bg-[var(--nyt-well)] text-[var(--nyt-ink-secondary)]'
                   }`}
@@ -396,6 +367,12 @@ export function PublicPortalExtras({
               ))}
             </div>
           </div>
+
+          {!selectedEdition ? (
+            <p className="font-bangla border border-[var(--nyt-border)] bg-[var(--nyt-well)] p-6 text-sm text-[var(--nyt-ink-secondary)]">
+              দৈনিক ই-পেপারের কোনো যাচাইকৃত সংস্করণ এখনো প্রকাশিত হয়নি। অটোপাইলট পাইপলাইন থেকে সংবাদ প্রকাশ হলে এখানে স্বয়ংক্রিয়ভাবে যুক্ত হবে।
+            </p>
+          ) : null}
 
           {selectedEdition && (
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-12">

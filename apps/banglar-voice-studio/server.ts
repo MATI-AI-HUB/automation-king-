@@ -1855,7 +1855,7 @@ async function startServer() {
       const now = Date.now();
       const bdtNow = new Date(now + 6 * 60 * 60 * 1000);
       const bdtHour = bdtNow.getUTCHours();
-      if (bdtHour < 6) continue;
+      const requiredIntervalMs = bdtHour < 6 ? 60 * 60 * 1000 : 14 * 60 * 1000;
       const bdtDate = bdtNow.toISOString().slice(0, 10);
       const bdtMinutes = bdtHour * 60 + bdtNow.getUTCMinutes();
       const matchedSlot = BANGLADESH_PEAK_SLOTS_BDT.find((s) => {
@@ -1863,9 +1863,9 @@ async function startServer() {
         return bdtMinutes >= h * 60 + m && bdtMinutes < h * 60 + m + 10;
       });
       const bdtSlotKey = matchedSlot ? `${bdtDate}T${matchedSlot}` : '';
-      const isPeakSlot = Boolean(matchedSlot && status.lastVideoSlotBdt !== bdtSlotKey);
+      const isPeakSlot = Boolean(bdtHour >= 6 && matchedSlot && status.lastVideoSlotBdt !== bdtSlotKey);
       const isArticleDue =
-        status.lastArticleRunUtc === 0 || now - status.lastArticleRunUtc >= 14 * 60 * 1000;
+        status.lastArticleRunUtc === 0 || now - status.lastArticleRunUtc >= requiredIntervalMs;
 
       if (!isPeakSlot && !isArticleDue) continue;
 

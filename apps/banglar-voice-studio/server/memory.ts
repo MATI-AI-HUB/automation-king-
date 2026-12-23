@@ -2516,13 +2516,15 @@ export function saveClaimedStaffPasscode(
   return true;
 }
 
-// Seed initial public portal articles, YouTube-only 4-video hub, e-paper archive, and social log for flagship tenant
+const ALLOW_SEED_DATA = process.env.ALLOW_SEED_DATA === 'true';
+
+// Seed initial demo articles only when explicitly enabled for local dev/testing.
 const articleCnt = (
   db
     .prepare(`SELECT COUNT(*) AS cnt FROM articles WHERE tenant_id = ?`)
     .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
 ).cnt;
-if (articleCnt === 0) {
+if (ALLOW_SEED_DATA && articleCnt === 0) {
   const seedArticles: Array<PublicArticleRecord & { createdAtUtcMs: number }> = [
     {
       id: 'dhaka-metro-corridor-2026',
@@ -2655,7 +2657,7 @@ const epaperCnt = (
     .prepare(`SELECT COUNT(*) AS cnt FROM epaper_editions WHERE tenant_id = ?`)
     .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
 ).cnt;
-if (epaperCnt === 0) {
+if (ALLOW_SEED_DATA && epaperCnt === 0) {
   upsertEpaperEdition(
     {
       id: 'epaper_2026_12_17',
@@ -2734,7 +2736,7 @@ const socialCnt = (
     .prepare(`SELECT COUNT(*) AS cnt FROM social_publish_logs WHERE tenant_id = ?`)
     .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
 ).cnt;
-if (socialCnt === 0) {
+if (ALLOW_SEED_DATA && socialCnt === 0) {
   recordSocialPublishLog(
     {
       id: 'soc_seed_01',
