@@ -1,0 +1,6 @@
+{
+  "name": "Banglar Voice Release Studio",
+  "description": "Release engineering, live infrastructure diagnostics, 96-hour commit forensics, and $0/month broadcast architecture workspace for Banglar Voice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
