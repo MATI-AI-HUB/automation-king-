@@ -18,9 +18,14 @@ Deno.serve(async (request: Request) => {
   const slug = new URL(request.url).searchParams.get("slug")?.trim();
   if (!slug || slug.length > 180) return respond({ error: "invalid_slug" }, 400, "no-store");
   const supabase = createClient(supabaseUrl, anonKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-  const { data, error } = await supabase.from("public_article_detail")
-    .select("id,slug,title_bn,title_en,excerpt_bn,content_bn,content_en,category,category_key,thumbnail_url,featured_image,published_at,created_at,source_name,source_url,image_credit,image_alt_bn,image_is_representational,is_fallback,canonical_url,origin")
-    .eq("slug", slug).limit(1).maybeSingle();
+  const { data, error } = await supabase.from("articles")
+    .select("id,tenant_id,slug,title_bn,title_en,excerpt_bn,content_bn,content_en,category,category_key,thumbnail_url,featured_image,published_at,created_at,source_name,source_url,image_credit,image_alt_bn,image_is_representational,is_fallback,canonical_url,origin,is_premium")
+    .eq("tenant_id", "banglarvoice-main")
+    .eq("status", "published")
+    .eq("is_premium", false)
+    .eq("slug", slug)
+    .limit(1)
+    .maybeSingle();
   if (error) {
     console.error("[public-article] lookup failed", { code: error.code, message: error.message });
     return respond({ error: "public_article_unavailable" }, 503, "no-store");
