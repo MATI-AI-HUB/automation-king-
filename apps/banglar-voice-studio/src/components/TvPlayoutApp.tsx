@@ -24,7 +24,7 @@ export function TvPlayoutApp({ killSwitches, onRefresh }: TvPlayoutAppProps) {
 
   const loadPlayout = useCallback(async () => {
     try {
-      const res = await fetch('/api/tv/playout');
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/tv/playout');
       if (res.ok) {
         const data = await res.json();
         setItems(data.items ?? []);

@@ -122,7 +122,7 @@ export default function EditorialDeskShell({
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
       const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const isProtectedApi =
-        urlStr.startsWith('/api/') && !urlStr.startsWith('/api/public/');
+        urlStr.startsWith('/api/') && !urlStr.startsWith('https://banglar-voice-api.onrender.com/api/public/');
       if (!isProtectedApi || !tokenRef.current) {
         return origFetch(input, init);
       }
@@ -142,7 +142,7 @@ export default function EditorialDeskShell({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/editorial/auth/status')
+    fetch('https://banglar-voice-api.onrender.com/api/editorial/auth/status')
       .then((r) => r.json())
       .then((d) => {
         if (!active) return;
@@ -175,11 +175,11 @@ export default function EditorialDeskShell({
     };
     try {
       const [pkgRes, memRes, schedRes, repRes, govRes] = await Promise.all([
-        fetch('/api/packages', { headers }),
-        fetch('/api/memory', { headers }),
-        fetch('/api/scheduler', { headers }),
-        fetch('/api/reporter/submissions', { headers }),
-        fetch('/api/admin/governance', { headers }),
+        fetch('https://banglar-voice-api.onrender.com/api/packages', { headers }),
+        fetch('https://banglar-voice-api.onrender.com/api/memory', { headers }),
+        fetch('https://banglar-voice-api.onrender.com/api/scheduler', { headers }),
+        fetch('https://banglar-voice-api.onrender.com/api/reporter/submissions', { headers }),
+        fetch('https://banglar-voice-api.onrender.com/api/admin/governance', { headers }),
       ]);
       if (pkgRes.ok) {
         const d = await pkgRes.json();

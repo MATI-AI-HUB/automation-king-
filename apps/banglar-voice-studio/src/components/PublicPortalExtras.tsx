@@ -130,7 +130,7 @@ export function PublicPortalExtras({
     setNewsletterLoading(true);
     setNewsletterStatus(null);
     try {
-      const res = await fetch('/api/public/newsletter', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/public/newsletter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: newsletterEmail.trim() }),
@@ -158,7 +158,7 @@ export function PublicPortalExtras({
     setAiLoading(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/public/assistant', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/public/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: aiQuestion.trim() }),

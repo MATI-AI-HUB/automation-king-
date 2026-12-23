@@ -64,7 +64,7 @@ export default function App() {
   useEffect(() => {
     if (isEditorialDesk) return;
     let active = true;
-    fetch('/api/public/feed')
+    fetch('https://banglar-voice-api.onrender.com/api/public/feed')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -128,7 +128,7 @@ export default function App() {
       return;
     }
     let active = true;
-    fetch(`/api/public/articles/${encodeURIComponent(routeSlug)}`)
+    fetch(`https://banglar-voice-api.onrender.com/api/public/articles/${encodeURIComponent(routeSlug)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.article) return;

@@ -75,7 +75,7 @@ export function AgentMemoryDesk({
     setSavingEntity(true);
     setEntityError(null);
     try {
-      const res = await fetch('/api/memory/entities', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/memory/entities', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entityKey, canonicalBn, phoneticBn, category }),
@@ -99,7 +99,7 @@ export function AgentMemoryDesk({
     setDeletingKey(key);
     setEntityError(null);
     try {
-      const res = await fetch(`/api/memory/entities/${encodeURIComponent(key)}`, {
+      const res = await fetch(`https://banglar-voice-api.onrender.com/api/memory/entities/${encodeURIComponent(key)}`, {
         method: 'DELETE',
       });
       if (!res.ok) {
@@ -119,7 +119,7 @@ export function AgentMemoryDesk({
     setTogglingAutopilot(true);
     setSchedulerError(null);
     try {
-      const res = await fetch('/api/scheduler/autopilot', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/scheduler/autopilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !scheduler.autopilotEnabled }),

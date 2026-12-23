@@ -140,7 +140,7 @@ export function StudioApp({
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/pipeline/produce', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/pipeline/produce', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -171,7 +171,7 @@ export function StudioApp({
     setNormLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/normalizer/preview', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/normalizer/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: normInput, targetDurationSec }),
@@ -193,7 +193,7 @@ export function StudioApp({
     setAutopilotLoading(true);
     setAutopilotError(null);
     try {
-      const res = await fetch('/api/scheduler/autopilot', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/scheduler/autopilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -220,7 +220,7 @@ export function StudioApp({
     setE2eLoading(true);
     setE2eError(null);
     try {
-      const res = await fetch('/api/studio/full-e2e-check');
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/studio/full-e2e-check');
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || `Health check returned HTTP ${res.status}`);

@@ -166,7 +166,7 @@ export function ReporterApp({
     setInspectingMedia(true);
     setStatusMessage(null);
     try {
-      const res = await fetch('/api/reporter/inspect-media', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/reporter/inspect-media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sampleAsset: presetKey }),
@@ -201,7 +201,7 @@ export function ReporterApp({
         reader.readAsDataURL(file);
       });
 
-      const res = await fetch('/api/reporter/inspect-media', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/reporter/inspect-media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageBase64: dataUrl }),
@@ -274,7 +274,7 @@ export function ReporterApp({
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/reporter/submissions', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/reporter/submissions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -307,7 +307,7 @@ export function ReporterApp({
 
     for (const item of offlineQueue) {
       try {
-        const res = await fetch('/api/reporter/submissions', {
+        const res = await fetch('https://banglar-voice-api.onrender.com/api/reporter/submissions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...item.payload, actorRole: activeRole }),

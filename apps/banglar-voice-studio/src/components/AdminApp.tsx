@@ -88,7 +88,7 @@ export function AdminApp({
     setVaultSaving(true);
     setVaultMsg(null);
     try {
-      const res = await fetch('/api/admin/ai-keys', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/admin/ai-keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -122,7 +122,7 @@ export function AdminApp({
     setTogglingKey(sw.switchKey);
     setRbacError(null);
     try {
-      const res = await fetch('/api/admin/kill-switches', {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/admin/kill-switches', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
