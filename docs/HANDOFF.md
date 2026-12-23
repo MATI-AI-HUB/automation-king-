@@ -11,8 +11,8 @@ Rules: `.env` / secrets were not committed or printed. No SQL was applied to pro
 ## Cadence
 
 - Source due interval still uses `PIPELINE_INTERVAL_MINUTES = 14` (`worker/src/lib/publish-gate.ts`).
-- Production scheduler is Supabase `pg_cron` + Vault → `http://localhost:10000/api/newsroom/cron-trigger` (`*/15 0-17`, overnight hourly). Failed-item retry: `7-59/15 * * * *`.
-- Do not rely on Vercel Hobby cron or the old `automation-king.vercel.app` webhook.
+- Production scheduler is Supabase `pg_cron` + Vault → `https://fqqdpngmftoddffvdukn.supabase.co/functions/v1/ingest` (`*/14 * * * *`). Active job: `ingest-edge-14m`; the former `ingest-edge-30m` is unscheduled. Failed-item retry remains `newsroom-failed-retry` (`15 * * * *`). GitHub Actions does not schedule, ingest, process, or publish articles.
+- Do not rely on GitHub Actions or Vercel Hobby cron for article publishing. Vercel serves the website; Supabase is the only article scheduler/publisher.
 - Lock: `news_pipeline_runs` `status='running'`; stale after `STALE_LOCK_MS = 10 min`.
 - Per-source due: `SOURCE_DUE_GRACE_MINUTES = 2`.
 
