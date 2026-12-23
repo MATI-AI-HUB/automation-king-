@@ -64,7 +64,7 @@ export default function App() {
   useEffect(() => {
     if (isEditorialDesk) return;
     let active = true;
-    fetch('https://banglar-voice-api.onrender.com/api/public/feed')
+    fetch('/api/public/feed.json')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -82,8 +82,8 @@ export default function App() {
               imageUrl: (() => {
                 const raw = String(it.imageUrl || it.image || it.banner_image || '');
                 if (raw.startsWith('https://')) return raw;
-                if (raw.startsWith('/')) return `https://banglar-voice-api.onrender.com${raw}`;
-                return 'https://banglar-voice-api.onrender.com/api/media/sample_dhaka.jpg';
+                if (raw.startsWith('/')) return raw.startsWith('/api/media/') ? '' : raw;
+                return '';
               })(),
               publishedAt: it.publishedAt || it.date_published || new Date().toISOString(),
               category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
@@ -135,7 +135,7 @@ export default function App() {
       return;
     }
     let active = true;
-    fetch(`https://banglar-voice-api.onrender.com/api/public/articles/${encodeURIComponent(routeSlug)}`)
+    fetch(`/api/public/articles/${encodeURIComponent(routeSlug)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.article) return;
