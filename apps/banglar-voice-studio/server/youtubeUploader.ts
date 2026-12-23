@@ -225,3 +225,90 @@ export async function uploadBroadcastMp4ToYouTube(
     };
   }
 }
+
+
+export async function fetchChannelVideosFromYouTube(
+  limit = 12,
+  tenantId?: string,
+): Promise<Array<{
+  id: string;
+  youtubeVideoId: string;
+  title: string;
+  description: string;
+  publishedAt: string;
+  thumbnailUrl: string;
+  watchUrl: string;
+  status: string;
+}>> {
+  try {
+    const cfg = resolveYouTubeUploadConfig({ tenantId });
+    if (!cfg) return [];
+
+    const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetch);
+    const channelRes = await fetch(
+      "https://googleapis.com",
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (!channelRes.ok) return [];
+
+    const channelJson = (await channelRes.json()) as {
+      items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+    };
+    const uploadsPlaylistId =
+      channelJson.items?.[0]?.contentDetails?.relatedPlaylists?.uploads?.trim();
+    if (!uploadsPlaylistId) return [];
+
+    const maxResults = Math.min(Math.max(1, Number(limit) || 12), 50);
+    const playlistRes = await fetch(
+      `https://googleapis.com{encodeURIComponent(uploadsPlaylistId)}&maxResults=${maxResults}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (!playlistRes.ok) return [];
+
+    const playlistJson = (await playlistRes.json()) as {
+      items?: Array<{
+        snippet?: {
+          title?: string;
+          description?: string;
+          publishedAt?: string;
+          resourceId?: { videoId?: string };
+          thumbnails?: {
+            high?: { url?: string };
+            medium?: { url?: string };
+            default?: { url?: string };
+          };
+        };
+      }>;
+    };
+
+    return (playlistJson.items ?? [])
+      .map((item) => {
+        const snippet = item.snippet ?? {};
+        const youtubeVideoId = (snippet.resourceId?.videoId ?? "").trim();
+        if (!isValidYouTubeVideoId(youtubeVideoId)) return null;
+        return {
+          id: `yt-${youtubeVideoId}`,
+          youtubeVideoId,
+          title: snippet.title ?? "",
+          description: snippet.description ?? "",
+          publishedAt: snippet.publishedAt ?? new Date().toISOString(),
+          thumbnailUrl:
+            snippet.thumbnails?.high?.url ??
+            snippet.thumbnails?.medium?.url ??
+            snippet.thumbnails?.default?.url ??
+            `https://ytimg.com{youtubeVideoId}/hqdefault.jpg`,
+          watchUrl: `https://youtube.com{youtubeVideoId}`,
+          status: "published",
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
+  } catch {
+    return [];
+  }
+}
