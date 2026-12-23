@@ -1,0 +1,8 @@
+{
+  "$schema": "https://vercel.sh",
+  "buildCommand": "cd apps/banglar-voice-studio && npm install && npm run build",
+  "outputDirectory": "apps/banglar-voice-studio/dist",
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
