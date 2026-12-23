@@ -112,7 +112,7 @@ export function decryptVaultSecret(payload: {
 }
 
 export function resolveDbBackendMode(env: NodeJS.ProcessEnv = process.env): DbBackendMode {
-  if (env.DATABASE_URL && env.DATABASE_URL.trim().length > 0) {
+  if (!pgFallbackToRest && env.DATABASE_URL && env.DATABASE_URL.trim().length > 0) {
     return 'postgres';
   }
   if (
@@ -129,6 +129,7 @@ export function resolveDbBackendMode(env: NodeJS.ProcessEnv = process.env): DbBa
 const MAX_CLOUD_ERRORS = 25;
 let pgPool: Pool | null = null;
 let cloudReady = false;
+let pgFallbackToRest = false;
 let lastCloudError: string | null = null;
 let mirroredWritesCount = 0;
 let lastMirroredAtUtc: string | null = null;
@@ -308,6 +309,11 @@ export async function initializeCloudDatabase(): Promise<DbBackendMode> {
     } catch (err) {
       cloudReady = false;
       recordCloudError('articles', 'init', err);
+      if (process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+        pgFallbackToRest = true;
+        cloudReady = true;
+        return 'supabase_rest';
+      }
     }
   } else {
     cloudReady = true;
@@ -585,7 +591,22 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
       if (!res.ok) {
         throw new Error(`Supabase select ${table} failed (${res.status})`);
       }
-      return (await res.json()) as T[];
+      const rows = (await res.json()) as T[];
+      if (rows.length === 0 && table === "articles" && safeTenantId === DEFAULT_DB_TENANT_ID) {
+        const fbRes = await fetch(
+          `${baseUrl}/rest/v1/articles?select=*&limit=${limit}`,
+          {
+            headers: {
+              apikey: serviceKey,
+              Authorization: `Bearer ${serviceKey}`,
+              "Accept-Profile": pgSchema(),
+            },
+            signal: AbortSignal.timeout(6000),
+          },
+        );
+        if (fbRes.ok) return (await fbRes.json()) as T[];
+      }
+      return rows;
     } catch (err) {
       recordCloudError(table, 'select', err);
       return null;
