@@ -477,7 +477,7 @@ ${JSON.stringify(editorial)}`,
     if (params.cadenceType === 'peak_hour_video' || audioPath) {
       if (!videoCaps.ffmpegAvailable) {
         pipelineNotes.push(
-          'FFmpeg binary unavailable at /usr/bin/ffmpeg; skipped MP4 muxing (card & article still published).',
+          'FFmpeg binary unavailable at /usr/bin/ffmpeg; skipped MP4 rendering. Supabase article publishing remains independent.',
         );
       } else {
         videoPath = await renderBroadcastMp4({
@@ -489,13 +489,13 @@ ${JSON.stringify(editorial)}`,
           brollVideoPath: visualResult.localVideoBrollPath ?? null,
         });
         pipelineNotes.push(
-          `FFmpeg 3-layer MP4 rendered (1280x720 H.264 yuv420p + AAC +faststart, ${Math.ceil(audioDurationSec)}s${visualResult.localVideoBrollPath ? ' + Pexels B-Roll' : ''}). YouTube upload=${videoCaps.youtubeUploadConfigured ? 'configured' : 'manual/OAuth-pending'}.`,
+          `FFmpeg 3-layer MP4 rendered (1280x720 H.264 yuv420p + AAC +faststart, ${Math.ceil(audioDurationSec)}s${visualResult.localVideoBrollPath ? ' + Pexels B-Roll' : ''}). Render performs video rendering/QC only; distribution is handled separately.`,
         );
       }
     }
   } catch (videoErr) {
     pipelineNotes.push(
-      `FFmpeg video fallback warning (card & article still published): ${
+      `FFmpeg video fallback warning (article publishing remains in Supabase): ${
         videoErr instanceof Error ? videoErr.message : 'FFmpeg error'
       }`,
     );
@@ -637,7 +637,7 @@ ${JSON.stringify(editorial)}`,
 
   if (isSensitiveStoryText(`${params.topicQuery} ${editorial.headline_bn}`)) {
     strictContract.pipeline_meta.verification_status = 'FLAGGED_FOR_HUMAN_REVIEW';
-    pipelineNotes.push('Sensitive-story gate held article for human editor approval.');
+    pipelineNotes.push('Sensitive-story gate flagged this source for review; Render does not publish the article.');
     holdReasons.push('sensitive_story');
   }
   const isRefusalOutput =
@@ -668,7 +668,7 @@ ${JSON.stringify(editorial)}`,
     detail: `TV video playout package ${qcReport.passed ? 'QC PASSED' : 'FLAGGED'} (${qcReport.score}% QC); article publication remains in Supabase.`,
   }, safeTenantId);
 
-  // Update persisted package verification notes with YouTube upload trace if appended
+  // Persist the final video QC and media-output notes.
   saveBroadcastPackage({
     id: packageId,
     topicQuery: params.topicQuery,

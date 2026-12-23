@@ -1915,7 +1915,7 @@ async function startServer() {
       } catch (error) {
         const rawMessage = error instanceof Error ? error.message : String(error ?? 'Video production cycle failed');
         const safeMessage = rawMessage
-          .replace(/Bearer\\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+          .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
           .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[REDACTED_KEY]')
           .replace(/(sk-|gsk_|or-)[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
           .slice(0, 400);
