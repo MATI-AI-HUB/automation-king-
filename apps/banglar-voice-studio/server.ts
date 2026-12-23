@@ -418,14 +418,21 @@ async function startServer() {
     });
   });
 
-  app.get('/api/public/feed', (req, res) => {
+  app.get('/api/public/feed', async (req, res) => {
     const tenantId = getRequestTenantId(req);
     const switches = getKillSwitchMap(tenantId);
     const bridge = getCloudBridgeStatus();
+    const dbVideos = listYouTubeVideos(12, tenantId);
+    const channelVideos = await fetchChannelVideosFromYouTube(12, { tenantId });
+    const seenIds = new Set(dbVideos.map((v) => v.youtubeVideoId));
+    const mergedVideos = [
+      ...dbVideos,
+      ...channelVideos.filter((v) => !seenIds.has(v.youtubeVideoId)),
+    ].slice(0, 12);
     res.json({
       tenantId,
       articles: listPublicArticles(30, tenantId, 0, true),
-      videos: listYouTubeVideos(12, tenantId),
+      videos: mergedVideos,
       epaperEditions: listEpaperEditions(6, tenantId),
       killSwitches: {
         tv_breaking_banner_override: switches.tv_breaking_banner_override,

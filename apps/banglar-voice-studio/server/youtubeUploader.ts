@@ -225,3 +225,74 @@ export async function uploadBroadcastMp4ToYouTube(
     };
   }
 }
+
+
+let cachedChannelVideos: { fetchedAt: number; items: Array<{ id: string; titleBn: string; summaryBn: string; youtubeVideoId: string; publishedLabel: string; durationLabel: string; categoryBn: string; isBreaking: boolean }> } | null = null;
+
+export async function fetchChannelVideosFromYouTube(
+  limit = 12,
+  deps: YouTubeUploadDeps = {},
+) {
+  if (cachedChannelVideos && Date.now() - cachedChannelVideos.fetchedAt < 5 * 60_000) {
+    return cachedChannelVideos.items.slice(0, limit);
+  }
+  const cfg = resolveYouTubeUploadConfig(deps);
+  if (!cfg) return [];
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  try {
+    const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetchImpl);
+    const chRes = await fetchImpl(
+      'https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true',
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(12_000),
+      },
+    );
+    if (!chRes.ok) return cachedChannelVideos?.items.slice(0, limit) ?? [];
+    const chData = (await chRes.json()) as {
+      items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+    };
+    const uploadsPlaylistId = chData.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!uploadsPlaylistId) return [];
+
+    const plRes = await fetchImpl(
+      `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=${Math.min(limit, 20)}&playlistId=${encodeURIComponent(uploadsPlaylistId)}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(12_000),
+      },
+    );
+    if (!plRes.ok) return cachedChannelVideos?.items.slice(0, limit) ?? [];
+    const plData = (await plRes.json()) as {
+      items?: Array<{
+        snippet?: {
+          title?: string;
+          description?: string;
+          publishedAt?: string;
+          resourceId?: { videoId?: string };
+        };
+      }>;
+    };
+    const items = (plData.items ?? [])
+      .map((entry) => {
+        const vid = (entry.snippet?.resourceId?.videoId ?? '').trim();
+        if (!isValidYoutubeVideoId(vid)) return null;
+        return {
+          id: `yt_ch_${vid}`,
+          titleBn: (entry.snippet?.title ?? 'বাংলার ভয়েস সংবাদ').trim(),
+          summaryBn: (entry.snippet?.description ?? '').split('\n')[0].slice(0, 180),
+          youtubeVideoId: vid,
+          publishedLabel: entry.snippet?.publishedAt ? entry.snippet.publishedAt.slice(0, 10) : 'বাংলার ভয়েস',
+          durationLabel: 'YouTube',
+          categoryBn: 'ভিডিও সংবাদ',
+          isBreaking: false,
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
+
+    cachedChannelVideos = { fetchedAt: Date.now(), items };
+    return items.slice(0, limit);
+  } catch {
+    return cachedChannelVideos?.items.slice(0, limit) ?? [];
+  }
+}
