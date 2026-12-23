@@ -1,3 +1,16 @@
+function parseParagraphsField(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map((x) => String(x ?? '').trim()).filter(Boolean);
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map((x) => String(x ?? '').trim()).filter(Boolean);
+    } catch {
+      return raw.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+    }
+  }
+  return [];
+}
+
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1851,7 +1864,7 @@ export function listPublicArticles(
     category: r.category,
     headline: r.headline_bn,
     deck: r.deck_bn,
-    bodyParagraphs: JSON.parse(r.body_paragraphs_json),
+    bodyParagraphs: parseParagraphsField((r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs),
     imageUrl: r.image_url,
     imageAlt: r.image_alt,
     captionBn: r.caption_bn,
@@ -1924,7 +1937,7 @@ export function getPublicArticleBySlug(
     category: r.category,
     headline: r.headline_bn,
     deck: r.deck_bn,
-    bodyParagraphs: JSON.parse(r.body_paragraphs_json),
+    bodyParagraphs: parseParagraphsField((r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs),
     imageUrl: r.image_url,
     imageAlt: r.image_alt,
     captionBn: r.caption_bn,
