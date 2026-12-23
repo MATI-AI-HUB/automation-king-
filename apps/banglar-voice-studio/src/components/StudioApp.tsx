@@ -270,7 +270,7 @@ export function StudioApp({
     const baseOrigin =
       typeof window !== 'undefined' && window.location.origin.startsWith('https://')
         ? window.location.origin
-        : 'http://localhost:10000';
+        : 'https://banglar-voice-api.onrender.com';
     const shareUrl = `${baseOrigin}/news/${encodeURIComponent(slug)}`;
     const shareText = `${frameHeadline}\nবাংলার ভয়েস · ${screenLabel}`;
 
