@@ -8,4 +8,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Render API Health
-        run: curl -fsSL -m 60 "https://banglar-voice-apiabout:sanitized"
+        run: curl -fsSL -m 60 https://onrender.com
