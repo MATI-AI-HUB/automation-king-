@@ -356,7 +356,8 @@ async function callOpenAiCompatibleProvider(params: {
     Authorization: `Bearer ${params.apiKey}`,
   };
   if (params.provider === 'openrouter') {
-    headers['HTTP-Referer'] = 'http://localhost:10000';
+    headers['HTTP-Referer'] =
+      process.env.APP_URL?.trim().replace(/\/+$/, '') || 'https://banglar-voice-studio.vercel.app';
     headers['X-Title'] = 'Banglar Voice 24News';
   }
 

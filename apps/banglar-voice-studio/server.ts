@@ -104,7 +104,7 @@ export function injectArticleSeoMeta(html: string, article: PublicArticleRecord,
   const siteOrigin =
     rawAppOrigin && rawAppOrigin.startsWith('https://')
       ? rawAppOrigin
-      : 'http://localhost:10000';
+      : 'https://banglar-voice-studio.vercel.app';
   const canonicalUrl = `${siteOrigin}/news/${encodeURIComponent(article.slug)}`;
   const fullTitle = `${article.headline} — বাংলার ভয়েস (Banglar Voice)`;
   const safeTitle = escapeHtmlAttr(fullTitle);
@@ -130,7 +130,7 @@ export function injectArticleSeoMeta(html: string, article: PublicArticleRecord,
     publisher: {
       '@type': 'NewsMediaOrganization',
       name: 'বাংলার ভয়েস (Banglar Voice 24News)',
-      url: 'http://localhost:10000',
+      url: siteOrigin,
     },
     author: {
       '@type': 'Organization',
@@ -437,7 +437,7 @@ async function startServer() {
 
   const getPublicOrigin = () => {
     const raw = process.env.APP_URL?.trim().replace(/\/+$/, '');
-    return raw && raw.startsWith('https://') ? raw : 'http://localhost:10000';
+    return raw && raw.startsWith('https://') ? raw : 'https://banglar-voice-studio.vercel.app';
   };
   const xmlEsc = (v: string) =>
     String(v ?? '')
@@ -574,7 +574,10 @@ async function startServer() {
         title: a.headline,
         summary: a.deck.slice(0, 500),
         content_text: compactText,
-        image: a.imageUrl,
+        image:
+          a.imageUrl && a.imageUrl.startsWith('/')
+            ? `https://banglar-voice-api.onrender.com${a.imageUrl}`
+            : a.imageUrl,
         ...(tsMap[a.slug] ? { date_published: tsMap[a.slug] } : {}),
         ...(a.publishedLabel ? { _published_label: a.publishedLabel } : {}),
         authors: [{ name: a.sourceName }],
@@ -1595,7 +1598,7 @@ async function startServer() {
         visualType: 'stock',
         mandatoryScreenLabelBn: 'প্রতীকী ছবি',
         taslCredit: 'Dhaka Skyline | BVAI Economics | Wikimedia Commons | CC-BY-4.0',
-        sourceCitation: 'http://localhost:10000/economy/remittance-2026',
+        sourceCitation: 'https://banglar-voice-studio.vercel.app/economy/remittance-2026',
         exifVerified: true,
         c2paStatus: 'valid',
         licenseVerified: true,
@@ -1609,7 +1612,7 @@ async function startServer() {
         visualType: 'archive',
         mandatoryScreenLabelBn: 'আর্কাইভ ফুটেজ',
         taslCredit: 'Semiconductor AI Lab | BVAI Tech | Wikimedia Commons | CC-BY-SA-4.0',
-        sourceCitation: 'http://localhost:10000/tech/semiconductor-lab',
+        sourceCitation: 'https://banglar-voice-studio.vercel.app/tech/semiconductor-lab',
         exifVerified: true,
         c2paStatus: 'absent',
         licenseVerified: true,
@@ -1826,6 +1829,9 @@ async function startServer() {
         .status(200)
         .set('Content-Type', 'text/html')
         .end(article ? injectArticleSeoMeta(indexHtml, article, pubIso) : indexHtml);
+    });
+    app.get('/health', (_req, res) => {
+      res.json({ ok: true, service: 'banglar-voice-production-server', endpoint: '/api/health' });
     });
     app.get('*', (req, res) => {
       if (req.path.startsWith('/api/')) {

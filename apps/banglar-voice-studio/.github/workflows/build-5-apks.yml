@@ -54,7 +54,7 @@ jobs:
 
       - name: Build production web bundle
         env:
-          VITE_API_BASE_URL: http://localhost:10000
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://banglar-voice-api.onrender.com' }}
         run: npm run build
 
       - name: Verify zero server secrets in client bundle & Android project
@@ -83,7 +83,7 @@ jobs:
 
       - name: Build all 5 Android Release APKs via Gradle
         env:
-          APP_BASE_URL: http://localhost:10000
+          APP_BASE_URL: ${{ vars.APP_BASE_URL || 'https://banglar-voice-api.onrender.com' }}
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
@@ -119,7 +119,7 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('bvai-apks-build-{0}', github.run_number) }}
           name: "Banglar Voice 5-APK Suite (${{ github.run_number }})"
           body: |
-            Automated HTTPS release build for http://localhost:10000:
+            Automated HTTPS release build for ${{ vars.APP_BASE_URL || 'https://banglar-voice-api.onrender.com' }}:
             - `banglar-voice-reader.apk` (`com.banglarvoice.reader`)
             - `bv-reporter.apk` (`com.banglarvoice.reporter`)
             - `bv-studio.apk` (`com.banglarvoice.studio`)

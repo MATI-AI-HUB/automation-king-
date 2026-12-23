@@ -72,12 +72,19 @@ export default function App() {
           ? data.articles
           : Array.isArray(data.items) && data.items.length > 0
           ? data.items.map((it: any) => ({
-              ...it, headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ', deck: it.deck || it.summary || it.content_text || '', imageUrl: it.imageUrl || it.image || it.banner_image || 'https://banglar-voice-api.onrender.com/api/media/sample_dhaka.jpg, headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ', deck: it.deck || it.summary || it.content_text || '', imageUrl: it.imageUrl || it.image || it.banner_image || 'https://banglar-voice-api.onrender.com/api/media/sample_dhaka.jpg,
+              ...it,
+              headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ',
+              deck: it.deck || it.summary || it.content_text || '',
               slug: it.slug || it.id,
               headlineBn: it.headlineBn || it.title || '',
               summaryBn: it.summaryBn || it.summary || it.content_text || '',
               bodyBn: it.bodyBn || it.content_text || '',
-              imageUrl: it.imageUrl || it.image || '',
+              imageUrl: (() => {
+                const raw = String(it.imageUrl || it.image || it.banner_image || '');
+                if (raw.startsWith('https://')) return raw;
+                if (raw.startsWith('/')) return `https://banglar-voice-api.onrender.com${raw}`;
+                return 'https://banglar-voice-api.onrender.com/api/media/sample_dhaka.jpg';
+              })(),
               publishedAt: it.publishedAt || it.date_published || new Date().toISOString(),
               category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
             }))

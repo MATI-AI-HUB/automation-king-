@@ -14,7 +14,7 @@ const runtimeEnv =
 const APP_BASE_URL = (
   runtimeEnv.APP_BASE_URL ||
   runtimeEnv.VITE_API_BASE_URL ||
-  'http://localhost:10000'
+  'https://banglar-voice-api.onrender.com'
 ).replace(/\/+$/, '');
 
 export const ANDROID_FLAVORS: Record<AndroidFlavorConfig['flavor'], AndroidFlavorConfig> = {

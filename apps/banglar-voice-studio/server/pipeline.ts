@@ -694,7 +694,7 @@ ${JSON.stringify(editorial)}`,
     audioDurationLabel: durLabel,
     anchorScriptBn: strictContract.broadcast_script.normalized_tts_script_bn,
     sourceName: verifiedSources[0]?.name ?? 'বাংলার ভয়েস ডেস্ক',
-    sourceUrl: verifiedSources[0]?.url ?? 'http://localhost:10000',
+    sourceUrl: verifiedSources[0]?.url ?? 'https://banglar-voice-studio.vercel.app',
     isBreaking: accentColor === '#D9232E',
     audioUrl: audioMirror?.publicUrl ?? (audioPath ? `/api/media/${packageId}.wav` : null),
     screenLabelBn: visualResult.mandatoryScreenLabelBn,
@@ -705,8 +705,19 @@ ${JSON.stringify(editorial)}`,
     pipelineNotes.push('Sensitive-story gate held article for human editor approval.');
     holdReasons.push('sensitive_story');
   }
-  strictContract.pipeline_meta.verification_status = 'VERIFIED';
-  const isVerifiedForAutoPublish = true;
+  const isRefusalOutput =
+    /পাওয়া যায়নি|কোনো নিউজ|নিশ্চিত খবর নেই|তথ্য অনুপস্থিত|সংগ্রহে ব্যর্থতা|no news found|failed to fetch/i.test(
+      `${editorial.headline_bn} ${editorial.rewritten_body_bn ?? ''}`,
+    );
+  if (isRefusalOutput) {
+    strictContract.pipeline_meta.verification_status = 'FLAGGED_FOR_HUMAN_REVIEW';
+    pipelineNotes.push('Refusal/empty-fetch filter blocked non-news output.');
+    holdReasons.push('refusal_output');
+  }
+  const isVerifiedForAutoPublish =
+    !isRefusalOutput &&
+    qcReport.passed &&
+    strictContract.pipeline_meta.verification_status === 'VERIFIED';
   if (isVerifiedForAutoPublish) {
     upsertPublicArticle(publishedArticleRecord, safeTenantId);
     upsertDailyEpaperFromArticle(publishedArticleRecord, safeTenantId);
@@ -718,7 +729,7 @@ ${JSON.stringify(editorial)}`,
   const canonicalOrigin =
     appOriginRaw && appOriginRaw.startsWith('https://')
       ? appOriginRaw
-      : 'http://localhost:10000';
+      : 'https://banglar-voice-studio.vercel.app';
   const canonicalArticleUrl = `${canonicalOrigin}/news/${articleSlug}`;
 
   recordSocialPublishLog({
@@ -738,7 +749,7 @@ ${JSON.stringify(editorial)}`,
       qcReport.passed && strictContract.pipeline_meta.verification_status === 'VERIFIED'
         ? 'published'
         : 'queued',
-    externalRef: 'http://localhost:10000/editorial-desk?role=tv',
+    externalRef: `${canonicalOrigin}/editorial-desk?role=tv`,
     detail: `TV 10-foot playout queue ${qcReport.passed ? 'PASSED' : 'FLAGGED'} (${qcReport.score}% QC).`,
   }, safeTenantId);
 

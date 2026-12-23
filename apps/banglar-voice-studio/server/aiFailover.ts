@@ -602,7 +602,7 @@ function clamp(n: number, lo: number, hi: number) { return Math.min(hi, Math.max
 /* ------------------------------------------------------------------------------------ */
 
 export function createRouterFromEnv(env: Record<string, string | undefined>, deps?: RouterDeps): AiRouter {
-  const site = env.PUBLICSITE_URL || env.APP_URL || 'http://localhost:10000';
+  const site = env.PUBLICSITE_URL || env.APP_URL || 'https://banglar-voice-studio.vercel.app';
   return new AiRouter({
     providers: [
       {

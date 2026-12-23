@@ -44,7 +44,7 @@ const SAMPLE_PRESETS = [
     headlineBn: 'চট্টগ্রাম বন্দরে নতুন কনটেইনার স্ক্যানার চালু, পণ্য খালাসে গতি বৃদ্ধি',
     tasl: 'Chittagong Port Dawn | BVAI Field Desk | Wikimedia Commons | CC-BY-4.0',
     proofUrl: 'https://commons.wikimedia.org/wiki/File:Chittagong_Port.jpg',
-    sourceUrl: 'http://localhost:10000/field/chittagong-scanner',
+    sourceUrl: 'https://banglar-voice-studio.vercel.app/field/chittagong-scanner',
   },
   {
     key: 'sample_dhaka.jpg',
@@ -53,7 +53,7 @@ const SAMPLE_PRESETS = [
     headlineBn: 'ঢাকায় নতুন আর্থিক করিডোর ও মেট্রোরেল সংযোগ সড়কের কাজ পরিদর্শন',
     tasl: 'Dhaka Skyline | BVAI Correspondent | Wikimedia Commons | CC-BY-SA-4.0',
     proofUrl: 'https://commons.wikimedia.org/wiki/File:Dhaka_Skyline.jpg',
-    sourceUrl: 'http://localhost:10000/field/dhaka-corridor',
+    sourceUrl: 'https://banglar-voice-studio.vercel.app/field/dhaka-corridor',
   },
 ];
 
@@ -72,7 +72,7 @@ export function ReporterApp({
     'বন্দর কর্তৃপক্ষ জানিয়েছে, আধুনিক স্ক্যানার চালুর ফলে আমদানি ও রপ্তানি পণ্য পরীক্ষা করার সময় উল্লেখযোগ্যভাবে কমেছে।',
   );
   const [sourceCitation, setSourceCitation] = useState(
-    'http://localhost:10000/field/chittagong-scanner',
+    'https://banglar-voice-studio.vercel.app/field/chittagong-scanner',
   );
   const [claimsVerified, setClaimsVerified] = useState(true);
   const [visualType, setVisualType] = useState<VisualType>('archive');

@@ -1274,7 +1274,7 @@ export async function acquireAndVerifyVisual(params: {
     sourcePlatform: 'Banglar Voice Brand Studio',
     sourceUrl: 'self-hosted://brand-kit-tier7',
     licenseVerified: true,
-    licenseProofUrl: 'http://localhost:10000/editorial-license',
+    licenseProofUrl: 'https://banglar-voice-studio.vercel.app/editorial-license',
     taslCredit: `Banglar Voice Motion Card | বাংলার ভয়েস | Self-Hosted | CC0 Original`,
     phashHex,
     exifVerified: false,

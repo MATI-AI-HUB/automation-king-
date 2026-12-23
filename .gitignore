@@ -6,3 +6,19 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android signing secrets
+*.jks
+*.keystore
+key.properties
+android_keystore/*.jks
+android_keystore/*.keystore
+android_keystore/key.properties
+
+# Temp and generated audit artifacts
+*.tmp
+*.temp
+.temp/
+audit-report*.html
+audit-report*.pdf
+
