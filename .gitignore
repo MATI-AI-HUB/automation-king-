@@ -22,3 +22,9 @@ android_keystore/key.properties
 audit-report*.html
 audit-report*.pdf
 
+
+.aistudio/
+.scratch/
+mobile_monorepo/
+repo-audit.txt
+termux-recovery-toolkit.zip
