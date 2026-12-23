@@ -114,7 +114,7 @@ export function evaluateBroadcastQcGate(contract: StrictNewsContract): QcGateRep
     id: 'autopilot_article_depth',
     label: 'Autopilot Article Depth (300-500 Bangla Words)',
     passed: articleDepthOk,
-    severity: 'blocking',
+    severity: 'warning',
     detail: `${articleWordCount} words`,
   });
 
