@@ -72,7 +72,7 @@ export default function App() {
           ? data.articles
           : Array.isArray(data.items) && data.items.length > 0
           ? data.items.map((it: any) => ({
-              ...it, headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ', deck: it.deck || it.summary || it.content_text || '', imageUrl: it.imageUrl || it.image || it.banner_image || 'https://onrender.com, headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ', deck: it.deck || it.summary || it.content_text || '', imageUrl: it.imageUrl || it.image || it.banner_image || 'https://onrender.com,
+              ...it, headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ', deck: it.deck || it.summary || it.content_text || '', imageUrl: it.imageUrl || it.image || it.banner_image || 'https://banglar-voice-api.onrender.com/api/media/sample_dhaka.jpg, headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ', deck: it.deck || it.summary || it.content_text || '', imageUrl: it.imageUrl || it.image || it.banner_image || 'https://banglar-voice-api.onrender.com/api/media/sample_dhaka.jpg,
               slug: it.slug || it.id,
               headlineBn: it.headlineBn || it.title || '',
               summaryBn: it.summaryBn || it.summary || it.content_text || '',
