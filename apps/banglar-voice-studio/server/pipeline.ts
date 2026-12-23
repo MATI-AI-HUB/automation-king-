@@ -13,10 +13,7 @@ import {
   recordSocialPublishLog,
   saveBroadcastPackage,
   updateSchedulerRun,
-  upsertDailyEpaperFromArticle,
-  upsertPublicArticle,
   upsertSemanticEntity,
-  upsertYouTubeVideo,
 } from './memory.ts';
 import {
   compositeBroadcastFrame,
@@ -33,7 +30,6 @@ import {
 } from './normalizer.ts';
 import { evaluateBroadcastQcGate, getEditorialRepairCheckIds } from './qcGate.ts';
 import { mirrorMediaFileToObjectStorage } from './objectStorage.ts';
-import { dispatchGitHubVideoRenderFallback } from './renderFallback.ts';
 import { fetchLightweightWireContext, isSensitiveStoryText } from './retriever.ts';
 import type {
   AiProviderId,
@@ -43,9 +39,7 @@ import type {
   StrictNewsContract,
   VerificationStatus,
 } from './types.ts';
-import { dispatchVerifiedPackageToSocial } from './socialDispatcher.ts';
 import { acquireAndVerifyVisual } from './visualForensics.ts';
-import { uploadBroadcastMp4ToYouTube } from './youtubeUploader.ts';
 
 const EDITORIAL_SCHEMA = {
   type: 'object',
@@ -483,7 +477,7 @@ ${JSON.stringify(editorial)}`,
     if (params.cadenceType === 'peak_hour_video' || audioPath) {
       if (!videoCaps.ffmpegAvailable) {
         pipelineNotes.push(
-          'FFmpeg binary unavailable at /usr/bin/ffmpeg; skipped MP4 muxing (card & article still published).',
+          'FFmpeg binary unavailable at /usr/bin/ffmpeg; skipped MP4 rendering. Supabase article publishing remains independent.',
         );
       } else {
         videoPath = await renderBroadcastMp4({
@@ -495,13 +489,13 @@ ${JSON.stringify(editorial)}`,
           brollVideoPath: visualResult.localVideoBrollPath ?? null,
         });
         pipelineNotes.push(
-          `FFmpeg 3-layer MP4 rendered (1280x720 H.264 yuv420p + AAC +faststart, ${Math.ceil(audioDurationSec)}s${visualResult.localVideoBrollPath ? ' + Pexels B-Roll' : ''}). YouTube upload=${videoCaps.youtubeUploadConfigured ? 'configured' : 'manual/OAuth-pending'}.`,
+          `FFmpeg 3-layer MP4 rendered (1280x720 H.264 yuv420p + AAC +faststart, ${Math.ceil(audioDurationSec)}s${visualResult.localVideoBrollPath ? ' + Pexels B-Roll' : ''}). Render performs video rendering/QC only; distribution is handled separately.`,
         );
       }
     }
   } catch (videoErr) {
     pipelineNotes.push(
-      `FFmpeg video fallback warning (card & article still published): ${
+      `FFmpeg video fallback warning (article publishing remains in Supabase): ${
         videoErr instanceof Error ? videoErr.message : 'FFmpeg error'
       }`,
     );
@@ -628,21 +622,6 @@ ${JSON.stringify(editorial)}`,
   if (audioMirror) pipelineNotes.push(`Object Storage [audio]: ${audioMirror.detail}`);
   if (videoMirror) pipelineNotes.push(`Object Storage [video]: ${videoMirror.detail}`);
 
-  if (!videoPath && (params.cadenceType === 'peak_hour_video' || audioPath)) {
-    const fallbackResult = await dispatchGitHubVideoRenderFallback({
-      packageId,
-      tenantId: safeTenantId,
-      headlineBn: editorial.screen_headline_bn || editorial.headline_bn,
-      microLabelBn: microLabel.slice(0, 74),
-      accentColor,
-      imageUrl: cardMirror.publicUrl,
-      audioUrl: audioMirror?.publicUrl ?? null,
-      durationSec: audioDurationSec,
-      uploadToYoutube: videoCaps.youtubeUploadConfigured,
-    });
-    pipelineNotes.push(`Video Render Fallback: ${fallbackResult.reason}`);
-  }
-
   saveBroadcastPackage({
     id: packageId,
     topicQuery: params.topicQuery,
@@ -656,53 +635,9 @@ ${JSON.stringify(editorial)}`,
     verificationNotes: pipelineNotes,
   }, safeTenantId);
 
-  const bodyParas = strictContract.editorial_article.rewritten_body_bn
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const durSec = Math.max(40, Math.round(audioDurationSec || 42));
-  const mins = Math.floor(durSec / 60);
-  const secs = durSec % 60;
-  const bnDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
-  const durLabel = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`.replace(
-    /\d/g,
-    (d) => bnDigits[Number(d)],
-  );
-
-  const publishedArticleRecord = {
-    id: packageId,
-    slug: articleSlug,
-    category: articleCategory,
-    headline: strictContract.editorial_article.headline_bn,
-    deck: bodyParas[0] ?? strictContract.broadcast_script.normalized_tts_script_bn,
-    bodyParagraphs:
-      bodyParas.length > 0
-        ? bodyParas
-        : [strictContract.broadcast_script.normalized_tts_script_bn],
-    imageUrl: cardMirror.publicUrl ?? `/api/media/${packageId}_broadcast.png`,
-    imageAlt: strictContract.editorial_article.headline_bn,
-    captionBn: visualResult.mandatoryScreenLabelBn
-      ? `${visualResult.mandatoryScreenLabelBn} · স্বয়ংক্রিয়ভাবে যাচাইকৃত সংবাদ চিত্র`
-      : 'স্বয়ংক্রিয়ভাবে যাচাইকৃত সংবাদ চিত্র',
-    photoCredit: visualResult.taslCredit,
-    aspectRatio: '16:9' as const,
-    imageWidth: 1280,
-    imageHeight: 720,
-    publishedLabel: `BDT ${publishSlotBdt.slice(11, 16)} · স্বয়ংক্রিয় বুলেটিন`,
-    readMinutes: '২ মিনিট পড়া',
-    audioDurationSec: durSec,
-    audioDurationLabel: durLabel,
-    anchorScriptBn: strictContract.broadcast_script.normalized_tts_script_bn,
-    sourceName: verifiedSources[0]?.name ?? 'বাংলার ভয়েস ডেস্ক',
-    sourceUrl: verifiedSources[0]?.url ?? 'https://banglar-voice-studio.vercel.app',
-    isBreaking: accentColor === '#D9232E',
-    audioUrl: audioMirror?.publicUrl ?? (audioPath ? `/api/media/${packageId}.wav` : null),
-    screenLabelBn: visualResult.mandatoryScreenLabelBn,
-  };
-
   if (isSensitiveStoryText(`${params.topicQuery} ${editorial.headline_bn}`)) {
     strictContract.pipeline_meta.verification_status = 'FLAGGED_FOR_HUMAN_REVIEW';
-    pipelineNotes.push('Sensitive-story gate held article for human editor approval.');
+    pipelineNotes.push('Sensitive-story gate flagged this source for review; Render does not publish the article.');
     holdReasons.push('sensitive_story');
   }
   const isRefusalOutput =
@@ -714,100 +649,26 @@ ${JSON.stringify(editorial)}`,
     pipelineNotes.push('Refusal/empty-fetch filter blocked non-news output.');
     holdReasons.push('refusal_output');
   }
-  const isVerifiedForAutoPublish =
+  const isVideoQcApproved =
     !isRefusalOutput &&
     qcReport.passed &&
     strictContract.pipeline_meta.verification_status === 'VERIFIED';
-  if (isVerifiedForAutoPublish) {
-    upsertPublicArticle(publishedArticleRecord, safeTenantId);
-    upsertDailyEpaperFromArticle(publishedArticleRecord, safeTenantId);
-  } else {
-    pipelineNotes.push(`Held pending human review (QC=${qcReport.score}%, status=${strictContract.pipeline_meta.verification_status}).`);
-  }
-
-  const appOriginRaw = process.env.APP_URL?.trim().replace(/\/+$/, '');
-  const canonicalOrigin =
-    appOriginRaw && appOriginRaw.startsWith('https://')
-      ? appOriginRaw
-      : 'https://banglar-voice-studio.vercel.app';
-  const canonicalArticleUrl = `${canonicalOrigin}/news/${articleSlug}`;
-
-  recordSocialPublishLog({
-    id: `soc_${packageId}`,
-    packageId,
-    channel: 'portal',
-    status: isVerifiedForAutoPublish ? 'published' : 'queued',
-    externalRef: canonicalArticleUrl,
-    detail: `Pipeline persisted [${articleCategory}] article, card & daily E-Paper via ${primaryProviderUsed} (${strictContract.pipeline_meta.verification_status}).`,
-  }, safeTenantId);
+  pipelineNotes.push(
+    isVideoQcApproved
+      ? 'Video production QC passed. Render does not publish articles or distribute media.'
+      : `Video held for review (QC=${qcReport.score}%, status=${strictContract.pipeline_meta.verification_status}).`,
+  );
 
   recordSocialPublishLog({
     id: `soc_tv_${packageId}`,
     packageId,
     channel: 'tv_playout',
-    status:
-      qcReport.passed && strictContract.pipeline_meta.verification_status === 'VERIFIED'
-        ? 'published'
-        : 'queued',
-    externalRef: `${canonicalOrigin}/editorial-desk?role=tv`,
-    detail: `TV 10-foot playout queue ${qcReport.passed ? 'PASSED' : 'FLAGGED'} (${qcReport.score}% QC).`,
+    status: isVideoQcApproved ? 'published' : 'queued',
+    externalRef: '/editorial-desk?role=tv',
+    detail: `TV video playout package ${qcReport.passed ? 'QC PASSED' : 'FLAGGED'} (${qcReport.score}% QC); article publication remains in Supabase.`,
   }, safeTenantId);
 
-  let youtubeWatchUrl: string | undefined;
-  if (videoPath && isVerifiedForAutoPublish) {
-    const ytUpload = await uploadBroadcastMp4ToYouTube(
-      {
-        videoPath,
-        titleBn: editorial.headline_bn,
-        descriptionBn: publishedArticleRecord.deck,
-        categoryBn: articleCategory,
-        screenLabelBn: visualResult.mandatoryScreenLabelBn ?? 'প্রতীকী ছবি',
-        taslCredit: visualResult.taslCredit,
-        articleUrl: canonicalArticleUrl,
-      },
-      { tenantId: safeTenantId },
-    );
-    pipelineNotes.push(ytUpload.reason);
-    if (ytUpload.watchUrl) youtubeWatchUrl = ytUpload.watchUrl;
-    if (ytUpload.uploaded && ytUpload.youtubeVideoId) {
-      upsertYouTubeVideo({
-        id: `yt_${packageId}`,
-        youtubeVideoId: ytUpload.youtubeVideoId,
-        titleBn: editorial.headline_bn,
-        category: articleCategory,
-        durationLabel: durLabel,
-        screenLabelBn: visualResult.mandatoryScreenLabelBn ?? 'প্রতীকী ছবি',
-        taslCredit: visualResult.taslCredit,
-        publishedAtLabel: `BDT ${publishSlotBdt.slice(11, 16)} · অটো-হাব`,
-        sortOrder: 0,
-        isFeatured: true,
-      }, safeTenantId);
-    }
-    recordSocialPublishLog({
-      id: `soc_yt_${packageId}`,
-      packageId,
-      channel: 'youtube',
-      status: ytUpload.status,
-      externalRef: ytUpload.watchUrl ?? `/api/media/${packageId}.mp4`,
-      detail: ytUpload.reason,
-    }, safeTenantId);
-  }
-
-  if (isVerifiedForAutoPublish) await dispatchVerifiedPackageToSocial({
-    packageId,
-    headlineBn: editorial.headline_bn,
-    summaryBn: publishedArticleRecord.deck,
-    articleUrl: canonicalArticleUrl,
-    cardImagePath: broadcastCardPath,
-    videoPath,
-    youtubeWatchUrl,
-    categoryBn: articleCategory,
-    isBreaking: accentColor === '#D9232E',
-    taslCredit: visualResult.taslCredit,
-    tenantId: safeTenantId,
-  });
-
-  // Update persisted package verification notes with YouTube upload trace if appended
+  // Persist the final video QC and media-output notes.
   saveBroadcastPackage({
     id: packageId,
     topicQuery: params.topicQuery,
@@ -824,7 +685,7 @@ ${JSON.stringify(editorial)}`,
   updateSchedulerRun(
     params.cadenceType,
     strictContract.pipeline_meta.verification_status,
-    `Pipeline ${isVerifiedForAutoPublish ? 'published' : 'held'} ${articleSlug} [${articleCategory}] via ${primaryProviderUsed}; hold_reasons=${holdReasons.length ? [...new Set(holdReasons)].join(',') : 'none'}`,
+    `Video production ${isVideoQcApproved ? 'QC passed' : 'held'} ${articleSlug} [${articleCategory}] via ${primaryProviderUsed}; no article publication in Render; hold_reasons=${holdReasons.length ? [...new Set(holdReasons)].join(',') : 'none'}`,
     safeTenantId,
     params.videoSlotKey,
   );

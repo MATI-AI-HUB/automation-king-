@@ -5,7 +5,7 @@
 ### লাইভ চেক
 - হেলথ: `GET /api/health` — শুধু স্ট্যাটাস বুলিয়ান, `published` কাউন্ট, `last_success_at`। সিক্রেট নেই।
 - ফিড: `GET /api/public/feed.json` — প্রকাশিত আইটেম, সোর্স নাম, ছবি ক্রেডিট।
-- ইনজেস্ট: GitHub Action `News ingest` প্রতি ১৫ মিনিট; কনকারেন্সি গ্রুপ `news-ingest` বাতিল করে না।
+- ইনজেস্ট: Supabase `pg_cron` → `ingest-edge-14m` → `/functions/v1/ingest`; GitHub Actions article ingestion/publishing চালায় না।
 
 ### ডিপ্লয় আটকে গেলে
 1. Vercel Hobby: Usage / Billing। `Payment Required` হলে রিট্রাই লুপ নয়।
@@ -31,7 +31,7 @@
 
 ## English
 
-Health JSON booleans + counts only. Ingest writes Supabase directly when `SUPABASE_URL` + service role exist, so a Vercel deploy is not required for content. Custom domain `localhost` must map to a live Vercel (or other) deployment before Reader/TV APKs work. Production SQL in `supabase/migrations/20260929_platform_contract.sql` is **not applied** until you confirm.
+Health JSON booleans + counts only. Supabase `pg_cron` invokes the authenticated `ingest` Edge Function every 14 cron minutes; it writes approved articles directly to Supabase. Vercel serves the website; GitHub Actions is not an article scheduler or publisher. Custom domain `localhost` must map to a live Vercel (or other) deployment before Reader/TV APKs work. Production SQL in `supabase/migrations/20260929_platform_contract.sql` is **not applied** until you confirm.
 
 Identity for new commits: local `user.email=matiailearninghub@gmail.com`, `user.name=MATI-AI-HUB`. Push needs an owner-account PAT in the environment; none is present in this session.
 
