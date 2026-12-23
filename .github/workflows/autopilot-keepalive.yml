@@ -1,0 +1,11 @@
+name: Autopilot Keep-Alive
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render API Health
+        run: curl -fsSL -m 60 https://onrender.com
