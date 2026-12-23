@@ -112,9 +112,6 @@ export function decryptVaultSecret(payload: {
 }
 
 export function resolveDbBackendMode(env: NodeJS.ProcessEnv = process.env): DbBackendMode {
-  if (!pgFallbackToRest && env.DATABASE_URL && env.DATABASE_URL.trim().length > 0) {
-    return 'postgres';
-  }
   if (
     env.SUPABASE_URL &&
     env.SUPABASE_URL.trim().length > 0 &&
@@ -122,6 +119,9 @@ export function resolveDbBackendMode(env: NodeJS.ProcessEnv = process.env): DbBa
     env.SUPABASE_SERVICE_ROLE_KEY.trim().length > 0
   ) {
     return 'supabase_rest';
+  }
+  if (!pgFallbackToRest && env.DATABASE_URL && env.DATABASE_URL.trim().length > 0) {
+    return 'postgres';
   }
   return 'sqlite_local';
 }
