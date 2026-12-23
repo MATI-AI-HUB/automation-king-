@@ -26,10 +26,22 @@ async function etagFor(value: string) {
   return `"${hex}"`;
 }
 function paragraphs(value: unknown, fallback: string): string[] {
-  if (Array.isArray(value)) return value.map((part) => String(part ?? "").trim()).filter(Boolean);
+  if (Array.isArray(value)) {
+    const parsed = value.map((part) => String(part ?? "").trim()).filter(Boolean);
+    if (parsed.length) return parsed;
+  }
   if (typeof value === "string" && value.trim()) {
-    try { const parsed = JSON.parse(value); if (Array.isArray(parsed)) return parsed.map((part) => String(part ?? "").trim()).filter(Boolean); } catch { /* plain text */ }
-    return value.split(/\n+/).map((part) => part.trim()).filter(Boolean);
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.map((part) => String(part ?? "").trim()).filter(Boolean);
+        if (cleaned.length) return cleaned;
+      }
+    } catch {
+      // Treat non-JSON strings as plain text.
+    }
+    const plain = value.split(/\n+/).map((part) => part.trim()).filter(Boolean);
+    if (plain.length) return plain;
   }
   return fallback ? fallback.split(/\n+/).map((part) => part.trim()).filter(Boolean) : [];
 }
