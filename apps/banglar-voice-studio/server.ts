@@ -1,3 +1,4 @@
+import { fetchChannelVideosFromYouTube } from './server/youtubeUploader.ts';
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -320,7 +321,9 @@ async function startServer() {
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin?.trim().replace(/\/+$/, '');
-    if (origin && allowedOrigins.has(origin)) {
+    if (req.path.startsWith("/api/public/")) {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+  } else if (origin && allowedOrigins.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -418,14 +421,19 @@ async function startServer() {
     });
   });
 
-  app.get('/api/public/feed', (req, res) => {
+  app.get('/api/public/feed', async (req, res) => {
     const tenantId = getRequestTenantId(req);
     const switches = getKillSwitchMap(tenantId);
     const bridge = getCloudBridgeStatus();
     res.json({
       tenantId,
       articles: listPublicArticles(30, tenantId, 0, true),
-      videos: listYouTubeVideos(12, tenantId),
+      videos: await (async () => {
+        const dbVideos = listYouTubeVideos(12, tenantId);
+        const channelVideos = await fetchChannelVideosFromYouTube(12, { tenantId });
+        const seen = new Set(dbVideos.map((v) => v.youtubeVideoId));
+        return [...dbVideos, ...channelVideos.filter((v) => !seen.has(v.youtubeVideoId))].slice(0, 12);
+      })(),
       epaperEditions: listEpaperEditions(6, tenantId),
       killSwitches: {
         tv_breaking_banner_override: switches.tv_breaking_banner_override,
