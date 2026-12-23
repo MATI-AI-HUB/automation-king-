@@ -85,7 +85,7 @@ export function StudioApp({
   onPackageCreated,
 }: StudioAppProps) {
   const [topicQuery, setTopicQuery] = useState(LIVE_BEATS[0]);
-  const [cadenceType, setCadenceType] = useState<CadenceType>('peak_hour_video');
+  const cadenceType: CadenceType = 'peak_hour_video';
   const [targetDurationSec, setTargetDurationSec] = useState(42);
   const [allowDuplicateOverride, setAllowDuplicateOverride] = useState(false);
   const [forceBreaking, setForceBreaking] = useState(false);
@@ -463,8 +463,8 @@ export function StudioApp({
                 {autopilotMasterPause
                   ? 'Autopilot Locked (Kill-Switch)'
                   : scheduler.autopilotEnabled
-                    ? 'Auto-Publish: ON (Pause)'
-                    : 'Auto-Publish: OFF (Enable)'}
+                    ? 'Video Autopilot: ON (Pause)'
+                    : 'Video Autopilot: OFF (Enable)'}
               </span>
             </button>
           )}
@@ -508,7 +508,7 @@ export function StudioApp({
                 scheduler.autopilotEnabled ? 'text-[#D4AF37]' : 'text-[#A8A8A8]'
               }`}
             >
-              24/7 AUTOPILOT: {scheduler.autopilotEnabled ? 'ACTIVE (14m + Peak Video)' : 'PAUSED'}
+              VIDEO AUTOPILOT: {scheduler.autopilotEnabled ? 'ACTIVE (Peak Slots)' : 'PAUSED'}
             </span>
             <span className="font-mono-code text-[#A8A8A8]">
               BDT: {scheduler.currentBdtClock} · Next Peak Slot: {scheduler.nextPeakVideoSlotBdt} BDT
@@ -755,21 +755,6 @@ export function StudioApp({
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label htmlFor="studio-cadence" className="block text-xs text-[#A8A8A8]">
-                    Cadence Slot
-                  </label>
-                  <select
-                    id="studio-cadence"
-                    value={cadenceType}
-                    onChange={(e) => setCadenceType(e.target.value as CadenceType)}
-                    className="min-h-[44px] w-full border border-[#262D3A] bg-[#0A0F1A] px-3 py-2 text-xs text-[#F4F4F4]"
-                  >
-                    <option value="peak_hour_video">Peak-Hour Video (MP4 + Audio)</option>
-                    <option value="14_min_article">14-Min Article + Audio</option>
-                  </select>
-                </div>
-
                 <div className="space-y-1">
                   <label htmlFor="studio-dur" className="block text-xs text-[#A8A8A8]">
                     Target Duration (149 WPM)

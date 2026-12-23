@@ -1052,8 +1052,7 @@ async function startServer() {
       }
 
       const topicQuery = String(req.body?.topicQuery ?? '').trim();
-      const cadenceType: CadenceType =
-        req.body?.cadenceType === '14_min_article' ? '14_min_article' : 'peak_hour_video';
+      const cadenceType: CadenceType = 'peak_hour_video';
       const targetDurationSec = Number(req.body?.targetDurationSec ?? 42);
       const allowDuplicateOverride = Boolean(req.body?.allowDuplicateOverride);
       const forceBreaking = Boolean(req.body?.forceBreaking);
@@ -1849,7 +1848,7 @@ async function startServer() {
     });
   }
 
-  // Real autonomous scheduler loop (checks every 60s across autopilot-enabled tenants)
+  // Render runs video production slots only. Article scheduling and publishing belong to Supabase.
   setInterval(async () => {
     const enabledTenants = listAutopilotEnabledTenants();
     for (const tenantId of enabledTenants) {
@@ -1863,75 +1862,65 @@ async function startServer() {
       const now = Date.now();
       const bdtNow = new Date(now + 6 * 60 * 60 * 1000);
       const bdtHour = bdtNow.getUTCHours();
-      const requiredIntervalMs = bdtHour < 6 ? 60 * 60 * 1000 : 14 * 60 * 1000;
       const bdtDate = bdtNow.toISOString().slice(0, 10);
       const bdtMinutes = bdtHour * 60 + bdtNow.getUTCMinutes();
-      const matchedSlot = BANGLADESH_PEAK_SLOTS_BDT.find((s) => {
-        const [h, m] = s.split(':').map(Number);
-        return bdtMinutes >= h * 60 + m && bdtMinutes < h * 60 + m + 10;
+      const matchedSlot = BANGLADESH_PEAK_SLOTS_BDT.find((slot) => {
+        const [hour, minute] = slot.split(':').map(Number);
+        return bdtMinutes >= hour * 60 + minute && bdtMinutes < hour * 60 + minute + 10;
       });
-      const bdtSlotKey = matchedSlot ? `${bdtDate}T${matchedSlot}` : '';
-      const isPeakSlot = Boolean(bdtHour >= 6 && matchedSlot && status.lastVideoSlotBdt !== bdtSlotKey);
-      const isArticleDue =
-        status.lastArticleRunUtc === 0 || now - status.lastArticleRunUtc >= requiredIntervalMs;
+      const videoSlotKey = matchedSlot ? `${bdtDate}T${matchedSlot}` : '';
+      const isPeakVideoSlot = Boolean(
+        bdtHour >= 6 && matchedSlot && status.lastVideoSlotBdt !== videoSlotKey,
+      );
+      if (!isPeakVideoSlot) continue;
 
-      if (!isPeakSlot && !isArticleDue) continue;
-
-      const cadenceType: CadenceType = isPeakSlot ? 'peak_hour_video' : '14_min_article';
       let topic = AUTOPILOT_TOPICS[Math.floor(now / 60000) % AUTOPILOT_TOPICS.length];
       try {
         const wire = await fetchLightweightWireContext('Bangladesh world economy technology climate breaking');
         const recentTexts = [
-          ...listEpisodicMemory(100, tenantId).flatMap((m) => [m.topic_normalized, m.headline_bn]),
-          ...listPublicArticles(100, tenantId).flatMap((a) => [a.slug.replace(/-/g, ' '), a.sourceName, a.headline]),
+          ...listEpisodicMemory(100, tenantId).flatMap((memory) => [memory.topic_normalized, memory.headline_bn]),
+          ...listPublicArticles(100, tenantId).flatMap((article) => [article.slug.replace(/-/g, ' '), article.sourceName, article.headline]),
         ];
-        const freshWireItem = wire.items.find(
-          (w) =>
-            w.title.length >= 15 &&
-            isAutoPublishPermittedSource(w.url) &&
-            !isSensitiveStoryText(`${w.title} ${w.summaryText}`) &&
-            !isSimilarWireStory(w.title, recentTexts),
+        const freshWireItem = wire.items.find((item) =>
+          item.title.length >= 15 &&
+          isAutoPublishPermittedSource(item.url) &&
+          !isSensitiveStoryText(`${item.title} ${item.summaryText}`) &&
+          !isSimilarWireStory(item.title, recentTexts),
         );
         if (freshWireItem) {
           topic = freshWireItem.title;
         } else {
-          const unusedFallback = AUTOPILOT_TOPICS.find((t) => !isSimilarWireStory(t, recentTexts));
-          if (!unusedFallback) {
-            updateSchedulerRun(
-              cadenceType,
-              'SKIPPED_NO_FRESH_TOPIC',
-              'No eligible, non-duplicate wire story or fallback topic was available.',
-              tenantId,
-              isPeakSlot ? bdtSlotKey : undefined,
-            );
+          const fallbackTopic = AUTOPILOT_TOPICS.find((candidate) => !isSimilarWireStory(candidate, recentTexts));
+          if (!fallbackTopic) {
+            updateSchedulerRun('peak_hour_video', 'SKIPPED_NO_FRESH_TOPIC', 'No eligible non-duplicate topic for video production.', tenantId, videoSlotKey);
             continue;
           }
-          topic = unusedFallback;
+          topic = fallbackTopic;
         }
       } catch {
-        // Retain curated fallback topic cleanly
+        // Keep the curated video topic fallback if wire retrieval is unavailable.
       }
 
-      const isWireBreaking = /breaking|urgent|earthquake|cyclone|flood|emergency|alert/i.test(topic);
       activePipelineTenants.add(tenantId);
       try {
         await runAutonomousNewsPipeline({
           topicQuery: topic,
-          cadenceType,
+          cadenceType: 'peak_hour_video',
           targetDurationSec: 42,
-          forceBreaking: isWireBreaking || Boolean(switches.tv_breaking_banner_override && isPeakSlot),
-          ...(isPeakSlot ? { videoSlotKey: bdtSlotKey } : {}),
+          forceBreaking: /breaking|urgent|earthquake|cyclone|flood|emergency|alert/i.test(topic) ||
+            Boolean(switches.tv_breaking_banner_override),
+          videoSlotKey,
           tenantId,
         });
-      } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : String(err ?? 'Autopilot cycle error');
-        const safeMsg = rawMsg
-          .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+      } catch (error) {
+        const rawMessage = error instanceof Error ? error.message : String(error ?? 'Video production cycle failed');
+        const safeMessage = rawMessage
+          .replace(/Bearer\\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
           .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[REDACTED_KEY]')
           .replace(/(sk-|gsk_|or-)[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
           .slice(0, 400);
-        console.error(`[autopilot] ${tenantId} ${cadenceType} failed: ${safeMsg}`);
-        updateSchedulerRun(cadenceType, 'AUTOPILOT_FALLBACK_NOTE', safeMsg, tenantId, isPeakSlot ? bdtSlotKey : undefined);
+        console.error(`[video-autopilot] ${tenantId} failed: ${safeMessage}`);
+        updateSchedulerRun('peak_hour_video', 'VIDEO_PRODUCTION_FAILED', safeMessage, tenantId, videoSlotKey);
       } finally {
         activePipelineTenants.delete(tenantId);
       }
