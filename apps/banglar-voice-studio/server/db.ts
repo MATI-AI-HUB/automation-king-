@@ -171,7 +171,7 @@ function markCloudWriteSuccess(): void {
  * works through Supabase's transaction pooler.
  */
 function pgSchema(): string {
-  const raw = (process.env.DB_SCHEMA ?? 'public').trim() || 'public';
+  const raw = 'public';
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(raw)) {
     throw new Error('DB_SCHEMA must be a lowercase SQL identifier (letters, digits, underscore).');
   }
