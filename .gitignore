@@ -29,3 +29,6 @@ mobile_monorepo/
 repo-audit.txt
 termux-recovery-toolkit.zip
 .vercel
+public/assets/aistudio/
+*Screenshot*.jpg
+*Screenshot*.png
