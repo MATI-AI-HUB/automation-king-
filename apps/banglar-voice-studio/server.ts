@@ -430,7 +430,7 @@ async function startServer() {
       articles: listPublicArticles(30, tenantId, 0, true),
       videos: await (async () => {
         const dbVideos = listYouTubeVideos(12, tenantId);
-        const channelVideos = await fetchChannelVideosFromYouTube(12, { tenantId });
+        const channelVideos = await fetchChannelVideosFromYouTube(12, tenantId);
         const seen = new Set(dbVideos.map((v) => v.youtubeVideoId));
         return [...dbVideos, ...channelVideos.filter((v) => !seen.has(v.youtubeVideoId))].slice(0, 12);
       })(),
