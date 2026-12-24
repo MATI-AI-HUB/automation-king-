@@ -4,6 +4,7 @@
   "buildCommand": "npm --prefix apps/banglar-voice-studio run build",
   "outputDirectory": "apps/banglar-voice-studio/dist",
   "rewrites": [
+    { "source": "/api/(.*)", "destination": "https://banglar-voice-api.onrender.com/api/$1" },
     {
       "source": "/(.*)",
       "destination": "/index.html"
