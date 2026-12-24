@@ -305,9 +305,15 @@ export function PortalView({
           </figure>
 
           <div className="font-bangla editorial-prose space-y-5 text-base leading-relaxed text-[var(--nyt-ink-primary)] sm:text-[17px]">
-            {permalinkArticle.bodyParagraphs.map((para, idx) => (
-              <p key={idx}>{para}</p>
-            ))}
+            {permalinkArticle.bodyParagraphs.length > 0 ? (
+              permalinkArticle.bodyParagraphs.map((para, idx) => (
+                <p key={idx}>{para}</p>
+              ))
+            ) : (
+              <p className="text-sm text-[var(--nyt-ink-secondary)]">
+                এই প্রতিবেদনের পূর্ণাঙ্গ বিবরণ এখনো প্রক্রিয়াধীন রয়েছে। মূল উৎস লিংকে গিয়ে বিস্তারিত পড়তে পারেন।
+              </p>
+            )}
           </div>
 
           <div className="border-t border-[var(--nyt-border)] pt-4 text-xs">

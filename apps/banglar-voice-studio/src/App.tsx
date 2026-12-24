@@ -12,6 +12,8 @@ import { PublicPortalExtras } from './components/PublicPortalExtras';
 
 const EditorialDeskShell = lazy(() => import('./components/EditorialDeskShell'));
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() || '').replace(/\/+$/, '');
+
 type ThemeMode = 'light' | 'dark';
 
 function isEditorialDeskRoute(): boolean {
@@ -65,7 +67,7 @@ export default function App() {
   useEffect(() => {
     if (isEditorialDesk) return;
     let active = true;
-    fetch('/api/public/feed')
+    fetch(`${API_BASE}/api/public/feed`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -85,7 +87,7 @@ export default function App() {
                 deck: it.deck || it.summary || it.excerpt_bn || bodyText.slice(0, 240),
                 summaryBn: it.summaryBn || it.summary || it.excerpt_bn || bodyText.slice(0, 240),
                 bodyBn: bodyText,
-                bodyParagraphs: Array.isArray(it.bodyParagraphs) ? it.bodyParagraphs : bodyText.split(/\\n{2,}|\\n/).map((p: string) => p.trim()).filter(Boolean),
+                bodyParagraphs: Array.isArray(it.bodyParagraphs) ? it.bodyParagraphs : bodyText.split(/\n+/).map((p: string) => p.trim()).filter(Boolean),
                 imageUrl: image.startsWith('https://') ? image : '',
                 imageAlt: it.image_alt || it.imageAlt || it.title || '',
                 publishedAt: it.publishedAt || it.date_published || it.published_at || '',
@@ -142,7 +144,7 @@ export default function App() {
       return;
     }
     let active = true;
-    fetch(`/api/public/articles/${encodeURIComponent(routeSlug)}`)
+    fetch(`${API_BASE}/api/public/articles/${encodeURIComponent(routeSlug)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.article) return;

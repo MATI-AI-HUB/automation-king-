@@ -28,6 +28,8 @@ interface PublicPortalExtrasProps {
   videos: YouTubeVideoRecord[];
   epaperEditions: EpaperEditionRecord[];
   onPlayArticle: (article: NewsArticle) => void;
+  audioPlaySignal?: number;
+  onVideoPlay?: () => void;
 }
 
 const FALLBACK_POSTERS = [
@@ -42,9 +44,12 @@ export function PublicPortalExtras({
   videos,
   epaperEditions,
   onPlayArticle,
+  audioPlaySignal = 0,
+  onVideoPlay,
 }: PublicPortalExtrasProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [unmaskedVideos, setUnmaskedVideos] = useState<Record<string, boolean>>({});
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
   const [selectedEditionId, setSelectedEditionId] = useState<string>('');
   const [epaperModalOpen, setEpaperModalOpen] = useState(false);
   const [epaperZoom, setEpaperZoom] = useState<100 | 125 | 150 | 200>(100);
@@ -74,8 +79,52 @@ export function PublicPortalExtras({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [epaperModalOpen]);
 
+  useEffect(() => {
+    if (audioPlaySignal > 0) {
+      setUnmaskedVideos({});
+    }
+  }, [audioPlaySignal]);
+
   const activeArticles = articles;
-  const activeVideos = videos.slice(0, 4);
+  const activeVideos = useMemo(() => {
+    return videos.slice(0, 4).map((raw) => {
+      const v = raw as YouTubeVideoRecord & {
+        title?: string;
+        description?: string;
+        publishedAt?: string;
+        thumbnailUrl?: string;
+        watchUrl?: string;
+      };
+      const titleBn = (v.titleBn || v.title || 'বাংলার ভয়েস ভিডিও প্রতিবেদন').trim();
+      const rawDate = v.publishedAtLabel || v.publishedAt || v.createdAtUtc || '';
+      let publishedAtLabel = rawDate;
+      if (rawDate && /^\d{4}-\d{2}-\d{2}T/.test(rawDate)) {
+        try {
+          publishedAtLabel = new Intl.DateTimeFormat('bn-BD', {
+            timeZone: 'Asia/Dhaka',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          }).format(new Date(rawDate));
+        } catch {
+          publishedAtLabel = rawDate.slice(0, 10);
+        }
+      }
+      const ytThumb = v.youtubeVideoId
+        ? `https://i.ytimg.com/vi/${encodeURIComponent(v.youtubeVideoId)}/hqdefault.jpg`
+        : '';
+      return {
+        ...v,
+        titleBn,
+        category: v.category || 'সংবাদ বুলেটিন',
+        durationLabel: v.durationLabel || 'ভিডিও',
+        screenLabelBn: v.screenLabelBn || 'যাচাইকৃত ইউটিউব',
+        taslCredit: v.taslCredit || 'বাংলার ভয়েস | YouTube চ্যানেল',
+        publishedAtLabel: publishedAtLabel || 'সর্বশেষ আপডেট',
+        thumbnailUrl: v.thumbnailUrl || ytThumb,
+      };
+    });
+  }, [videos]);
   const activeEditions = epaperEditions;
   const selectedEdition =
     activeEditions.find((e) => e.id === selectedEditionId) ?? activeEditions[0] ?? null;
@@ -249,9 +298,14 @@ export function PublicPortalExtras({
           <h2 className="font-bangla text-lg font-bold text-[var(--nyt-ink-primary)]">
             ভিডিও প্রতিবেদন · যাচাইকৃত ইউটিউব হাব
           </h2>
-          <span className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
-            বাধ্যতামূলক পর্দার লেবেল ও টিএএসএল স্বীকৃতিযুক্ত
-          </span>
+          <a
+            href="https://youtube.com/@banglarvoice-d6d6g"
+            target="_blank"
+            rel="noreferrer"
+            className="font-bangla text-xs font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
+          >
+            বাংলার ভয়েস ইউটিউব চ্যানেল ({videos.length}টি ভিডিও) ↗
+          </a>
         </div>
 
         {activeVideos.length === 0 ? (
@@ -263,7 +317,10 @@ export function PublicPortalExtras({
             {activeVideos.map((vid, idx) => {
             const isLoaded = Boolean(unmaskedVideos[vid.id]);
             const fallbackPoster = FALLBACK_POSTERS[idx % FALLBACK_POSTERS.length];
-                const posterSrc = (vid as any).thumbnailUrl || (vid.youtubeVideoId ? `https://ytimg.com{encodeURIComponent(vid.youtubeVideoId)}/hqdefault.jpg` : fallbackPoster);
+            const posterSrc =
+              !failedThumbs[vid.id] && vid.thumbnailUrl
+                ? vid.thumbnailUrl
+                : fallbackPoster;
             return (
               <article
                 key={vid.id}
@@ -287,13 +344,18 @@ export function PublicPortalExtras({
                             alt={vid.titleBn}
                             width={1280}
                             height={720}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
+                            }
                             className="nyt-photojournalism h-full w-full object-cover"
                           />
                           <button
                             type="button"
-                            onClick={() =>
-                              setUnmaskedVideos((prev) => ({ ...prev, [vid.id]: true }))
-                            }
+                            onClick={() => {
+                              onVideoPlay?.();
+                              setUnmaskedVideos({ [vid.id]: true });
+                            }}
                             className="absolute inset-0 flex items-center justify-center bg-black/35 transition-colors hover:bg-black/50"
                           >
                             <span className="inline-flex min-h-[40px] items-center gap-2 border border-white bg-[#121212]/90 px-3 py-1.5 text-xs font-semibold text-white">
