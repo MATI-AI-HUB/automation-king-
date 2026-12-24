@@ -291,7 +291,7 @@ export async function fetchChannelVideosFromYouTube(
       .map((item) => {
         const snippet = item.snippet ?? {};
         const youtubeVideoId = (snippet.resourceId?.videoId ?? "").trim();
-        if (!isValidYouTubeVideoId(youtubeVideoId)) return null;
+        if (!isValidYoutubeVideoId(youtubeVideoId)) return null;
         return {
           id: `yt-${youtubeVideoId}`,
           youtubeVideoId,
