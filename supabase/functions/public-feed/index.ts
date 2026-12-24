@@ -67,7 +67,7 @@ Deno.serve(async (request: Request) => {
   const items = rows.slice(0, limit).map((article) => {
     const body = paragraphs(article.body_paragraphs_json, article.content_bn ?? "");
     return {
-      id: article.id, url: `${SITE_ORIGIN}/news/${encodeURIComponent(article.slug ?? article.id)}`,
+      id: article.id, slug: article.slug ?? article.id, url: `${SITE_ORIGIN}/news/${encodeURIComponent(article.slug ?? article.id)}`,
       title: article.title_bn, summary: article.excerpt_bn ?? article.deck_bn ?? body[0] ?? "",
       content_text: body.join("\n\n").replace(/data:[^;]+;base64,[A-Za-z0-9+/=]+/gi, "[base64 payload removed]").slice(0, 12000),
       image: article.featured_image ?? article.thumbnail_url ?? null, image_alt: article.image_alt_bn ?? article.title_bn,

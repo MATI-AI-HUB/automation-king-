@@ -36,7 +36,7 @@ Deno.serve(async (request: Request) => {
   return respond({ article: {
     id: data.id, slug: data.slug, headline: data.title_bn, headlineBn: data.title_bn,
     title_en: data.title_en, deck: data.excerpt_bn ?? "", summaryBn: data.excerpt_bn ?? "",
-    bodyBn: data.content_bn ?? "", content_en: data.content_en, category: data.category,
+    bodyBn: data.content_bn ?? "", bodyParagraphs: (data.content_bn ?? "").split(/\\n{2,}|\\n/).map((part) => part.trim()).filter(Boolean), content_en: data.content_en, category: data.category,
     imageUrl: data.featured_image ?? data.thumbnail_url ?? "", imageAlt: data.image_alt_bn ?? data.title_bn,
     photoCredit: data.image_credit ?? null, publishedAt: data.published_at ?? data.created_at,
     sourceName: data.source_name ?? null, sourceUrl: data.source_url ?? null,

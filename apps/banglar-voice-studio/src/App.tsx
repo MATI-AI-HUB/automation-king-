@@ -71,23 +71,28 @@ export default function App() {
         const rawList = Array.isArray(data.articles) && data.articles.length > 0
           ? data.articles
           : Array.isArray(data.items) && data.items.length > 0
-          ? data.items.map((it: any) => ({
-              ...it,
-              headline: it.headline || it.title || it.headline_bn || 'বাংলার ভয়েস সংবাদ',
-              deck: it.deck || it.summary || it.content_text || '',
-              slug: it.slug || it.id,
-              headlineBn: it.headlineBn || it.title || '',
-              summaryBn: it.summaryBn || it.summary || it.content_text || '',
-              bodyBn: it.bodyBn || it.content_text || '',
-              imageUrl: (() => {
-                const raw = String(it.imageUrl || it.image || it.banner_image || '');
-                if (raw.startsWith('https://')) return raw;
-                if (raw.startsWith('/')) return raw.startsWith('/api/media/') ? '' : raw;
-                return '';
-              })(),
-              publishedAt: it.publishedAt || it.date_published || new Date().toISOString(),
-              category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
-            }))
+          ? data.items.map((it: any) => {
+              const bodyText = String(it.bodyBn || it.content_text || it.content || '');
+              const image = String(it.imageUrl || it.image || it.featured_image || it.thumbnail_url || '');
+              const articleSlug = String(it.slug || (typeof it.url === 'string' ? it.url.split('/news/').pop()?.split(/[?#]/)[0] : '') || it.id || '');
+              return {
+                ...it,
+                id: String(it.id || articleSlug),
+                slug: decodeURIComponent(articleSlug),
+                headline: it.headline || it.title || it.title_bn || it.headline_bn || 'বাংলার ভয়েস সংবাদ',
+                headlineBn: it.headlineBn || it.title_bn || it.title || '',
+                deck: it.deck || it.summary || it.excerpt_bn || bodyText.slice(0, 240),
+                summaryBn: it.summaryBn || it.summary || it.excerpt_bn || bodyText.slice(0, 240),
+                bodyBn: bodyText,
+                bodyParagraphs: Array.isArray(it.bodyParagraphs) ? it.bodyParagraphs : bodyText.split(/\\n{2,}|\\n/).map((p: string) => p.trim()).filter(Boolean),
+                imageUrl: image.startsWith('https://') ? image : '',
+                imageAlt: it.image_alt || it.imageAlt || it.title || '',
+                publishedAt: it.publishedAt || it.date_published || it.published_at || '',
+                category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
+                sourceName: Array.isArray(it.authors) ? it.authors[0]?.name || '' : (it.source_name || ''),
+                sourceUrl: it.source_url || '',
+              };
+            })
           : [];
         const seedIds = new Set([
           'dhaka-metro-corridor-2026',
