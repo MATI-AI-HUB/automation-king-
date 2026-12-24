@@ -88,6 +88,7 @@ export default function App() {
                 imageUrl: image.startsWith('https://') ? image : '',
                 imageAlt: it.image_alt || it.imageAlt || it.title || '',
                 publishedAt: it.publishedAt || it.date_published || it.published_at || '',
+                publishedLabel: it.publishedLabel || '',
                 category: it.category || (Array.isArray(it.tags) && it.tags[0]) || 'জাতীয়',
                 sourceName: Array.isArray(it.authors) ? it.authors[0]?.name || '' : (it.source_name || ''),
                 sourceUrl: it.source_url || '',

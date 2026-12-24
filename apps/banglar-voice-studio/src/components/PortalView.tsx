@@ -609,7 +609,7 @@ export function PortalView({
                         {item.category}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{item.publishedLabel.split('·')[1]?.trim() ?? item.publishedLabel}</span>
+                      <span>{(item.publishedLabel ?? '').split('·')[1]?.trim() ?? item.publishedLabel}</span>
                     </div>
 
                     <h3 className="font-editorial text-[15px] font-semibold leading-snug text-[var(--nyt-ink-primary)]">
