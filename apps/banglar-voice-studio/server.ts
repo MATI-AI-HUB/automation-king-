@@ -301,13 +301,13 @@ async function startServer() {
   const authLimiter = createAttemptLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
   const authKey = (req: Request) => `staff-auth:${req.ip ?? 'unknown'}`;
 
-  // Explicit CORS allowlist for split deployments (Vercel frontsite + custom domains + Capacitor APKs -> Render API).
+  // Explicit CORS allowlist for split deployments (Vercel frontsite + local dev -> Render API).
   // Never reflects arbitrary origins or uses wildcard '*'.
   const allowedOrigins = new Set<string>([
     'https://banglar-voice-studio.vercel.app',
-    'https://www.banglarvoice24news.com',
-    'https://banglarvoice24news.com',
-    'https://localhost',
+    'http://localhost',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
   ]);
   const rawAllowed = process.env.ALLOWED_ORIGINS?.trim();
   if (rawAllowed) {
@@ -319,8 +319,6 @@ async function startServer() {
   const appUrlOrigin = process.env.APP_URL?.trim().replace(/\/+$/, '');
   if (appUrlOrigin && appUrlOrigin !== '*') allowedOrigins.add(appUrlOrigin);
   if (process.env.NODE_ENV !== 'production') {
-    allowedOrigins.add('http://localhost:3000');
-    allowedOrigins.add('http://127.0.0.1:3000');
     allowedOrigins.add('http://localhost:5173');
     allowedOrigins.add('http://127.0.0.1:5173');
   }
@@ -427,20 +425,67 @@ async function startServer() {
     });
   });
 
-  app.get('/api/public/feed', async (req, res) => {
+  const lastYoutubeRefreshByTenant = new Map<string, number>();
+  const activeYoutubeRefreshTenants = new Set<string>();
+  const YOUTUBE_REFRESH_TTL_MS = 10 * 60 * 1000;
+
+  async function syncChannelVideosToStore(tenantId: string): Promise<{ fetched: number; synced: number }> {
+    const channelVideos = await fetchChannelVideosFromYouTube(12, tenantId);
+    let synced = 0;
+    for (let i = 0; i < channelVideos.length; i += 1) {
+      const v = channelVideos[i];
+      try {
+        upsertYouTubeVideo(
+          {
+            id: v.id || `yt-${v.youtubeVideoId}`,
+            youtubeVideoId: v.youtubeVideoId,
+            titleBn: v.title || 'বাংলার ভয়েস সংবাদ বুলেটিন',
+            category: 'বাংলাদেশ',
+            durationLabel: '০১:০০',
+            screenLabelBn: 'প্রতীকী ছবি',
+            taslCredit: 'বাংলার ভয়েস ইউটিউব চ্যানেল',
+            publishedAtLabel: v.publishedAt || new Date().toISOString(),
+            sortOrder: i,
+            isFeatured: i === 0,
+          },
+          tenantId,
+        );
+        synced += 1;
+      } catch {
+        // Skip invalid or duplicate channel entries cleanly
+      }
+    }
+    return { fetched: channelVideos.length, synced };
+  }
+
+  function triggerBackgroundYoutubeRefresh(tenantId: string): void {
+    const now = Date.now();
+    const lastRun = lastYoutubeRefreshByTenant.get(tenantId) ?? 0;
+    if (activeYoutubeRefreshTenants.has(tenantId) || now - lastRun < YOUTUBE_REFRESH_TTL_MS) {
+      return;
+    }
+    activeYoutubeRefreshTenants.add(tenantId);
+    lastYoutubeRefreshByTenant.set(tenantId, now);
+    void syncChannelVideosToStore(tenantId)
+      .catch(() => {
+        // Non-fatal: DB cache continues serving instant responses
+      })
+      .finally(() => {
+        activeYoutubeRefreshTenants.delete(tenantId);
+      });
+  }
+
+  app.get('/api/public/feed', (req, res) => {
     const tenantId = getRequestTenantId(req);
     const switches = getKillSwitchMap(tenantId);
     const bridge = getCloudBridgeStatus();
+    // Never block public feed responses on external network calls (prevents HTTP 522 timeouts).
+    triggerBackgroundYoutubeRefresh(tenantId);
     res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
     res.json({
       tenantId,
       articles: listPublicArticles(30, tenantId, 0, true),
-      videos: await (async () => {
-        const dbVideos = listYouTubeVideos(12, tenantId);
-        const channelVideos = await fetchChannelVideosFromYouTube(12, tenantId);
-        const seen = new Set(dbVideos.map((v) => v.youtubeVideoId));
-        return [...dbVideos, ...channelVideos.filter((v) => !seen.has(v.youtubeVideoId))].slice(0, 12);
-      })(),
+      videos: listYouTubeVideos(12, tenantId),
       epaperEditions: listEpaperEditions(6, tenantId),
       killSwitches: {
         tv_breaking_banner_override: switches.tv_breaking_banner_override,
@@ -462,32 +507,9 @@ async function startServer() {
     }
     const tenantId = getRequestTenantId(req);
     try {
-      const channelVideos = await fetchChannelVideosFromYouTube(12, tenantId);
-      let synced = 0;
-      for (let i = 0; i < channelVideos.length; i += 1) {
-        const v = channelVideos[i];
-        try {
-          upsertYouTubeVideo(
-            {
-              id: v.id || `yt-${v.youtubeVideoId}`,
-              youtubeVideoId: v.youtubeVideoId,
-              titleBn: v.title || 'বাংলার ভয়েস সংবাদ বুলেটিন',
-              category: 'বাংলাদেশ',
-              durationLabel: '০১:০০',
-              screenLabelBn: null,
-              taslCredit: 'বাংলার ভয়েস ইউটিউব চ্যানেল',
-              publishedAtLabel: v.publishedAt || new Date().toISOString(),
-              sortOrder: i,
-              isFeatured: i === 0,
-            },
-            tenantId,
-          );
-          synced += 1;
-        } catch {
-          // Skip invalid or duplicate channel entries cleanly
-        }
-      }
-      return res.json({ ok: true, fetched: channelVideos.length, synced });
+      const result = await syncChannelVideosToStore(tenantId);
+      lastYoutubeRefreshByTenant.set(tenantId, Date.now());
+      return res.json({ ok: true, ...result });
     } catch {
       return res.status(502).json({ error: 'Failed to sync YouTube channel videos.' });
     }

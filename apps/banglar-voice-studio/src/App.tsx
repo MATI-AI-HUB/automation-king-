@@ -111,7 +111,7 @@ export default function App() {
           .map((a: any) => ({
             ...a,
             imageUrl:
-              typeof a.imageUrl === 'string' && /banglarvoice24news\.com\/api\/brand-card/i.test(a.imageUrl)
+              typeof a.imageUrl === 'string' && /\/api\/brand-card(?:\?|$|\/)/i.test(a.imageUrl)
                 ? ''
                 : a.imageUrl,
           }));

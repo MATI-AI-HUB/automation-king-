@@ -1861,7 +1861,7 @@ export function listPublicArticles(
   const cleanPublicImage = (rawUrl: string): string => {
     const trimmed = String(rawUrl || '').trim();
     if (!trimmed) return '';
-    if (/banglarvoice24news\.com\/api\/brand-card/i.test(trimmed)) return '';
+    if (/\/api\/brand-card(?:\?|$|\/)/i.test(trimmed)) return '';
     return trimmed;
   };
   const stripCreditLeak = (text: string): string =>
@@ -3031,7 +3031,7 @@ export async function bootstrapDatabaseBridge(
           '',
       ).trim();
       const safeImageUrl =
-        rawImageCandidate && !/banglarvoice24news\.com\/api\/brand-card/i.test(rawImageCandidate)
+        rawImageCandidate && !/\/api\/brand-card(?:\?|$|\/)/i.test(rawImageCandidate)
           ? rawImageCandidate
           : '';
       hydrateArticleStmt.run(

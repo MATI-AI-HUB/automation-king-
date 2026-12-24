@@ -68,7 +68,7 @@ function stripRawCreditLeak(text: string): string {
 function isBrokenImageUrl(url: string): boolean {
   const trimmed = String(url || '').trim();
   if (!trimmed) return true;
-  if (/banglarvoice24news\.com\/api\/brand-card/i.test(trimmed)) return true;
+  if (/\/api\/brand-card(?:\?|$|\/)/i.test(trimmed)) return true;
   return false;
 }
 
