@@ -138,13 +138,24 @@ export async function uploadBroadcastMp4ToYouTube(
       throw new Error('Rendered MP4 buffer too small to be valid broadcast video.');
     }
 
+    const siteDomain = (() => {
+      const raw = deps.env?.APP_URL?.trim() ?? process.env.APP_URL?.trim();
+      if (raw) {
+        try {
+          const host = new URL(raw).host;
+          if (host && !host.includes('localhost')) return host;
+        } catch { /* ignore invalid APP_URL */ }
+      }
+      return 'banglar-voice-studio.vercel.app';
+    })();
+
     const fullDescription = [
       params.descriptionBn,
       '',
       `প্রতিবেদন লিংক: ${params.articleUrl}`,
       `পর্দার লেবেল: ${params.screenLabelBn}`,
       `তথ্য ও চিত্র স্বীকৃতি (TASL): ${params.taslCredit}`,
-      'বাংলার ভয়েস (Banglar Voice 24News) · localhost',
+      `বাংলার ভয়েস (Banglar Voice 24News) · ${siteDomain}`,
     ]
       .join('\n')
       .slice(0, 4800);

@@ -315,7 +315,7 @@ async function tryWikimediaCommons(
   if (!isAllowedRemoteUrl(endpoint)) return null;
 
   const res = await fetch(endpoint, {
-    headers: { 'User-Agent': 'BanglarVoiceBroadcastSystem/1.0 (info@localhost)' },
+    headers: { 'User-Agent': 'BanglarVoiceBroadcastSystem/1.0 (https://banglar-voice-studio.vercel.app; contact@banglar-voice-studio.vercel.app)' },
     signal: AbortSignal.timeout(7000),
   });
   if (!res.ok) return null;
@@ -766,7 +766,7 @@ async function tryOpenverseImages(
   if (!isAllowedRemoteUrl(endpoint)) return null;
 
   const res = await fetch(endpoint, {
-    headers: { 'User-Agent': 'BanglarVoiceBroadcastSystem/1.0 (info@localhost)' },
+    headers: { 'User-Agent': 'BanglarVoiceBroadcastSystem/1.0 (https://banglar-voice-studio.vercel.app; contact@banglar-voice-studio.vercel.app)' },
     signal: AbortSignal.timeout(7000),
   });
   if (!res.ok) return null;

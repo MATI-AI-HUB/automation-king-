@@ -190,12 +190,18 @@ export function PortalView({
     setTimeout(() => setCopiedSlug(null), 2500);
   };
 
-  const leadArticle = combinedArticles[0];
-  const breakingArticle = combinedArticles.find((a) => a.isBreaking) ?? leadArticle;
-  const briefingRail = combinedArticles.slice(1, 5);
+  const leadArticle =
+    combinedArticles.find((a) => Array.isArray(a.bodyParagraphs) && a.bodyParagraphs.length > 0) ??
+    combinedArticles[0];
+  const remainingArticles = combinedArticles.filter((a) => a.id !== leadArticle?.id);
+  const breakingArticle =
+    remainingArticles.find((a) => a.isBreaking && a.bodyParagraphs.length > 0) ??
+    combinedArticles.find((a) => a.isBreaking) ??
+    leadArticle;
+  const briefingRail = remainingArticles.slice(0, 4);
   const filteredArchive =
     selectedCategory === 'সব'
-      ? combinedArticles.slice(1)
+      ? remainingArticles
       : combinedArticles.filter((a) => a.category === selectedCategory);
 
   const isMobilePreview = viewportMode === 'mobile';
@@ -827,9 +833,15 @@ export function PortalView({
             </figure>
 
             <div className="font-bangla editorial-prose mt-6 space-y-4 text-[16px] text-[var(--nyt-ink-primary)]">
-              {readingArticle.bodyParagraphs.map((para, index) => (
-                <p key={index}>{para}</p>
-              ))}
+              {readingArticle.bodyParagraphs.length > 0 ? (
+                readingArticle.bodyParagraphs.map((para, index) => (
+                  <p key={index}>{para}</p>
+                ))
+              ) : (
+                <p className="text-sm text-[var(--nyt-ink-secondary)]">
+                  এই প্রতিবেদনের পূর্ণাঙ্গ বিবরণ এখনো প্রক্রিয়াধীন রয়েছে। মূল উৎস লিংকে গিয়ে বিস্তারিত পড়তে পারেন।
+                </p>
+              )}
             </div>
 
             <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--nyt-border)] pt-4 text-xs">

@@ -50,6 +50,7 @@ export default function App() {
 
   const [activeAudioArticle, setActiveAudioArticle] = useState<NewsArticle | null>(null);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [audioPlaySignal, setAudioPlaySignal] = useState(0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -175,6 +176,14 @@ export default function App() {
   const handlePlayArticle = useCallback((article: NewsArticle) => {
     setActiveAudioArticle(article);
     setIsAudioPlaying(true);
+    setAudioPlaySignal((n) => n + 1);
+  }, []);
+
+  const handleVideoPlay = useCallback(() => {
+    setIsAudioPlaying(false);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
   }, []);
 
   const handleNextAudio = useCallback(() => {
@@ -374,6 +383,8 @@ export default function App() {
           videos={videos}
           epaperEditions={epaperEditions}
           onPlayArticle={handlePlayArticle}
+          audioPlaySignal={audioPlaySignal}
+          onVideoPlay={handleVideoPlay}
         />
       </main>
 
@@ -407,7 +418,13 @@ export default function App() {
       <AudioMiniPlayer
         article={activeAudioArticle}
         isPlaying={isAudioPlaying}
-        onTogglePlay={() => setIsAudioPlaying((prev) => !prev)}
+        onTogglePlay={() =>
+          setIsAudioPlaying((prev) => {
+            const next = !prev;
+            if (next) setAudioPlaySignal((n) => n + 1);
+            return next;
+          })
+        }
         onNext={handleNextAudio}
         onClose={() => {
           setIsAudioPlaying(false);

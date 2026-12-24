@@ -594,7 +594,7 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
       const rows = (await res.json()) as T[];
       if (rows.length === 0 && table === "articles" && safeTenantId === DEFAULT_DB_TENANT_ID) {
         const fbRes = await fetch(
-          `${baseUrl}/rest/v1/articles?select=*&limit=${limit}`,
+          `${baseUrl}/rest/v1/articles?select=*&order=published_at.desc.nullslast,created_at.desc&limit=${limit}`,
           {
             headers: {
               apikey: serviceKey,
