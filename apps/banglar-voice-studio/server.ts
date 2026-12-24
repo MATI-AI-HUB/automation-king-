@@ -62,6 +62,7 @@ import {
   updateSchedulerRun,
   upsertNewsletterSubscriber,
   upsertSemanticEntity,
+  upsertYouTubeVideo,
 } from './server/memory.ts';
 import { computeWordBudget, normalizeBanglaBroadcastScript } from './server/normalizer.ts';
 import { runAutonomousNewsPipeline } from './server/pipeline.ts';
@@ -300,9 +301,14 @@ async function startServer() {
   const authLimiter = createAttemptLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
   const authKey = (req: Request) => `staff-auth:${req.ip ?? 'unknown'}`;
 
-  // Explicit CORS allowlist for split deployments (Vercel frontsite + Capacitor APKs -> Render API).
-  // Never reflects arbitrary origins or combines '*' with credentials.
-  const allowedOrigins = new Set<string>();
+  // Explicit CORS allowlist for split deployments (Vercel frontsite + custom domains + Capacitor APKs -> Render API).
+  // Never reflects arbitrary origins or uses wildcard '*'.
+  const allowedOrigins = new Set<string>([
+    'https://banglar-voice-studio.vercel.app',
+    'https://www.banglarvoice24news.com',
+    'https://banglarvoice24news.com',
+    'https://localhost',
+  ]);
   const rawAllowed = process.env.ALLOWED_ORIGINS?.trim();
   if (rawAllowed) {
     for (const item of rawAllowed.split(',')) {
@@ -311,7 +317,7 @@ async function startServer() {
     }
   }
   const appUrlOrigin = process.env.APP_URL?.trim().replace(/\/+$/, '');
-  if (appUrlOrigin) allowedOrigins.add(appUrlOrigin);
+  if (appUrlOrigin && appUrlOrigin !== '*') allowedOrigins.add(appUrlOrigin);
   if (process.env.NODE_ENV !== 'production') {
     allowedOrigins.add('http://localhost:3000');
     allowedOrigins.add('http://127.0.0.1:3000');
@@ -321,15 +327,15 @@ async function startServer() {
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin?.trim().replace(/\/+$/, '');
-    if (req.path.startsWith("/api/public/")) {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-  } else if (origin && allowedOrigins.has(origin)) {
+    if (origin && allowedOrigins.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      if (!req.path.startsWith('/api/public/')) {
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+      }
       res.setHeader(
         'Access-Control-Allow-Methods',
-        'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+        req.path.startsWith('/api/public/') ? 'GET,OPTIONS' : 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
       );
       res.setHeader(
         'Access-Control-Allow-Headers',
@@ -425,6 +431,7 @@ async function startServer() {
     const tenantId = getRequestTenantId(req);
     const switches = getKillSwitchMap(tenantId);
     const bridge = getCloudBridgeStatus();
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
     res.json({
       tenantId,
       articles: listPublicArticles(30, tenantId, 0, true),
@@ -441,6 +448,49 @@ async function startServer() {
       },
       dbBackend: bridge.mode,
     });
+  });
+
+  // Secured scheduled YouTube channel sync hook (called by GitHub Actions watchdog)
+  app.post('/api/cron/youtube-sync', async (req, res) => {
+    const cronSecret = process.env.CRON_SECRET?.trim();
+    if (!cronSecret) {
+      return res.status(503).json({ error: 'CRON_SECRET not configured on server.' });
+    }
+    const provided = String(req.headers['x-cron-secret'] ?? '').trim();
+    if (!provided || !timingSafeTokenEqual(provided, cronSecret)) {
+      return res.status(401).json({ error: 'Unauthorized cron trigger.' });
+    }
+    const tenantId = getRequestTenantId(req);
+    try {
+      const channelVideos = await fetchChannelVideosFromYouTube(12, tenantId);
+      let synced = 0;
+      for (let i = 0; i < channelVideos.length; i += 1) {
+        const v = channelVideos[i];
+        try {
+          upsertYouTubeVideo(
+            {
+              id: v.id || `yt-${v.youtubeVideoId}`,
+              youtubeVideoId: v.youtubeVideoId,
+              titleBn: v.title || 'বাংলার ভয়েস সংবাদ বুলেটিন',
+              category: 'বাংলাদেশ',
+              durationLabel: '০১:০০',
+              screenLabelBn: null,
+              taslCredit: 'বাংলার ভয়েস ইউটিউব চ্যানেল',
+              publishedAtLabel: v.publishedAt || new Date().toISOString(),
+              sortOrder: i,
+              isFeatured: i === 0,
+            },
+            tenantId,
+          );
+          synced += 1;
+        } catch {
+          // Skip invalid or duplicate channel entries cleanly
+        }
+      }
+      return res.json({ ok: true, fetched: channelVideos.length, synced });
+    } catch {
+      return res.status(502).json({ error: 'Failed to sync YouTube channel videos.' });
+    }
   });
 
   const getPublicOrigin = () => {
@@ -1111,23 +1161,49 @@ async function startServer() {
         let buffer: Buffer;
 
         if (sampleName && /^[a-zA-Z0-9_.-]+$/.test(sampleName)) {
+          const ext = path.extname(sampleName).toLowerCase();
+          if (!['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+            return res.status(400).json({ error: 'Only JPEG, PNG, or WebP media assets are allowed.' });
+          }
           const candidatePath = path.join(MEDIA_DIR, path.basename(sampleName));
           if (!fs.existsSync(candidatePath)) {
             return res.status(404).json({ error: 'Sample media asset not found.' });
           }
           buffer = fs.readFileSync(candidatePath);
         } else if (imageBase64) {
-          const cleanB64 = imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
+          const mimeMatch = imageBase64.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,/i);
+          if (imageBase64.startsWith('data:') && !mimeMatch) {
+            return res.status(400).json({ error: 'Unsupported media MIME type. Use JPEG, PNG, or WebP.' });
+          }
+          const cleanB64 = imageBase64.replace(/^data:image\/(?:jpeg|jpg|png|webp);base64,/i, '');
+          if (cleanB64.length > 11_000_000) {
+            return res.status(413).json({ error: 'Uploaded image exceeds 8 MB limit.' });
+          }
           buffer = Buffer.from(cleanB64, 'base64');
         } else {
           return res.status(400).json({ error: 'Provide imageBase64 or sampleAsset for EXIF/C2PA inspection.' });
         }
 
+        const isJpeg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+        const isPng =
+          buffer.length >= 8 &&
+          buffer[0] === 0x89 &&
+          buffer[1] === 0x50 &&
+          buffer[2] === 0x4e &&
+          buffer[3] === 0x47;
+        const isWebp =
+          buffer.length >= 12 &&
+          buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+        if (buffer.length > 8 * 1024 * 1024 || (!isJpeg && !isPng && !isWebp)) {
+          return res.status(400).json({ error: 'Invalid image file signature or size (max 8 MB JPEG/PNG/WebP).' });
+        }
+
         const inspection = await inspectReporterMediaBuffer(buffer, 'reporter');
         return res.json(inspection);
-      } catch (err) {
+      } catch {
         return res.status(422).json({
-          error: err instanceof Error ? err.message : 'Failed to inspect media EXIF/C2PA metadata',
+          error: 'Failed to inspect media EXIF/C2PA metadata.',
         });
       }
     },
@@ -1937,6 +2013,15 @@ async function startServer() {
       }
     }
   }, 60_000);
+
+  // Global error handler: never leak stack traces or internal environment details
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const msg = err instanceof Error ? err.message : 'Internal server error';
+    console.error(`[server-error] ${msg.slice(0, 240)}`);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'An unexpected server error occurred.' });
+    }
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(

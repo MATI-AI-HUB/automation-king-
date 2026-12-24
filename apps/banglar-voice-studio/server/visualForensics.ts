@@ -15,6 +15,9 @@ import type { VisualType } from './types.ts';
 const ALLOWED_MEDIA_HOSTS = new Set([
   'commons.wikimedia.org',
   'upload.wikimedia.org',
+  'thumb.wikimedia.org',
+  'en.wikipedia.org',
+  'bn.wikipedia.org',
   'archive.org',
   'www.loc.gov',
   'tile.loc.gov',
@@ -93,13 +96,19 @@ function isAllowedRemoteUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (
       host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
       host.startsWith('127.') ||
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
-      host === '169.254.169.254'
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:')
     ) {
       return false;
     }

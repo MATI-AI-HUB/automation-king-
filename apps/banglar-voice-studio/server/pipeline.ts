@@ -287,7 +287,7 @@ Verified Source Count: ${verifiedSources.length}`,
       task: 'json',
       jsonSchema: EDITORIAL_SCHEMA,
       tenantId: safeTenantId,
-      systemInstruction: `You are repairing a Bangladeshi newsroom draft that failed deterministic checks. Correct only these failed checks: ${failedChecks.join(', ')}. Use only facts directly supported by the verified grounded brief and approved wire citations below. Never invent or pad facts to meet length. The body must be 180-550 Bangla words; target 220-450 only when the verified facts support that length. Keep URLs out of all prose. Set verification_status to VERIFIED only when every material claim is supported by the supplied evidence; otherwise keep FLAGGED_FOR_HUMAN_REVIEW. Return the complete required JSON object matching the supplied schema.`,
+      systemInstruction: `You are repairing a Bangladeshi newsroom draft that failed deterministic checks. Correct only these failed checks: ${failedChecks.join(', ')}. Use only facts directly supported by the verified grounded brief and approved wire citations below. Never invent or pad facts to meet length. The body must be 180-250 Bangla words (strictly Bangla prose with no raw URLs or Image credit notes), and the headline must be written in Bangla. Keep URLs out of all prose. Set verification_status to VERIFIED only when every material claim is supported by the supplied evidence; otherwise keep FLAGGED_FOR_HUMAN_REVIEW. Return the complete required JSON object matching the supplied schema.`,
       prompt: `Failed check IDs: ${failedChecks.join(', ')}
 Repair attempt: ${attempt} of 2
 Topic: ${params.topicQuery}

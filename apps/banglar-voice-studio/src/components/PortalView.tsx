@@ -31,6 +31,91 @@ interface PortalViewProps {
   onOpenInStudio: (article: NewsArticle) => void;
 }
 
+const BENGALI_CHAR_RE = /[\u0980-\u09FF]/;
+const CATEGORY_LABEL_BN: Record<string, string> = {
+  national: 'জাতীয়',
+  bangladesh: 'বাংলাদেশ',
+  international: 'আন্তর্জাতিক',
+  world: 'বিশ্ব',
+  tech: 'প্রযুক্তি',
+  technology: 'প্রযুক্তি',
+  economy: 'অর্থনীতি',
+  business: 'বাণিজ্য',
+  climate: 'জলবায়ু',
+  politics: 'রাজনীতি',
+  sports: 'খেলাধুলা',
+  sport: 'খেলাধুলা',
+  science: 'বিজ্ঞান',
+  health: 'স্বাস্থ্য',
+  entertainment: 'বিনোদন',
+  opinion: 'মতামত',
+};
+
+function formatCategoryBn(rawCategory: string): string {
+  const cleaned = String(rawCategory || '').trim();
+  if (!cleaned) return 'বাংলাদেশ';
+  if (BENGALI_CHAR_RE.test(cleaned)) return cleaned;
+  return CATEGORY_LABEL_BN[cleaned.toLowerCase()] ?? 'বিশ্ব';
+}
+
+function stripRawCreditLeak(text: string): string {
+  return String(text || '')
+    .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function isBrokenImageUrl(url: string): boolean {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return true;
+  if (/banglarvoice24news\.com\/api\/brand-card/i.test(trimmed)) return true;
+  return false;
+}
+
+function EditorialFallbackCard({
+  category,
+  headline,
+  sourceName,
+  compact = false,
+}: {
+  category: string;
+  headline: string;
+  sourceName: string;
+  compact?: boolean;
+}) {
+  if (compact) {
+    return (
+      <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-[#0A1628] via-[#10203A] to-[#08111F] p-2">
+        <span className="h-0.5 w-6 bg-[#D4AF37]" aria-hidden="true" />
+        <span className="font-bangla text-[11px] font-semibold leading-tight text-slate-100">
+          {category}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-[#0A1628] via-[#10203A] to-[#08111F] p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-2 border-b border-white/15 pb-2">
+        <span className="font-bangla text-[11px] font-bold tracking-wide text-[#D4AF37]">
+          {category}
+        </span>
+        <span className="font-bangla text-[10px] font-medium text-slate-300">
+          বাংলার ভয়েস ডেস্ক
+        </span>
+      </div>
+      <p className="font-editorial line-clamp-3 text-sm font-bold leading-snug text-white sm:text-base">
+        {headline}
+      </p>
+      <div className="flex items-center justify-between border-t border-white/10 pt-2">
+        <span className="font-bangla truncate text-[10px] text-slate-300">
+          সূত্র: {sourceName || 'বাংলার ভয়েস'}
+        </span>
+        <span className="h-0.5 w-8 shrink-0 bg-[#D4AF37]" aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
+
 function packageToPortalArticle(pkg: BroadcastPackageRecord): NewsArticle {
   const bodyParas = pkg.contract.editorial_article.rewritten_body_bn
     .split(/\n+/)
@@ -125,7 +210,19 @@ export function PortalView({
     const liveArticles = livePackages.map(packageToPortalArticle);
     const baseArticles = publicArticles ?? [];
     const seen = new Set(liveArticles.map((a) => a.id));
-    return [...liveArticles, ...baseArticles.filter((a) => !seen.has(a.id))];
+    const merged = [...liveArticles, ...baseArticles.filter((a) => !seen.has(a.id))];
+    return merged
+      .filter((a) => BENGALI_CHAR_RE.test(String(a.headline || '')))
+      .map((a) => ({
+        ...a,
+        category: formatCategoryBn(a.category),
+        headline: stripRawCreditLeak(a.headline),
+        deck: stripRawCreditLeak(a.deck),
+        bodyParagraphs: Array.isArray(a.bodyParagraphs)
+          ? a.bodyParagraphs.map(stripRawCreditLeak).filter(Boolean)
+          : [],
+        imageUrl: isBrokenImageUrl(a.imageUrl) ? '' : a.imageUrl,
+      }));
   }, [livePackages, publicArticles]);
 
   const permalinkArticle = useMemo(() => {
@@ -285,14 +382,23 @@ export function PortalView({
 
           <figure>
             <div className="aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-              <img
-                src={permalinkArticle.imageUrl}
-                alt={permalinkArticle.imageAlt}
-                width={permalinkArticle.imageWidth}
-                height={permalinkArticle.imageHeight}
-                referrerPolicy="no-referrer"
-                className="nyt-photojournalism h-full w-full object-cover"
-              />
+              {permalinkArticle.imageUrl && !failedImages[permalinkArticle.id] ? (
+                <img
+                  src={permalinkArticle.imageUrl}
+                  alt={permalinkArticle.imageAlt}
+                  width={permalinkArticle.imageWidth}
+                  height={permalinkArticle.imageHeight}
+                  referrerPolicy="no-referrer"
+                  onError={() => markImageFailed(permalinkArticle.id)}
+                  className="nyt-photojournalism h-full w-full object-cover"
+                />
+              ) : (
+                <EditorialFallbackCard
+                  category={permalinkArticle.category}
+                  headline={permalinkArticle.headline}
+                  sourceName={permalinkArticle.sourceName}
+                />
+              )}
             </div>
             <figcaption className="mt-2 space-y-1">
               <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
@@ -480,7 +586,7 @@ export function PortalView({
           >
             <figure className="w-full">
               <div className="relative aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-                {!failedImages[leadArticle.id] ? (
+                {leadArticle.imageUrl && !failedImages[leadArticle.id] ? (
                   <img
                     src={leadArticle.imageUrl}
                     alt={leadArticle.imageAlt}
@@ -491,14 +597,11 @@ export function PortalView({
                     className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 hover:scale-[1.02]"
                   />
                 ) : (
-                  <div className="studio-ambient-glow studio-micro-grid flex h-full w-full flex-col justify-end p-6">
-                    <span className="font-bangla text-xs text-white">
-                      {leadArticle.category}
-                    </span>
-                    <p className="font-editorial mt-2 text-lg text-white">
-                      {leadArticle.headline}
-                    </p>
-                  </div>
+                  <EditorialFallbackCard
+                    category={leadArticle.category}
+                    headline={leadArticle.headline}
+                    sourceName={leadArticle.sourceName}
+                  />
                 )}
               </div>
               <figcaption className="mt-2 space-y-1">
@@ -595,7 +698,7 @@ export function PortalView({
                       aria-label={item.headline}
                       className="block aspect-[3/2] w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] text-left"
                     >
-                      {!failedImages[item.id] ? (
+                      {item.imageUrl && !failedImages[item.id] ? (
                         <img
                           src={item.imageUrl}
                           alt={item.imageAlt}
@@ -606,11 +709,12 @@ export function PortalView({
                           className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
                       ) : (
-                        <div className="studio-ambient-glow flex h-full w-full items-center justify-center p-2">
-                          <span className="font-bangla text-xs text-white">
-                            {item.category}
-                          </span>
-                        </div>
+                        <EditorialFallbackCard
+                          category={item.category}
+                          headline={item.headline}
+                          sourceName={item.sourceName}
+                          compact
+                        />
                       )}
                     </button>
                   </figure>
@@ -709,7 +813,7 @@ export function PortalView({
                       aria-label={article.headline}
                       className="relative block aspect-[3/2] w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)] text-left"
                     >
-                      {!failedImages[article.id] ? (
+                      {article.imageUrl && !failedImages[article.id] ? (
                         <img
                           src={article.imageUrl}
                           alt={article.imageAlt}
@@ -720,11 +824,11 @@ export function PortalView({
                           className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                         />
                       ) : (
-                        <div className="studio-ambient-glow flex h-full w-full items-center justify-center p-4">
-                          <span className="font-bangla text-xs text-white">
-                            {article.category}
-                          </span>
-                        </div>
+                        <EditorialFallbackCard
+                          category={article.category}
+                          headline={article.headline}
+                          sourceName={article.sourceName}
+                        />
                       )}
                     </button>
                     <figcaption className="mt-2 px-4">
@@ -819,14 +923,23 @@ export function PortalView({
 
             <figure className="mt-6 w-full">
               <div className="aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-                <img
-                  src={readingArticle.imageUrl}
-                  alt={readingArticle.imageAlt}
-                  width={readingArticle.imageWidth}
-                  height={readingArticle.imageHeight}
-                  referrerPolicy="no-referrer"
-                  className="nyt-photojournalism h-full w-full object-cover"
-                />
+                {readingArticle.imageUrl && !failedImages[readingArticle.id] ? (
+                  <img
+                    src={readingArticle.imageUrl}
+                    alt={readingArticle.imageAlt}
+                    width={readingArticle.imageWidth}
+                    height={readingArticle.imageHeight}
+                    referrerPolicy="no-referrer"
+                    onError={() => markImageFailed(readingArticle.id)}
+                    className="nyt-photojournalism h-full w-full object-cover"
+                  />
+                ) : (
+                  <EditorialFallbackCard
+                    category={readingArticle.category}
+                    headline={readingArticle.headline}
+                    sourceName={readingArticle.sourceName}
+                  />
+                )}
               </div>
               <figcaption className="mt-2 space-y-1">
                 <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">

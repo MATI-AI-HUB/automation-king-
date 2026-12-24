@@ -19,10 +19,12 @@ export interface QcGateReport {
 
 const RAW_URL_REGEX = /(https?:\/\/\S+|www\.\S+)/i;
 const PERSONAL_EMAIL_REGEX = /@gmail\.com/i;
+const RAW_IMAGE_CREDIT_REGEX = /\(\s*image\s+credit\s*:/i;
+const BENGALI_CHAR_REGEX = /[\u0980-\u09FF]/;
 const LEFTOVER_DIGIT_OR_SYMBOL_REGEX = /[0-9০-৯%$৳?!]/;
 const BDT_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+06:00$/;
 const ARTICLE_MIN_WORDS = 180;
-const ARTICLE_MAX_WORDS = 550;
+const ARTICLE_MAX_WORDS = 250;
 
 function countBanglaTextWords(text: string): number {
   return text.trim().split(/\s+/u).filter((token) => token.length > 0).length;
@@ -44,8 +46,11 @@ export function getEditorialRepairCheckIds(params: {
     RAW_URL_REGEX.test(body) ||
     RAW_URL_REGEX.test(normalizedScript) ||
     PERSONAL_EMAIL_REGEX.test(body) ||
-    PERSONAL_EMAIL_REGEX.test(normalizedScript);
+    PERSONAL_EMAIL_REGEX.test(normalizedScript) ||
+    RAW_IMAGE_CREDIT_REGEX.test(body) ||
+    RAW_IMAGE_CREDIT_REGEX.test(headline);
   if (hasRawUrlOrGmail) checks.push('clean_prose_no_urls');
+  if (!BENGALI_CHAR_REGEX.test(headline)) checks.push('bangla_headline_required');
   if (articleWordCount < ARTICLE_MIN_WORDS || articleWordCount > ARTICLE_MAX_WORDS) {
     checks.push('autopilot_article_depth');
   }
@@ -87,13 +92,25 @@ export function evaluateBroadcastQcGate(contract: StrictNewsContract): QcGateRep
     RAW_URL_REGEX.test(body) ||
     RAW_URL_REGEX.test(script) ||
     PERSONAL_EMAIL_REGEX.test(body) ||
-    PERSONAL_EMAIL_REGEX.test(script);
+    PERSONAL_EMAIL_REGEX.test(script) ||
+    RAW_IMAGE_CREDIT_REGEX.test(body) ||
+    RAW_IMAGE_CREDIT_REGEX.test(headline);
   checks.push({
     id: 'clean_prose_no_urls',
-    label: 'Zero Raw URLs or Personal Email Leaks in Prose/Script',
+    label: 'Zero Raw URLs, Image Credits, or Personal Email Leaks',
     passed: !hasRawUrlOrGmail,
     severity: 'blocking',
-    detail: hasRawUrlOrGmail ? 'Found raw URL or @gmail in editorial text' : 'Clean editorial prose',
+    detail: hasRawUrlOrGmail ? 'Found raw URL, Image credit leak, or @gmail in editorial text' : 'Clean editorial prose',
+  });
+
+  // 2b. Bangla Headline Discipline (Block untranslated English-only headlines)
+  const hasBanglaHeadline = BENGALI_CHAR_REGEX.test(headline);
+  checks.push({
+    id: 'bangla_headline_required',
+    label: 'Bangla Headline Required (No Untranslated English)',
+    passed: hasBanglaHeadline,
+    severity: 'blocking',
+    detail: hasBanglaHeadline ? 'Contains Bangla script' : 'Untranslated English-only headline blocked',
   });
 
   // 3. Strict BDT (+06:00) Publish Slot Format
@@ -106,13 +123,13 @@ export function evaluateBroadcastQcGate(contract: StrictNewsContract): QcGateRep
     detail: contract.pipeline_meta.publish_slot_bdt,
   });
 
-  // 4. Autonomous article depth (300-500 words). This is blocking for autopilot.
+  // 4. Autonomous article depth (180-250 Bangla words). This is blocking for autopilot.
   const articleWordCount = countBanglaTextWords(contract.editorial_article.rewritten_body_bn);
   const articleDepthOk =
     articleWordCount >= ARTICLE_MIN_WORDS && articleWordCount <= ARTICLE_MAX_WORDS;
   checks.push({
     id: 'autopilot_article_depth',
-    label: 'Autopilot Article Depth (300-500 Bangla Words)',
+    label: 'Autopilot Article Depth (180-250 Bangla Words)',
     passed: articleDepthOk,
     severity: 'blocking',
     detail: `${articleWordCount} words`,

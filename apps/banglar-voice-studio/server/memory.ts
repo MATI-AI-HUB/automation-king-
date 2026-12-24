@@ -1858,31 +1858,49 @@ export function listPublicArticles(
     screen_label_bn: string | null;
   }>;
 
-  return rows.map((r) => ({
-    id: r.id,
-    slug: r.slug,
-    category: r.category,
-    headline: r.headline_bn,
-    deck: r.deck_bn,
-    bodyParagraphs: parseParagraphsField((r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs),
-    imageUrl: r.image_url,
-    imageAlt: r.image_alt,
-    captionBn: r.caption_bn,
-    photoCredit: r.photo_credit,
-    aspectRatio: r.aspect_ratio,
-    imageWidth: r.image_width,
-    imageHeight: r.image_height,
-    publishedLabel: r.published_label,
-    readMinutes: r.read_minutes,
-    audioDurationSec: r.audio_duration_sec,
-    audioDurationLabel: r.audio_duration_label,
-    anchorScriptBn: r.anchor_script_bn,
-    sourceName: r.source_name,
-    sourceUrl: r.source_url,
-    isBreaking: Boolean(r.is_breaking),
-    audioUrl: r.audio_url,
-    screenLabelBn: r.screen_label_bn,
-  }));
+  const cleanPublicImage = (rawUrl: string): string => {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return '';
+    if (/banglarvoice24news\.com\/api\/brand-card/i.test(trimmed)) return '';
+    return trimmed;
+  };
+  const stripCreditLeak = (text: string): string =>
+    String(text || '')
+      .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+  return rows
+    .filter((r) => /[\u0980-\u09FF]/.test(String(r.headline_bn || '')))
+    .map((r) => ({
+      id: r.id,
+      slug: r.slug,
+      category: r.category,
+      headline: stripCreditLeak(r.headline_bn),
+      deck: stripCreditLeak(r.deck_bn),
+      bodyParagraphs: parseParagraphsField(
+        (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
+      )
+        .map(stripCreditLeak)
+        .filter(Boolean),
+      imageUrl: cleanPublicImage(r.image_url),
+      imageAlt: r.image_alt,
+      captionBn: r.caption_bn,
+      photoCredit: r.photo_credit,
+      aspectRatio: r.aspect_ratio,
+      imageWidth: r.image_width,
+      imageHeight: r.image_height,
+      publishedLabel: r.published_label,
+      readMinutes: r.read_minutes,
+      audioDurationSec: r.audio_duration_sec,
+      audioDurationLabel: r.audio_duration_label,
+      anchorScriptBn: r.anchor_script_bn,
+      sourceName: r.source_name,
+      sourceUrl: r.source_url,
+      isBreaking: Boolean(r.is_breaking),
+      audioUrl: r.audio_url,
+      screenLabelBn: r.screen_label_bn,
+    }));
 }
 
 export function getPublicArticleBySlug(
@@ -3004,6 +3022,18 @@ export async function bootstrapDatabaseBridge(
       const headlineText = String(
         row.headline_bn || row.headline || row.title_bn || row.title || row.slug || 'বাংলার ভয়েস সংবাদ',
       );
+      const rawImageCandidate = String(
+        row.image_url ||
+          row.cover_image_url ||
+          row.cover_image ||
+          row.featured_image ||
+          row.thumbnail_url ||
+          '',
+      ).trim();
+      const safeImageUrl =
+        rawImageCandidate && !/banglarvoice24news\.com\/api\/brand-card/i.test(rawImageCandidate)
+          ? rawImageCandidate
+          : '';
       hydrateArticleStmt.run(
         String(row.id ?? ''),
         safeTenantId,
@@ -3012,14 +3042,7 @@ export async function bootstrapDatabaseBridge(
         headlineText,
         resolvedDeck,
         bodyJson,
-        String(
-          row.image_url ||
-            row.cover_image_url ||
-            row.cover_image ||
-            row.featured_image ||
-            row.thumbnail_url ||
-            'https://banglar-voice-api.onrender.com/api/media/sample_dhaka.jpg',
-        ),
+        safeImageUrl,
         String(row.image_alt ?? row.image_alt_bn ?? headlineText),
         String(row.caption_bn ?? ''),
         String(row.photo_credit ?? row.image_credit ?? ''),

@@ -133,6 +133,7 @@ export function extractBearerOrStaffToken(headers: {
 }
 
 const assistantQuotaMap = new Map<string, number[]>();
+const ASSISTANT_QUOTA_MAX_KEYS = 5000;
 
 export function checkAssistantRateLimit(
   clientKey: string,
@@ -141,6 +142,22 @@ export function checkAssistantRateLimit(
 ): { allowed: boolean; remaining: number; resetInSec: number } {
   const now = Date.now();
   const windowStart = now - windowMs;
+
+  if (assistantQuotaMap.size >= ASSISTANT_QUOTA_MAX_KEYS) {
+    for (const [k, timestamps] of assistantQuotaMap.entries()) {
+      const fresh = timestamps.filter((ts) => ts > windowStart);
+      if (fresh.length === 0) {
+        assistantQuotaMap.delete(k);
+      } else {
+        assistantQuotaMap.set(k, fresh);
+      }
+    }
+    if (assistantQuotaMap.size >= ASSISTANT_QUOTA_MAX_KEYS) {
+      const oldestKey = assistantQuotaMap.keys().next().value;
+      if (oldestKey !== undefined) assistantQuotaMap.delete(oldestKey);
+    }
+  }
+
   const existing = (assistantQuotaMap.get(clientKey) ?? []).filter((ts) => ts > windowStart);
 
   if (existing.length >= maxRequests) {

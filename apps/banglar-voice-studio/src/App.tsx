@@ -105,9 +105,18 @@ export default function App() {
           'chittagong-port-record-2026'
         ]);
         const realOnly = rawList.filter((a: any) => !seedIds.has(a.id));
-        const finalArticles = realOnly.length > 0 ? realOnly : rawList;
-        if (finalArticles.length > 0) {
-          setPublicArticles(finalArticles);
+        const candidateArticles = realOnly.length > 0 ? realOnly : rawList;
+        const banglaOnly = candidateArticles
+          .filter((a: any) => /[\u0980-\u09FF]/.test(String(a.headline || '')))
+          .map((a: any) => ({
+            ...a,
+            imageUrl:
+              typeof a.imageUrl === 'string' && /banglarvoice24news\.com\/api\/brand-card/i.test(a.imageUrl)
+                ? ''
+                : a.imageUrl,
+          }));
+        if (banglaOnly.length > 0) {
+          setPublicArticles(banglaOnly);
         }
         if (Array.isArray(data.videos)) {
           setVideos(data.videos);

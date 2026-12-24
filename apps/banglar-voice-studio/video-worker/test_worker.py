@@ -130,15 +130,56 @@ class VisualSourcingAndLicenseTests(unittest.TestCase):
         self.assertIn("nasa", sources)
         self.assertEqual(len([c for c in candidates if c.source == "wikimedia"]), 1)
 
+    def test_wikipedia_en_bn_and_safe_url_guard(self):
+        def fake_wiki(url, headers=None):
+            if "bn.wikipedia.org" in url:
+                return {
+                    "query": {
+                        "pages": {
+                            "10": {
+                                "title": "ঢাকা",
+                                "thumbnail": {"source": "https://upload.wikimedia.org/wikipedia/commons/d/dhaka_bn.jpg"},
+                            }
+                        }
+                    }
+                }
+            return {
+                "query": {
+                    "pages": {
+                        "20": {
+                            "title": "Dhaka",
+                            "thumbnail": {"source": "https://upload.wikimedia.org/wikipedia/commons/d/dhaka_en.jpg"},
+                        }
+                    }
+                }
+            }
+
+        en_hits = worker.fetch_wikipedia_candidates("Dhaka", lang="en", fetcher=fake_wiki)
+        bn_hits = worker.fetch_wikipedia_candidates("ঢাকা", lang="bn", fetcher=fake_wiki)
+        self.assertEqual(len(en_hits), 1)
+        self.assertEqual(en_hits[0].source, "wikipedia_en")
+        self.assertEqual(len(bn_hits), 1)
+        self.assertEqual(bn_hits[0].source, "wikipedia_bn")
+
+        self.assertFalse(worker.is_safe_media_url("http://upload.wikimedia.org/a.jpg"))
+        self.assertFalse(worker.is_safe_media_url("https://127.0.0.1/secret"))
+        self.assertFalse(worker.is_safe_media_url("https://169.254.169.254/latest/meta-data/"))
+        self.assertTrue(worker.is_safe_media_url("https://en.wikipedia.org/w/api.php"))
+
 
 class ScheduleAndAudioFilterTests(unittest.TestCase):
     def test_dhaka_peak_windows_and_daily_cap(self):
-        # 07:30 BDT == 01:30 UTC (peak)
-        self.assertTrue(worker.is_dhaka_peak_window(dt.datetime(2026, 12, 24, 1, 30, tzinfo=dt.timezone.utc)))
+        self.assertEqual(
+            worker.DHAKA_PEAK_SLOTS_BDT,
+            ("08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "19:30", "20:30", "21:30", "22:30"),
+        )
+        self.assertEqual(len(worker.DHAKA_PEAK_SLOTS_BDT), 10)
+        # 08:30 BDT == 02:30 UTC (peak)
+        self.assertTrue(worker.is_dhaka_peak_window(dt.datetime(2026, 12, 24, 2, 30, tzinfo=dt.timezone.utc)))
         # 03:30 BDT == 21:30 UTC (off-peak night)
         self.assertFalse(worker.is_dhaka_peak_window(dt.datetime(2026, 12, 24, 21, 30, tzinfo=dt.timezone.utc)))
-        # 23:15 BDT == 17:15 UTC (peak)
-        self.assertTrue(worker.is_dhaka_peak_window(dt.datetime(2026, 12, 24, 17, 15, tzinfo=dt.timezone.utc)))
+        # 22:30 BDT == 16:30 UTC (peak)
+        self.assertTrue(worker.is_dhaka_peak_window(dt.datetime(2026, 12, 24, 16, 30, tzinfo=dt.timezone.utc)))
         self.assertTrue(worker.can_render_more_today(9, max_per_day=10))
         self.assertFalse(worker.can_render_more_today(10, max_per_day=10))
 

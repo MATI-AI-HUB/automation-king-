@@ -21,6 +21,7 @@ Design guarantees:
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
 import json
 import logging
 import os
@@ -43,17 +44,32 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 DEFAULT_SITE_DOMAIN = "banglar-voice-studio.vercel.app"
 ILLUSTRATIVE_BADGE_BN = "প্রতীকী ভিজ্যুয়াল"
 
+DHAKA_PEAK_SLOTS_BDT: tuple[str, ...] = (
+    "08:00",
+    "10:00",
+    "12:00",
+    "14:00",
+    "16:00",
+    "18:00",
+    "19:30",
+    "20:30",
+    "21:30",
+    "22:30",
+)
+
 DHAKA_PEAK_WINDOWS: tuple[tuple[int, int], ...] = (
-    (7, 10),
+    (8, 11),
     (12, 15),
-    (17, 20),
+    (16, 20),
     (20, 23),
-    (23, 24),
 )
 
 ALLOWED_MEDIA_HOSTS = (
     "commons.wikimedia.org",
     "upload.wikimedia.org",
+    "thumb.wikimedia.org",
+    "en.wikipedia.org",
+    "bn.wikipedia.org",
     "images-api.nasa.gov",
     "images-assets.nasa.gov",
     "www.wikidata.org",
@@ -159,7 +175,15 @@ def is_safe_media_url(url: str) -> bool:
         return False
     if parsed.scheme != "https":
         return False
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").strip().lower().strip("[]")
+    if not host or host in ("localhost", "0.0.0.0"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return False
+    except ValueError:
+        pass
     return any(host == h or host.endswith(f".{h}") for h in ALLOWED_MEDIA_HOSTS)
 
 
@@ -306,12 +330,55 @@ def write_ass_subtitles(
 
 
 def _http_get_json(url: str, headers: Optional[dict[str, str]] = None, timeout: int = 12) -> Any:
-    hdrs = {"User-Agent": f"BanglarVoiceWorker/1.0 (+https://{resolve_site_domain()})"}
+    hdrs = {
+        "User-Agent": f"BanglarVoiceWorker/1.0 (https://{resolve_site_domain()}; newsroom-media-collector)",
+        "Accept": "application/json",
+    }
     if headers:
         hdrs.update(headers)
     req = urllib.request.Request(url, headers=hdrs, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_wikipedia_candidates(
+    query: str,
+    lang: str = "en",
+    limit: int = 4,
+    fetcher: Any = _http_get_json,
+) -> list[VisualCandidate]:
+    safe_lang = "bn" if lang == "bn" else "en"
+    encoded = urllib.parse.quote((query or "").strip())
+    if not encoded:
+        return []
+    url = (
+        f"https://{safe_lang}.wikipedia.org/w/api.php?action=query&generator=search"
+        f"&gsrsearch={encoded}&gsrlimit={max(1, min(limit, 8))}"
+        "&prop=pageimages&piprop=original|thumbnail&pithumbsize=1280&format=json"
+    )
+    try:
+        data = fetcher(url)
+    except Exception:
+        return []
+    pages = (data or {}).get("query", {}).get("pages", {}) or {}
+    out: list[VisualCandidate] = []
+    for page in pages.values():
+        thumb = page.get("thumbnail") or {}
+        orig = page.get("original") or {}
+        img_url = str(thumb.get("source") or orig.get("source") or "")
+        if not img_url or not is_safe_media_url(img_url):
+            continue
+        title = str(page.get("title", query))[:80]
+        out.append(
+            VisualCandidate(
+                source=f"wikipedia_{safe_lang}",
+                url=img_url,
+                title=title,
+                license_name="Wikimedia/CC-BY",
+                credit=f"{title} | Wikipedia ({safe_lang.upper()})",
+            )
+        )
+    return out
 
 
 def fetch_wikimedia_candidates(
@@ -524,6 +591,8 @@ def collect_visual_candidates(
             results.append(portrait)
     results.extend(fetch_pexels_candidates(query, fetcher=fetcher))
     results.extend(fetch_pixabay_candidates(query, fetcher=fetcher))
+    results.extend(fetch_wikipedia_candidates(query, lang="en", fetcher=fetcher))
+    results.extend(fetch_wikipedia_candidates(query, lang="bn", fetcher=fetcher))
     results.extend(fetch_wikimedia_candidates(query, allow_sa=allow_sa, fetcher=fetcher))
     results.extend(fetch_nasa_candidates(query, fetcher=fetcher))
     return results
