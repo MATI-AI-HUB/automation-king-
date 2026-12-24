@@ -262,7 +262,8 @@ export function PublicPortalExtras({
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
             {activeVideos.map((vid, idx) => {
             const isLoaded = Boolean(unmaskedVideos[vid.id]);
-            const posterSrc = FALLBACK_POSTERS[idx % FALLBACK_POSTERS.length];
+            const fallbackPoster = FALLBACK_POSTERS[idx % FALLBACK_POSTERS.length];
+                const posterSrc = vid.thumbnailUrl || (vid.youtubeVideoId ? `https://ytimg.com{encodeURIComponent(vid.youtubeVideoId)}/hqdefault.jpg` : fallbackPoster);
             return (
               <article
                 key={vid.id}
