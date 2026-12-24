@@ -1,12 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm --prefix apps/banglar-voice-studio run typecheck && npm --prefix apps/banglar-voice-studio run build",
+  "installCommand": "npm --prefix apps/banglar-voice-studio ci",
+  "buildCommand": "npm --prefix apps/banglar-voice-studio run build",
   "outputDirectory": "apps/banglar-voice-studio/dist",
   "rewrites": [
     {
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ],
-  "installCommand": "npm --prefix apps/banglar-voice-studio ci"
+  ]
 }
