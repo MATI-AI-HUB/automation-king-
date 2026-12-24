@@ -64,7 +64,7 @@ export default function App() {
   useEffect(() => {
     if (isEditorialDesk) return;
     let active = true;
-    fetch('/api/public/feed.json')
+    fetch('/api/public/feed')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
