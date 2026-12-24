@@ -166,6 +166,44 @@ class VisualSourcingAndLicenseTests(unittest.TestCase):
         self.assertFalse(worker.is_safe_media_url("https://169.254.169.254/latest/meta-data/"))
         self.assertTrue(worker.is_safe_media_url("https://en.wikipedia.org/w/api.php"))
 
+    def test_rejects_junk_document_and_book_scans(self):
+        self.assertTrue(worker.is_junk_media_candidate("Narcotics and U.S. Policy.pdf", "https://upload.wikimedia.org/a.jpg"))
+        self.assertTrue(worker.is_junk_media_candidate("Soton-Watson, R. W. book cover", "https://upload.wikimedia.org/b.jpg"))
+        self.assertTrue(worker.is_junk_media_candidate("Flag_of_Bangladesh.svg", "https://upload.wikimedia.org/c.svg"))
+        self.assertFalse(worker.is_junk_media_candidate("Dhaka_Metro_Rail_Station.jpg", "https://upload.wikimedia.org/d.jpg"))
+
+        def fake_junk_fetcher(_url, headers=None):
+            return {
+                "query": {
+                    "pages": {
+                        "1": {
+                            "title": "File:Narcotics and U.S. Policy.pdf",
+                            "imageinfo": [
+                                {
+                                    "mime": "image/jpeg",
+                                    "url": "https://upload.wikimedia.org/wikipedia/commons/n/narcotics.jpg",
+                                    "extmetadata": {"LicenseShortName": {"value": "Public Domain"}, "Artist": {"value": "US Gov"}},
+                                }
+                            ],
+                        },
+                        "2": {
+                            "title": "File:Dhaka_Bridge_Sunset.jpg",
+                            "imageinfo": [
+                                {
+                                    "mime": "image/jpeg",
+                                    "url": "https://upload.wikimedia.org/wikipedia/commons/d/bridge.jpg",
+                                    "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"}, "Artist": {"value": "Photo Desk"}},
+                                }
+                            ],
+                        },
+                    }
+                }
+            }
+
+        hits = worker.fetch_wikimedia_candidates("dhaka", fetcher=fake_junk_fetcher)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].title, "Dhaka_Bridge_Sunset.jpg")
+
 
 class ScheduleAndAudioFilterTests(unittest.TestCase):
     def test_dhaka_peak_windows_and_daily_cap(self):

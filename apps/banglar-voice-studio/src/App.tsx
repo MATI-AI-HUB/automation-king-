@@ -15,6 +15,7 @@ const EditorialDeskShell = lazy(() => import('./components/EditorialDeskShell'))
 const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() || '').replace(/\/+$/, '');
 
 type ThemeMode = 'light' | 'dark';
+type LangMode = 'bn' | 'en';
 
 function isEditorialDeskRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -41,6 +42,19 @@ export default function App() {
     }
     return 'light';
   });
+  const [lang, setLang] = useState<LangMode>(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('lang');
+      if (q === 'en' || q === 'bn') return q;
+      try {
+        const saved = localStorage.getItem('bvai-lang');
+        if (saved === 'en' || saved === 'bn') return saved;
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return 'bn';
+  });
 
   const [publicArticles, setPublicArticles] = useState<NewsArticle[]>([]);
   const [videos, setVideos] = useState<YouTubeVideoRecord[]>([]);
@@ -63,6 +77,15 @@ export default function App() {
       // Storage unavailable
     }
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'bn';
+    try {
+      localStorage.setItem('bvai-lang', lang);
+    } catch {
+      // Storage unavailable
+    }
+  }, [lang]);
 
   useEffect(() => {
     if (isEditorialDesk) return;
@@ -110,6 +133,7 @@ export default function App() {
           .filter((a: any) => /[\u0980-\u09FF]/.test(String(a.headline || '')))
           .map((a: any) => ({
             ...a,
+            publishedAt: a.publishedAt || a.date_published || a.published_at || undefined,
             imageUrl:
               typeof a.imageUrl === 'string' && /\/api\/brand-card(?:\?|$|\/)/i.test(a.imageUrl)
                 ? ''
@@ -235,7 +259,7 @@ export default function App() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-4 focus:z-50 focus:border focus:border-[var(--nyt-border-strong)] focus:bg-[var(--nyt-canvas)] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-[var(--nyt-ink-primary)]"
       >
-        Skip to main content
+        {lang === 'en' ? 'Skip to main content' : 'মূল সংবাদে যান'}
       </a>
 
       {/* Strict 3-Zone Public Reader Header (ZERO links/tabs to Reporter, Studio, Admin, TV, or /editorial-desk) */}
@@ -243,20 +267,23 @@ export default function App() {
         role="banner"
         className="sticky top-0 z-40 border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)]"
       >
-        <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-4 px-4 sm:h-16 sm:px-6 lg:gap-8">
+        <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-3 px-4 sm:h-16 sm:px-6 lg:gap-8">
           <a
             href="/"
             onClick={(e) => {
               e.preventDefault();
               handleNavigateArticle(null);
             }}
-            className="font-editorial text-lg font-bold tracking-tight text-[var(--nyt-ink-primary)] whitespace-nowrap shrink-0 sm:text-2xl"
+            className="font-editorial flex items-baseline gap-2 text-lg font-bold tracking-tight text-[var(--nyt-ink-primary)] whitespace-nowrap shrink-0 sm:text-2xl"
           >
-            বাংলার ভয়েস
+            <span>{lang === 'en' ? 'Banglar Voice' : 'বাংলার ভয়েস'}</span>
+            <span className="hidden text-[10px] font-semibold tracking-widest text-[var(--nyt-signal-red-ink)] uppercase sm:inline">
+              {lang === 'en' ? '24 News' : '২৪ নিউজ'}
+            </span>
           </a>
 
           <nav
-            aria-label="Primary sections"
+            aria-label={lang === 'en' ? 'Primary sections' : 'প্রধান বিভাগসমূহ'}
             className="font-bangla hidden items-center gap-6 text-sm font-medium md:flex"
           >
             <a
@@ -267,7 +294,7 @@ export default function App() {
               }}
               className="min-h-[44px] py-2.5 text-[var(--nyt-ink-primary)] hover:text-[var(--nyt-editorial-blue-ink)]"
             >
-              প্রচ্ছদ
+              {lang === 'en' ? 'Home' : 'প্রচ্ছদ'}
             </a>
             <a
               href="#unified-archive-search"
@@ -276,7 +303,7 @@ export default function App() {
               }}
               className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
             >
-              আর্কাইভ অনুসন্ধান
+              {lang === 'en' ? 'Archive Search' : 'আর্কাইভ অনুসন্ধান'}
             </a>
             <a
               href="#youtube-video-hub"
@@ -285,7 +312,7 @@ export default function App() {
               }}
               className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
             >
-              ভিডিও হাব
+              {lang === 'en' ? 'Video Hub' : 'ভিডিও হাব'}
             </a>
             <a
               href="#epaper-and-assistant"
@@ -294,27 +321,72 @@ export default function App() {
               }}
               className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
             >
-              ই-পেপার
+              {lang === 'en' ? 'e-Paper' : 'ই-পেপার'}
             </a>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label={lang === 'en' ? 'Language selector' : 'ভাষা নির্বাচন'}
+              data-testid="lang-toggle"
+              className="inline-flex min-h-[38px] items-center rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-well)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setLang('bn')}
+                aria-pressed={lang === 'bn'}
+                className={`font-bangla min-h-[32px] rounded-sm px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  lang === 'bn'
+                    ? 'bg-[var(--nyt-ink-primary)] text-[var(--nyt-canvas)]'
+                    : 'text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]'
+                }`}
+              >
+                বাংলা
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                aria-pressed={lang === 'en'}
+                className={`min-h-[32px] rounded-sm px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  lang === 'en'
+                    ? 'bg-[var(--nyt-ink-primary)] text-[var(--nyt-canvas)]'
+                    : 'text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]'
+                }`}
+              >
+                EN
+              </button>
+            </div>
+
             <button
               type="button"
               data-testid="theme-toggle"
               aria-pressed={theme === 'dark'}
               onClick={toggleTheme}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-surface)] px-4 py-2 text-xs font-medium text-[var(--nyt-ink-primary)] whitespace-nowrap shrink-0 transition-colors hover:border-[var(--nyt-border-strong)]"
+              aria-label={
+                theme === 'light'
+                  ? lang === 'en'
+                    ? 'Switch to Dark Edition'
+                    : 'ডার্ক সংস্করণ চালু করুন'
+                  : lang === 'en'
+                    ? 'Switch to Light Edition'
+                    : 'লাইট সংস্করণ চালু করুন'
+              }
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-surface)] px-3 py-1.5 text-xs font-medium text-[var(--nyt-ink-primary)] whitespace-nowrap shrink-0 transition-colors hover:border-[var(--nyt-border-strong)]"
             >
               {theme === 'light' ? (
                 <>
                   <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Dark Edition</span>
+                  <span className="hidden sm:inline">
+                    {lang === 'en' ? 'Dark' : 'ডার্ক'}
+                  </span>
                 </>
               ) : (
                 <>
                   <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Light Edition</span>
+                  <span className="hidden sm:inline">
+                    {lang === 'en' ? 'Light' : 'লাইট'}
+                  </span>
                 </>
               )}
             </button>
@@ -323,7 +395,7 @@ export default function App() {
       </header>
 
       <nav
-        aria-label="Mobile sections"
+        aria-label={lang === 'en' ? 'Mobile sections' : 'মোবাইল বিভাগসমূহ'}
         className="font-bangla border-b border-[var(--nyt-border)] bg-[var(--nyt-well)] px-4 py-1.5 md:hidden"
       >
         <div className="grid grid-cols-4 gap-1 text-center text-xs font-medium">
@@ -335,7 +407,7 @@ export default function App() {
             }}
             className="flex min-h-[40px] items-center justify-center border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] px-1 font-semibold text-[var(--nyt-ink-primary)] whitespace-nowrap"
           >
-            প্রচ্ছদ
+            {lang === 'en' ? 'Home' : 'প্রচ্ছদ'}
           </a>
           <a
             href="#unified-archive-search"
@@ -344,7 +416,7 @@ export default function App() {
             }}
             className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
           >
-            অনুসন্ধান
+            {lang === 'en' ? 'Search' : 'অনুসন্ধান'}
           </a>
           <a
             href="#youtube-video-hub"
@@ -353,7 +425,7 @@ export default function App() {
             }}
             className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
           >
-            ভিডিও হাব
+            {lang === 'en' ? 'Video' : 'ভিডিও হাব'}
           </a>
           <a
             href="#epaper-and-assistant"
@@ -362,12 +434,12 @@ export default function App() {
             }}
             className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
           >
-            ই-পেপার
+            {lang === 'en' ? 'e-Paper' : 'ই-পেপার'}
           </a>
         </div>
       </nav>
 
-      {/* Main Public NYT-Grade Reader Portal */}
+      {/* Main Public Editorial Reader Portal */}
       <main
         id="main-content"
         tabIndex={-1}
@@ -379,6 +451,7 @@ export default function App() {
           livePackages={[]}
           publicArticles={publicArticles}
           publicMode={true}
+          lang={lang}
           activeArticleSlug={routeSlug}
           onNavigateArticle={handleNavigateArticle}
           activeAudioId={activeAudioArticle?.id ?? null}
@@ -393,6 +466,7 @@ export default function App() {
           articles={publicArticles}
           videos={videos}
           epaperEditions={epaperEditions}
+          lang={lang}
           onPlayArticle={handlePlayArticle}
           audioPlaySignal={audioPlaySignal}
           onVideoPlay={handleVideoPlay}
@@ -410,16 +484,22 @@ export default function App() {
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="space-y-1">
               <p className="font-editorial text-sm font-bold text-[var(--nyt-ink-primary)]">
-                বাংলার ভয়েস · 24NEWS
+                {lang === 'en' ? 'Banglar Voice · 24News' : 'বাংলার ভয়েস · ২৪ নিউজ'}
               </p>
               <p className="font-bangla text-[var(--nyt-ink-secondary)]">
-                সম্পাদকীয় ও কারিগরি যোগাযোগ: contact@banglar-voice-studio.vercel.app
+                {lang === 'en'
+                  ? 'Editorial & Technical Desk: contact@banglar-voice-studio.vercel.app'
+                  : 'সম্পাদকীয় ও কারিগরি যোগাযোগ: contact@banglar-voice-studio.vercel.app'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-4 text-[var(--nyt-ink-secondary)]">
               <span>banglar-voice-studio.vercel.app</span>
               <span aria-hidden="true">·</span>
-              <span>© ২০২৬ বাংলার ভয়েস প্রোডাকশন হাউস</span>
+              <span>
+                {lang === 'en'
+                  ? '© 2026 Banglar Voice Production House'
+                  : '© ২০২৬ বাংলার ভয়েস প্রোডাকশন হাউস'}
+              </span>
             </div>
           </div>
         </div>
@@ -429,6 +509,7 @@ export default function App() {
       <AudioMiniPlayer
         article={activeAudioArticle}
         isPlaying={isAudioPlaying}
+        lang={lang}
         onTogglePlay={() =>
           setIsAudioPlaying((prev) => {
             const next = !prev;

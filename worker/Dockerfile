@@ -8,8 +8,8 @@ FROM node:20-alpine
 WORKDIR /app
 
 # Install dependencies (including tsx for runtime TS execution)
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm install tsx@4
+COPY package*.json ./
+RUN (if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi) && npm install tsx@4
 
 # Copy source
 COPY tsconfig.json ./

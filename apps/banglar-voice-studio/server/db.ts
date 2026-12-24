@@ -397,7 +397,10 @@ export async function mirrorUpsertToCloud(
       );
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
-        throw new Error(`Supabase upsert ${table} failed (${res.status}): ${errBody.slice(0, 120)}`);
+        const hint = errBody.includes('PGRST204')
+          ? ' [Run migration 20261225000001_sync_videos_schema_cache.sql + NOTIFY pgrst, reload schema]'
+          : '';
+        throw new Error(`Supabase upsert ${table} failed (${res.status}): ${errBody.slice(0, 120)}${hint}`);
       }
       markCloudWriteSuccess();
     } catch (err) {

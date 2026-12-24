@@ -341,6 +341,20 @@ def _http_get_json(url: str, headers: Optional[dict[str, str]] = None, timeout: 
         return json.loads(resp.read().decode("utf-8"))
 
 
+_JUNK_MEDIA_RE = re.compile(
+    r"(?:\.(?:pdf|djvu|svg|tif|tiff)(?:\?|$|/)"
+    r"|\b(?:pdf|djvu|scan|scanned|book[\s_]*cover|front[\s_]*cover|title[\s_]*page"
+    r"|manuscript|clipping|newspaper|coat[\s_]*of[\s_]*arms|blank[\s_]*map"
+    r"|locator[\s_]*map|flag[\s_]*of|signature[\s_]*of|poster|logo|icon|stamp"
+    r"|narcotics[\s_]*and[\s_]*u\.?s\.?|soton[-_\s]?watson)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_junk_media_candidate(title: str, url: str) -> bool:
+    return bool(_JUNK_MEDIA_RE.search(f"{title or ''} {url or ''}"))
+
+
 def fetch_wikipedia_candidates(
     query: str,
     lang: str = "en",
@@ -369,6 +383,8 @@ def fetch_wikipedia_candidates(
         if not img_url or not is_safe_media_url(img_url):
             continue
         title = str(page.get("title", query))[:80]
+        if is_junk_media_candidate(title, img_url):
+            continue
         out.append(
             VisualCandidate(
                 source=f"wikipedia_{safe_lang}",
@@ -404,8 +420,8 @@ def fetch_wikimedia_candidates(
         if not infos:
             continue
         info = infos[0]
-        mime = str(info.get("mime", ""))
-        if not mime.startswith("image/"):
+        mime = str(info.get("mime", "")).lower()
+        if not mime.startswith("image/") or mime in ("image/svg+xml", "image/tiff"):
             continue
         img_url = str(info.get("url", ""))
         if not is_safe_media_url(img_url):
@@ -415,6 +431,8 @@ def fetch_wikimedia_candidates(
         if not is_license_allowed(lic, allow_sa):
             continue
         title = str(page.get("title", "")).replace("File:", "")[:80]
+        if is_junk_media_candidate(title, img_url):
+            continue
         artist = re.sub(r"<[^>]+>", "", str((ext.get("Artist") or {}).get("value", "Wikimedia Commons"))).strip()[:60]
         out.append(
             VisualCandidate(

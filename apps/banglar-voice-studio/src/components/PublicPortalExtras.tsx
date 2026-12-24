@@ -27,6 +27,7 @@ interface PublicPortalExtrasProps {
   articles: NewsArticle[];
   videos: YouTubeVideoRecord[];
   epaperEditions: EpaperEditionRecord[];
+  lang?: 'bn' | 'en';
   onPlayArticle: (article: NewsArticle) => void;
   audioPlaySignal?: number;
   onVideoPlay?: () => void;
@@ -39,10 +40,27 @@ const FALLBACK_POSTERS = [
   globalSummitImg,
 ];
 
+function formatEditionDateLabel(editionDate: string, lang: 'bn' | 'en'): string {
+  if (!editionDate) return lang === 'en' ? 'Daily Edition' : 'দৈনিক সংস্করণ';
+  const ms = Date.parse(`${editionDate}T06:00:00Z`);
+  if (!Number.isFinite(ms)) return editionDate;
+  try {
+    return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'bn-BD', {
+      timeZone: 'Asia/Dhaka',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(ms));
+  } catch {
+    return editionDate;
+  }
+}
+
 export function PublicPortalExtras({
   articles,
   videos,
   epaperEditions,
+  lang = 'bn',
   onPlayArticle,
   audioPlaySignal = 0,
   onVideoPlay,
@@ -87,7 +105,7 @@ export function PublicPortalExtras({
 
   const activeArticles = articles;
   const activeVideos = useMemo(() => {
-    return videos.slice(0, 4).map((raw) => {
+    return videos.slice(0, 8).map((raw) => {
       const v = raw as YouTubeVideoRecord & {
         title?: string;
         description?: string;
@@ -95,17 +113,17 @@ export function PublicPortalExtras({
         thumbnailUrl?: string;
         watchUrl?: string;
       };
-      const titleBn = (v.titleBn || v.title || 'বাংলার ভয়েস ভিডিও প্রতিবেদন').trim();
+      const titleBn = (v.titleBn || v.title || (lang === 'en' ? 'Banglar Voice Video Report' : 'বাংলার ভয়েস ভিডিও প্রতিবেদন')).trim();
       const rawDate = v.publishedAtLabel || v.publishedAt || v.createdAtUtc || '';
       let publishedAtLabel = rawDate;
       if (rawDate && /^\d{4}-\d{2}-\d{2}T/.test(rawDate)) {
         try {
-          publishedAtLabel = new Intl.DateTimeFormat('bn-BD', {
+          publishedAtLabel = `${new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'bn-BD', {
             timeZone: 'Asia/Dhaka',
             day: 'numeric',
             month: 'short',
             year: 'numeric',
-          }).format(new Date(rawDate));
+          }).format(new Date(rawDate))} · BST`;
         } catch {
           publishedAtLabel = rawDate.slice(0, 10);
         }
@@ -116,16 +134,57 @@ export function PublicPortalExtras({
       return {
         ...v,
         titleBn,
-        category: v.category || 'সংবাদ বুলেটিন',
-        durationLabel: v.durationLabel || 'ভিডিও',
-        screenLabelBn: v.screenLabelBn || 'যাচাইকৃত ইউটিউব',
+        category: v.category || (lang === 'en' ? 'Video Bulletin' : 'সংবাদ বুলেটিন'),
+        durationLabel: v.durationLabel || (lang === 'en' ? 'Video' : 'ভিডিও'),
+        screenLabelBn: v.screenLabelBn || (lang === 'en' ? 'Verified YouTube' : 'যাচাইকৃত ইউটিউব'),
         taslCredit: v.taslCredit || 'বাংলার ভয়েস | YouTube চ্যানেল',
-        publishedAtLabel: publishedAtLabel || 'সর্বশেষ আপডেট',
+        publishedAtLabel: publishedAtLabel || (lang === 'en' ? 'Latest upload' : 'সর্বশেষ আপডেট'),
         thumbnailUrl: v.thumbnailUrl || ytThumb,
       };
     });
-  }, [videos]);
-  const activeEditions = epaperEditions;
+  }, [videos, lang]);
+
+  const activeEditions = useMemo(() => {
+    return epaperEditions.map((ed) => {
+      const leadFallback = activeArticles[0];
+      const safeSections =
+        Array.isArray(ed.sections) && ed.sections.length > 0
+          ? ed.sections
+          : activeArticles.slice(0, 4).map((art, i) => ({
+              pageNumber: i + 1,
+              sectionBn: i === 0 ? 'প্রথম পাতা' : art.category || 'বিশেষ প্রতিবেদন',
+              headlineBn: art.headline,
+              summaryBn: art.deck,
+            }));
+      const cleanCover =
+        ed.coverImageUrl && !/sample_dhaka\.jpg/i.test(ed.coverImageUrl)
+          ? ed.coverImageUrl
+          : leadFallback?.imageUrl || dhakaSkylineImg;
+      return {
+        ...ed,
+        editionLabelBn:
+          ed.editionLabelBn?.trim() || formatEditionDateLabel(ed.editionDate, lang),
+        leadHeadlineBn:
+          ed.leadHeadlineBn?.trim() ||
+          leadFallback?.headline ||
+          (lang === 'en' ? 'Daily Broadsheet Edition' : 'দৈনিক ব্রডশিট সংস্করণ'),
+        leadSummaryBn:
+          ed.leadSummaryBn?.trim() ||
+          leadFallback?.deck ||
+          (lang === 'en'
+            ? 'Compiled verified national and international reports from the Banglar Voice desk.'
+            : 'বাংলার ভয়েস ডেস্কের যাচাইকৃত জাতীয় ও আন্তর্জাতিক প্রতিবেদনের দৈনিক মুদ্রিত সংকলন।'),
+        coverImageUrl: cleanCover,
+        taslCredit:
+          ed.taslCredit?.trim() ||
+          (lang === 'en'
+            ? 'Banglar Voice Print Desk · Verified Archive'
+            : 'বাংলার ভয়েস প্রিন্ট ডেস্ক · যাচাইকৃত আর্কাইভ'),
+        sections: safeSections,
+      };
+    });
+  }, [epaperEditions, activeArticles, lang]);
+
   const selectedEdition =
     activeEditions.find((e) => e.id === selectedEditionId) ?? activeEditions[0] ?? null;
 
@@ -211,10 +270,14 @@ export function PublicPortalExtras({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="font-bangla text-lg font-bold text-[var(--nyt-ink-primary)]">
-              সংবাদ, ভিডিও ও ই-পেপার আর্কাইভ অনুসন্ধান
+              {lang === 'en'
+                ? 'Search News, Video & e-Paper Archive'
+                : 'সংবাদ, ভিডিও ও ই-পেপার আর্কাইভ অনুসন্ধান'}
             </h2>
             <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
-              যাচাইকৃত প্রতিবেদন, ইউটিউব বুলেটিন এবং দৈনিক মুদ্রিত সংস্করণ একসঙ্গে খুঁজুন
+              {lang === 'en'
+                ? 'Search verified reports, YouTube bulletins, and daily broadsheet editions together'
+                : 'যাচাইকৃত প্রতিবেদন, ইউটিউব বুলেটিন এবং দৈনিক মুদ্রিত সংস্করণ একসঙ্গে খুঁজুন'}
             </p>
           </div>
           <form
@@ -222,7 +285,7 @@ export function PublicPortalExtras({
             className="flex w-full max-w-md items-center gap-2"
           >
             <label htmlFor="public-archive-search" className="sr-only">
-              আর্কাইভ অনুসন্ধান
+              {lang === 'en' ? 'Search archive' : 'আর্কাইভ অনুসন্ধান'}
             </label>
             <div className="relative flex-1">
               <Search
@@ -235,7 +298,11 @@ export function PublicPortalExtras({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="শিরোনাম, বিভাগ বা বিষয় লিখুন..."
+                placeholder={
+                  lang === 'en'
+                    ? 'Search headline, section, or topic...'
+                    : 'শিরোনাম, বিভাগ বা বিষয় লিখুন...'
+                }
                 className="font-bangla min-h-[40px] w-full rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-surface)] pr-3 pl-9 text-xs text-[var(--nyt-ink-primary)] placeholder:text-[var(--nyt-ink-secondary)]"
               />
             </div>
@@ -245,7 +312,7 @@ export function PublicPortalExtras({
                 onClick={() => setSearchQuery('')}
                 className="font-bangla min-h-[40px] rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-well)] px-3 py-2 text-xs font-medium text-[var(--nyt-ink-primary)]"
               >
-                মুছুন
+                {lang === 'en' ? 'Clear' : 'মুছুন'}
               </button>
             )}
           </form>
@@ -287,16 +354,18 @@ export function PublicPortalExtras({
         )}
       </section>
 
-      {/* 2. Masked 4-Video YouTube Hub */}
+      {/* 2. Adaptive Verified YouTube Video Hub (1 = Featured showcase, 2-4+ = Responsive grid) */}
       <section
         id="youtube-video-hub"
         data-testid="public-youtube-hub"
-        aria-label="মাস্কড ইউটিউব ভিডিও হাব"
+        aria-label={lang === 'en' ? 'Verified YouTube Video Hub' : 'মাস্কড ইউটিউব ভিডিও হাব'}
         className="space-y-6 border-t-2 border-[var(--nyt-border-strong)] pt-6"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--nyt-border)] pb-3">
           <h2 className="font-bangla text-lg font-bold text-[var(--nyt-ink-primary)]">
-            ভিডিও প্রতিবেদন · যাচাইকৃত ইউটিউব হাব
+            {lang === 'en'
+              ? 'Video Reports · Verified YouTube Hub'
+              : 'ভিডিও প্রতিবেদন · যাচাইকৃত ইউটিউব হাব'}
           </h2>
           <a
             href="https://youtube.com/@banglarvoice-d6d6g"
@@ -304,75 +373,72 @@ export function PublicPortalExtras({
             rel="noreferrer"
             className="font-bangla text-xs font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
           >
-            বাংলার ভয়েস ইউটিউব চ্যানেল ({videos.length}টি ভিডিও) ↗
+            {lang === 'en'
+              ? `Banglar Voice YouTube Channel (${videos.length} video${videos.length === 1 ? '' : 's'}) ↗`
+              : `বাংলার ভয়েস ইউটিউব চ্যানেল (${new Intl.NumberFormat('bn-BD').format(videos.length)}টি ভিডিও) ↗`}
           </a>
         </div>
 
         {activeVideos.length === 0 ? (
           <p className="font-bangla border border-[var(--nyt-border)] bg-[var(--nyt-well)] p-6 text-sm text-[var(--nyt-ink-secondary)]">
-            যাচাইকৃত চ্যানেলের কোনো ভিডিও এখনো প্রকাশিত হয়নি।
+            {lang === 'en'
+              ? 'No verified channel videos have been published yet.'
+              : 'যাচাইকৃত চ্যানেলের কোনো ভিডিও এখনো প্রকাশিত হয়নি।'}
           </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
-            {activeVideos.map((vid, idx) => {
+        ) : activeVideos.length === 1 ? (
+          (() => {
+            const vid = activeVideos[0];
             const isLoaded = Boolean(unmaskedVideos[vid.id]);
-            const fallbackPoster = FALLBACK_POSTERS[idx % FALLBACK_POSTERS.length];
             const posterSrc =
               !failedThumbs[vid.id] && vid.thumbnailUrl
                 ? vid.thumbnailUrl
-                : fallbackPoster;
+                : FALLBACK_POSTERS[0];
             return (
-              <article
-                key={vid.id}
-                className="flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)]"
-              >
-                <div>
-                  <figure>
-                    <div className="relative aspect-video w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-                      {isLoaded ? (
-                        <iframe
-                          src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.youtubeVideoId)}?autoplay=1&rel=0`}
-                          title={vid.titleBn}
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                          className="h-full w-full border-0"
-                        />
-                      ) : (
-                        <>
-                          <img
-                            src={posterSrc}
-                            alt={vid.titleBn}
-                            width={1280}
-                            height={720}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
-                            }
-                            className="nyt-photojournalism h-full w-full object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onVideoPlay?.();
-                              setUnmaskedVideos({ [vid.id]: true });
-                            }}
-                            className="absolute inset-0 flex items-center justify-center bg-black/35 transition-colors hover:bg-black/50"
-                          >
-                            <span className="inline-flex min-h-[40px] items-center gap-2 border border-white bg-[#121212]/90 px-3 py-1.5 text-xs font-semibold text-white">
-                              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                              <span className="font-bangla">ভিডিও দেখুন ({vid.durationLabel})</span>
-                            </span>
-                            <span className="sr-only"> — {vid.titleBn}</span>
-                          </button>
-                        </>
-                      )}
-                    </div>
-                    <figcaption className="mt-2 px-4">
-                      <span className="font-bangla nyt-credit-line block">{vid.taslCredit}</span>
-                    </figcaption>
-                  </figure>
-
-                  <div className="space-y-2 p-4">
+              <article className="grid grid-cols-1 overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-surface)] lg:grid-cols-12">
+                <div className="relative aspect-video w-full bg-[var(--nyt-canvas)] lg:col-span-7 lg:border-r lg:border-[var(--nyt-border)]">
+                  {isLoaded ? (
+                    <iframe
+                      src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.youtubeVideoId)}?autoplay=1&rel=0`}
+                      title={vid.titleBn}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                      className="h-full w-full border-0"
+                    />
+                  ) : (
+                    <>
+                      <img
+                        src={posterSrc}
+                        alt={vid.titleBn}
+                        width={1280}
+                        height={720}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
+                        }
+                        className="nyt-photojournalism h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onVideoPlay?.();
+                          setUnmaskedVideos({ [vid.id]: true });
+                        }}
+                        className="absolute inset-0 flex items-center justify-center bg-black/35 transition-colors hover:bg-black/50"
+                      >
+                        <span className="inline-flex min-h-[44px] items-center gap-2 border border-white bg-[#121212]/90 px-4 py-2 text-xs font-semibold text-white">
+                          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                          <span className="font-bangla">
+                            {lang === 'en'
+                              ? `Watch Video (${vid.durationLabel})`
+                              : `ভিডিও দেখুন (${vid.durationLabel})`}
+                          </span>
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-col justify-between gap-4 p-6 lg:col-span-5">
+                  <div className="space-y-3">
                     <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
                       <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
                         {vid.screenLabelBn}
@@ -380,17 +446,121 @@ export function PublicPortalExtras({
                       <span aria-hidden="true">·</span>
                       <span>{vid.category}</span>
                     </div>
-                    <h3 className="font-editorial text-sm font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                    <h3 className="font-editorial text-xl font-bold leading-snug text-[var(--nyt-ink-primary)]">
                       {vid.titleBn}
                     </h3>
+                    <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
+                      {lang === 'en'
+                        ? 'Synced directly from the official Banglar Voice YouTube channel. New broadcasts appear here automatically after channel upload.'
+                        : 'বাংলার ভয়েসের অফিশিয়াল ইউটিউব চ্যানেল থেকে সরাসরি সিঙ্ককৃত। নতুন বুলেটিন আপলোড হলে স্বয়ংক্রিয়ভাবে এখানে যুক্ত হবে।'}
+                    </p>
                   </div>
-                </div>
-
-                <div className="border-t border-[var(--nyt-border)] px-4 py-2 text-xs text-[var(--nyt-ink-secondary)]">
-                  <span className="font-bangla">{vid.publishedAtLabel}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--nyt-border)] pt-4 text-xs text-[var(--nyt-ink-secondary)]">
+                    <span className="font-bangla">{vid.publishedAtLabel}</span>
+                    <a
+                      href={`https://www.youtube.com/watch?v=${encodeURIComponent(vid.youtubeVideoId)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-bangla font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
+                    >
+                      {lang === 'en' ? 'Open on YouTube ↗' : 'ইউটিউবে দেখুন ↗'}
+                    </a>
+                  </div>
                 </div>
               </article>
             );
+          })()
+        ) : (
+          <div
+            className={`grid grid-cols-1 gap-6 ${
+              activeVideos.length === 2
+                ? 'md:grid-cols-2'
+                : activeVideos.length === 3
+                  ? 'md:grid-cols-3'
+                  : 'md:grid-cols-2 lg:grid-cols-4'
+            }`}
+          >
+            {activeVideos.slice(0, 4).map((vid, idx) => {
+              const isLoaded = Boolean(unmaskedVideos[vid.id]);
+              const fallbackPoster = FALLBACK_POSTERS[idx % FALLBACK_POSTERS.length];
+              const posterSrc =
+                !failedThumbs[vid.id] && vid.thumbnailUrl
+                  ? vid.thumbnailUrl
+                  : fallbackPoster;
+              return (
+                <article
+                  key={vid.id}
+                  className="flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)]"
+                >
+                  <div>
+                    <figure>
+                      <div className="relative aspect-video w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
+                        {isLoaded ? (
+                          <iframe
+                            src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.youtubeVideoId)}?autoplay=1&rel=0`}
+                            title={vid.titleBn}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allowFullScreen
+                            className="h-full w-full border-0"
+                          />
+                        ) : (
+                          <>
+                            <img
+                              src={posterSrc}
+                              alt={vid.titleBn}
+                              width={1280}
+                              height={720}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
+                              }
+                              className="nyt-photojournalism h-full w-full object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onVideoPlay?.();
+                                setUnmaskedVideos({ [vid.id]: true });
+                              }}
+                              className="absolute inset-0 flex items-center justify-center bg-black/35 transition-colors hover:bg-black/50"
+                            >
+                              <span className="inline-flex min-h-[40px] items-center gap-2 border border-white bg-[#121212]/90 px-3 py-1.5 text-xs font-semibold text-white">
+                                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                                <span className="font-bangla">
+                                  {lang === 'en'
+                                    ? `Play (${vid.durationLabel})`
+                                    : `ভিডিও দেখুন (${vid.durationLabel})`}
+                                </span>
+                              </span>
+                              <span className="sr-only"> — {vid.titleBn}</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      <figcaption className="mt-2 px-4">
+                        <span className="font-bangla nyt-credit-line block">{vid.taslCredit}</span>
+                      </figcaption>
+                    </figure>
+
+                    <div className="space-y-2 p-4">
+                      <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
+                        <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
+                          {vid.screenLabelBn}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{vid.category}</span>
+                      </div>
+                      <h3 className="font-editorial text-sm font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                        {vid.titleBn}
+                      </h3>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-[var(--nyt-border)] px-4 py-2 text-xs text-[var(--nyt-ink-secondary)]">
+                    <span className="font-bangla">{vid.publishedAtLabel}</span>
+                  </div>
+                </article>
+              );
             })}
           </div>
         )}
@@ -399,7 +569,11 @@ export function PublicPortalExtras({
       {/* 3. Daily E-Paper Archive + Capped Reader AI Assistant + Newsletter */}
       <section
         id="epaper-and-assistant"
-        aria-label="দৈনিক ই-পেপার আর্কাইভ এবং তথ্য সহায়ক"
+        aria-label={
+          lang === 'en'
+            ? 'Daily e-Paper Archive and News Assistant'
+            : 'দৈনিক ই-পেপার আর্কাইভ এবং তথ্য সহায়ক'
+        }
         className="grid grid-cols-1 gap-8 border-t-2 border-[var(--nyt-border-strong)] pt-6 lg:grid-cols-12"
       >
         {/* Left (7 cols): Daily E-Paper Archive */}
@@ -408,7 +582,7 @@ export function PublicPortalExtras({
             <div className="flex items-center gap-2">
               <BookOpen className="h-4 w-4 text-[var(--nyt-editorial-blue-ink)]" aria-hidden="true" />
               <h2 className="font-bangla text-lg font-bold text-[var(--nyt-ink-primary)]">
-                দৈনিক ই-পেপার আর্কাইভ
+                {lang === 'en' ? 'Daily e-Paper Archive' : 'দৈনিক ই-পেপার আর্কাইভ'}
               </h2>
             </div>
 
@@ -519,7 +693,9 @@ export function PublicPortalExtras({
                   aria-hidden="true"
                 />
                 <h2 className="font-bangla text-sm font-bold text-[var(--nyt-ink-primary)]">
-                  সংবাদ তথ্য সহায়ক (যাচাইকৃত সূত্রভিত্তিক)
+                  {lang === 'en'
+                    ? 'Verified News Assistant'
+                    : 'সংবাদ তথ্য সহায়ক (যাচাইকৃত সূত্রভিত্তিক)'}
                 </h2>
               </div>
               <span className="font-mono-code text-[11px] text-[var(--nyt-ink-secondary)]">
@@ -529,14 +705,18 @@ export function PublicPortalExtras({
 
             <form onSubmit={handleAskAssistant} className="flex gap-2">
               <label htmlFor="public-ai-question" className="sr-only">
-                সংবাদ সম্পর্কে প্রশ্ন করুন
+                {lang === 'en' ? 'Ask about published news' : 'সংবাদ সম্পর্কে প্রশ্ন করুন'}
               </label>
               <input
                 id="public-ai-question"
                 type="text"
                 value={aiQuestion}
                 onChange={(e) => setAiQuestion(e.target.value)}
-                placeholder="প্রকাশিত সংবাদ সম্পর্কে সংক্ষেপে জিজ্ঞাসা করুন..."
+                placeholder={
+                  lang === 'en'
+                    ? 'Ask briefly about published reports...'
+                    : 'প্রকাশিত সংবাদ সম্পর্কে সংক্ষেপে জিজ্ঞাসা করুন...'
+                }
                 className="font-bangla min-h-[40px] flex-1 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] px-3 py-2 text-xs text-[var(--nyt-ink-primary)]"
               />
               <button
@@ -545,7 +725,7 @@ export function PublicPortalExtras({
                 className="font-bangla inline-flex min-h-[40px] items-center gap-1.5 rounded-sm bg-[var(--nyt-editorial-blue)] px-3 py-2 text-xs font-semibold text-[var(--nyt-accent-ink)] disabled:opacity-60"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{aiLoading ? 'খুঁজছি...' : 'জিজ্ঞাসা'}</span>
+                <span>{aiLoading ? (lang === 'en' ? 'Searching...' : 'খুঁজছি...') : lang === 'en' ? 'Ask' : 'জিজ্ঞাসা'}</span>
               </button>
             </form>
 
@@ -565,7 +745,7 @@ export function PublicPortalExtras({
                 </p>
                 {aiAnswer.citations.length > 0 && (
                   <p className="font-bangla text-[11px] text-[var(--nyt-ink-secondary)]">
-                    সূত্র: {aiAnswer.citations.map((c) => c.sourceName).join(', ')}
+                    {lang === 'en' ? 'Sources:' : 'সূত্র:'} {aiAnswer.citations.map((c) => c.sourceName).join(', ')}
                   </p>
                 )}
               </div>
@@ -577,15 +757,17 @@ export function PublicPortalExtras({
             <div className="flex items-center gap-2">
               <Mail className="h-4 w-4 text-[var(--nyt-editorial-blue-ink)]" aria-hidden="true" />
               <h2 className="font-bangla text-sm font-bold text-[var(--nyt-ink-primary)]">
-                প্রাত্যহিক সংবাদ সংকলন নিবন্ধন
+                {lang === 'en' ? 'Daily Briefing Newsletter' : 'প্রাত্যহিক সংবাদ সংকলন নিবন্ধন'}
               </h2>
             </div>
             <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
-              প্রতিদিন সকালের যাচাইকৃত শীর্ষ সংবাদের সারাংশ আপনার ইমেইলে পান।
+              {lang === 'en'
+                ? 'Receive our verified morning briefing straight to your inbox.'
+                : 'প্রতিদিন সকালের যাচাইকৃত শীর্ষ সংবাদের সারাংশ আপনার ইমেইলে পান।'}
             </p>
             <form onSubmit={handleSubscribe} className="flex gap-2">
               <label htmlFor="newsletter-email" className="sr-only">
-                ইমেইল ঠিকানা
+                {lang === 'en' ? 'Email address' : 'ইমেইল ঠিকানা'}
               </label>
               <input
                 id="newsletter-email"
@@ -601,7 +783,7 @@ export function PublicPortalExtras({
                 disabled={newsletterLoading}
                 className="font-bangla min-h-[40px] rounded-sm border border-[var(--nyt-border-strong)] bg-[var(--nyt-ink-primary)] px-4 py-2 text-xs font-semibold text-[var(--nyt-canvas)]"
               >
-                {newsletterLoading ? '...' : 'নিবন্ধন'}
+                {newsletterLoading ? '...' : lang === 'en' ? 'Subscribe' : 'নিবন্ধন'}
               </button>
             </form>
             {newsletterStatus && (

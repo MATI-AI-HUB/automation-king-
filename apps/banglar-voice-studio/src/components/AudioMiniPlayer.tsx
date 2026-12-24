@@ -13,6 +13,7 @@ import type { NewsArticle } from '../data/newsroomData';
 interface AudioMiniPlayerProps {
   article: NewsArticle | null;
   isPlaying: boolean;
+  lang?: 'bn' | 'en';
   onTogglePlay: () => void;
   onNext: () => void;
   onClose: () => void;
@@ -60,6 +61,7 @@ function playBroadcastChime() {
 export function AudioMiniPlayer({
   article,
   isPlaying,
+  lang = 'bn',
   onTogglePlay,
   onNext,
   onClose,
@@ -173,7 +175,7 @@ export function AudioMiniPlayer({
 
   return (
     <aside
-      aria-label="এআই সংবাদ অডিও প্লেয়ার"
+      aria-label={lang === 'en' ? 'Broadcast Audio Player' : 'এআই সংবাদ অডিও প্লেয়ার'}
       className="fixed inset-x-0 bottom-0 z-50 border-t-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-canvas)]"
     >
       {article.audioUrl && (
@@ -202,7 +204,7 @@ export function AudioMiniPlayer({
               {article.headline}
             </p>
             <p className="font-bangla truncate text-xs text-[var(--nyt-ink-secondary)]">
-              <span>বাংলার ভয়েস অডিও বুলেটিন</span>
+              <span>{lang === 'en' ? 'Banglar Voice Audio Bulletin' : 'বাংলার ভয়েস অডিও বুলেটিন'}</span>
               <span className="mx-2" aria-hidden="true">·</span>
               <span className="font-mono-code tabular-nums">
                 {formatBanglaTime(elapsed)} / {article.audioDurationLabel}
@@ -211,7 +213,7 @@ export function AudioMiniPlayer({
                 <>
                   <span className="mx-2" aria-hidden="true">·</span>
                   <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
-                    অডিও চালু
+                    {lang === 'en' ? 'On Air' : 'অডিও চালু'}
                   </span>
                 </>
               )}

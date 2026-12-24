@@ -288,6 +288,14 @@ function stripHtmlTags(raw: string): string {
     .trim();
 }
 
+const JUNK_MEDIA_TITLE_RE =
+  /(?:\.(?:pdf|djvu|svg|tif|tiff)(?:\?|$|\/)|\b(?:pdf|djvu|scan|scanned|book\s*cover|front\s*cover|title\s*page|manuscript|clipping|newspaper\s*page|coat[_\s]of[_\s]arms|blank[_\s]map|locator[_\s]map|flag[_\s]of|signature[_\s]of|narcotics[_\s]and[_\s]u\.?s\.?|soton[-_\s]?watson)\b)/i;
+
+function isJunkEditorialMedia(title: string, url: string, description = ''): boolean {
+  const combined = `${title || ''} ${url || ''} ${description || ''}`;
+  return JUNK_MEDIA_TITLE_RE.test(combined);
+}
+
 export interface VerifiedVisualResult {
   fallbackTier: number;
   visualType: VisualType;
@@ -355,6 +363,11 @@ async function tryWikimediaCommons(
     const candidateUrl = info.thumburl || info.url;
     if (!candidateUrl || !isAllowedRemoteUrl(candidateUrl)) continue;
     if (!info.mime || !/^image\/(jpeg|png|webp)$/i.test(info.mime)) continue;
+    const descText = stripHtmlTags(info.extmetadata?.ImageDescription?.value ?? '');
+    if (isJunkEditorialMedia(page.title ?? '', candidateUrl, descText)) {
+      forensicLog.push(`Wikimedia skipped (${page.title}): rejected document/book-scan/graphic asset`);
+      continue;
+    }
 
     const licenseShort = stripHtmlTags(info.extmetadata?.LicenseShortName?.value ?? '');
     const licenseLower = licenseShort.toLowerCase();
@@ -799,6 +812,10 @@ async function tryOpenverseImages(
     const candidateUrl =
       item.thumbnail || (item.id ? `https://api.openverse.org/v1/images/${item.id}/thumb/` : '');
     if (!candidateUrl || !isAllowedRemoteUrl(candidateUrl)) continue;
+    if (isJunkEditorialMedia(item.title ?? '', candidateUrl)) {
+      forensicLog.push(`Openverse skipped (${item.id}): rejected document/book-scan/graphic asset`);
+      continue;
+    }
     const lic = String(item.license ?? '').toLowerCase();
     if (!['cc0', 'pdm', 'by', 'by-sa'].includes(lic)) continue;
     if ((item.width ?? 0) > 0 && (item.width ?? 0) < 800) continue;
@@ -1021,7 +1038,7 @@ async function tryPixabayVideoBroll(
   const apiKey = process.env.PIXABAY_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const endpoint = `https://pixabay.com{encodeURIComponent(
+  const endpoint = `https://pixabay.com/api/videos/?key=${encodeURIComponent(
     apiKey,
   )}&q=${encodeURIComponent(searchQuery)}&video_type=film&per_page=3`;
   if (!isAllowedRemoteUrl(endpoint)) return null;

@@ -15,28 +15,43 @@ interface TvPlayoutAppProps {
   onRefresh: () => Promise<void>;
 }
 
+const TV_API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() || 'https://banglar-voice-api.onrender.com').replace(/\/+$/, '');
+
 export function TvPlayoutApp({ killSwitches, onRefresh }: TvPlayoutAppProps) {
   const [items, setItems] = useState<TvPlayoutItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [dpadFocusZone, setDpadFocusZone] = useState<'queue' | 'play' | 'refresh'>('queue');
   const [isAiring, setIsAiring] = useState(true);
   const [motionKey, setMotionKey] = useState(0);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   const loadPlayout = useCallback(async () => {
     try {
-      const res = await fetch('https://banglar-voice-api.onrender.com/api/tv/playout');
+      const res = await fetch(`${TV_API_BASE}/api/tv/playout`);
       if (res.ok) {
         const data = await res.json();
         setItems(data.items ?? []);
       }
     } catch {
-      // ignore transient error
+      // Retain existing playout queue cleanly during transient network blips
     }
   }, []);
 
   useEffect(() => {
     loadPlayout();
+    const timer = window.setInterval(loadPlayout, 30_000);
+    return () => window.clearInterval(timer);
   }, [loadPlayout, killSwitches]);
+
+  // Preload next slide image to eliminate black flashes/buffering on 10-foot TV transitions.
+  useEffect(() => {
+    if (items.length < 2) return;
+    const nextItem = items[(activeIndex + 1) % items.length];
+    if (!nextItem?.imageUrl) return;
+    const preload = new Image();
+    preload.referrerPolicy = 'no-referrer';
+    preload.src = nextItem.imageUrl;
+  }, [items, activeIndex]);
 
   const activeItem = items[activeIndex] ?? null;
 
@@ -159,14 +174,25 @@ export function TvPlayoutApp({ killSwitches, onRefresh }: TvPlayoutAppProps) {
           >
             {activeItem ? (
               <>
-                <img
-                  key={`${activeItem.id}-${motionKey}`}
-                  src={activeItem.imageUrl}
-                  alt={activeItem.headlineBn}
-                  width={1280}
-                  height={720}
-                  className="nyt-photojournalism tv-motion-ease absolute inset-0 h-full w-full object-cover"
-                />
+                {activeItem.imageUrl && !failedImages[activeItem.id] ? (
+                  <img
+                    key={`${activeItem.id}-${motionKey}`}
+                    src={activeItem.imageUrl}
+                    alt={activeItem.headlineBn}
+                    width={1280}
+                    height={720}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setFailedImages((prev) => ({ ...prev, [activeItem.id]: true }))
+                    }
+                    className="nyt-photojournalism tv-motion-ease absolute inset-0 h-full w-full object-cover"
+                  />
+                ) : (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-br from-[#0A0F1A] via-[#10203A] to-[#08111F]"
+                  />
+                )}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 bg-gradient-to-b from-[#0A0F1A]/35 via-[#0A0F1A]/30 to-[#0A0F1A]/95"

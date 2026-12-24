@@ -1807,6 +1807,82 @@ export function listPublicArticleTimestamps(
   return map;
 }
 
+const JUNK_WIKIMEDIA_URL_RE =
+  /(?:\.(?:pdf|djvu|svg|tif|tiff)(?:\?|$|\/)|soton[-_ ]?watson|narcotics[_ ]and[_ ]u\.?s\.?[_ ]policy|coat[_ ]of[_ ]arms|blank[_ ]map|locator[_ ]map|flag[_ ]of[_ ]|signature[_ ]of)/i;
+
+const FOREIGN_SOURCE_RE =
+  /(bbc|guardian|hindu|france\s*24|\bdw\b|\bnpr\b|al\s*jazeera|reuters|associated\s*press|\bap\b|cnn|nytimes|new york times|washington post)/i;
+
+const BANGLADESH_LOCAL_RE =
+  /(বাংলাদেশ|ঢাকা|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|মেট্রোরেল|পদ্মা সেতু|শেখ হাসিনা|অন্তর্বর্তীকালীন সরকার)/;
+
+const FOREIGN_TOPIC_RE =
+  /(ট্রাম্প|ইউক্রেন|পাকিস্তান|সিঙ্গাপুর|বোটসোয়ানা|অ্যান্ডি বার্নহাম|স্কটল্যান্ড|ইসরায়েল|ইসরায়েল|গাজা|যুক্তরাষ্ট্র|ফ্র্যাঙ্কি ভ্যালি|তালিবান|তালেবান|ইরান|রাশিয়া|রাশিয়া|চীন|জাপান|ব্রিটেন|যুক্তরাজ্য|ফ্রান্স|জার্মানি|ইউরোপ|আফ্রিকা)/;
+
+function formatPublishedLabelBn(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  try {
+    const dt = new Date(ms);
+    const datePart = new Intl.DateTimeFormat('bn-BD', {
+      timeZone: 'Asia/Dhaka',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(dt);
+    const timePart = new Intl.DateTimeFormat('bn-BD', {
+      timeZone: 'Asia/Dhaka',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(dt);
+    return `${datePart}, ${timePart} BST`;
+  } catch {
+    return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  }
+}
+
+function inferEditorialCategory(
+  rawCategory: string,
+  sourceName: string,
+  headline: string,
+): string {
+  const cat = String(rawCategory || '').trim();
+  const catLower = cat.toLowerCase();
+  const isGenericNational = !cat || catLower === 'national' || cat === 'জাতীয়';
+  const combinedSource = `${sourceName || ''}`;
+  const isBanglaLocal = BANGLADESH_LOCAL_RE.test(headline || '');
+
+  if (isGenericNational && !isBanglaLocal) {
+    if (FOREIGN_SOURCE_RE.test(combinedSource) || FOREIGN_TOPIC_RE.test(headline || '')) {
+      return 'আন্তর্জাতিক';
+    }
+  }
+  if (/science/i.test(combinedSource) && isGenericNational) return 'বিজ্ঞান';
+  if (/tech/i.test(combinedSource) && isGenericNational) return 'প্রযুক্তি';
+  if (/health/i.test(combinedSource) && isGenericNational) return 'স্বাস্থ্য';
+  if (catLower === 'national') return 'জাতীয়';
+  if (catLower === 'international') return 'আন্তর্জাতিক';
+  if (catLower === 'world') return 'বিশ্ব';
+  if (catLower === 'economy') return 'অর্থনীতি';
+  if (catLower === 'business') return 'বাণিজ্য';
+  if (catLower === 'tech' || catLower === 'technology') return 'প্রযুক্তি';
+  if (catLower === 'science') return 'বিজ্ঞান';
+  if (catLower === 'health') return 'স্বাস্থ্য';
+  if (catLower === 'climate') return 'জলবায়ু';
+  if (catLower === 'politics') return 'রাজনীতি';
+  if (catLower === 'sport' || catLower === 'sports') return 'খেলাধুলা';
+  if (catLower === 'bangladesh') return 'বাংলাদেশ';
+  return cat || 'বাংলাদেশ';
+}
+
+function cleanPublicImageUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/\/api\/brand-card(?:\?|$|\/)/i.test(trimmed)) return '';
+  if (JUNK_WIKIMEDIA_URL_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
 export function listPublicArticles(
   limit = 30,
   tenantId: string = DEFAULT_DB_TENANT_ID,
@@ -1821,7 +1897,7 @@ export function listPublicArticles(
     .prepare(
       `SELECT id, slug, category, headline_bn, deck_bn, body_paragraphs_json, image_url, image_alt, caption_bn, photo_credit,
               aspect_ratio, image_width, image_height, published_label, read_minutes, audio_duration_sec, audio_duration_label,
-              anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn
+              anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc
        FROM articles
        WHERE tenant_id = ? ${starterFilter}
        ORDER BY created_at_utc DESC
@@ -1856,14 +1932,9 @@ export function listPublicArticles(
     is_breaking: number;
     audio_url: string | null;
     screen_label_bn: string | null;
+    created_at_utc: number;
   }>;
 
-  const cleanPublicImage = (rawUrl: string): string => {
-    const trimmed = String(rawUrl || '').trim();
-    if (!trimmed) return '';
-    if (/\/api\/brand-card(?:\?|$|\/)/i.test(trimmed)) return '';
-    return trimmed;
-  };
   const stripCreditLeak = (text: string): string =>
     String(text || '')
       .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
@@ -1872,35 +1943,42 @@ export function listPublicArticles(
 
   return rows
     .filter((r) => /[\u0980-\u09FF]/.test(String(r.headline_bn || '')))
-    .map((r) => ({
-      id: r.id,
-      slug: r.slug,
-      category: r.category,
-      headline: stripCreditLeak(r.headline_bn),
-      deck: stripCreditLeak(r.deck_bn),
-      bodyParagraphs: parseParagraphsField(
-        (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
-      )
-        .map(stripCreditLeak)
-        .filter(Boolean),
-      imageUrl: cleanPublicImage(r.image_url),
-      imageAlt: r.image_alt,
-      captionBn: r.caption_bn,
-      photoCredit: r.photo_credit,
-      aspectRatio: r.aspect_ratio,
-      imageWidth: r.image_width,
-      imageHeight: r.image_height,
-      publishedLabel: r.published_label,
-      readMinutes: r.read_minutes,
-      audioDurationSec: r.audio_duration_sec,
-      audioDurationLabel: r.audio_duration_label,
-      anchorScriptBn: r.anchor_script_bn,
-      sourceName: r.source_name,
-      sourceUrl: r.source_url,
-      isBreaking: Boolean(r.is_breaking),
-      audioUrl: r.audio_url,
-      screenLabelBn: r.screen_label_bn,
-    }));
+    .map((r) => {
+      const createdMs = Number(r.created_at_utc);
+      const publishedAt =
+        Number.isFinite(createdMs) && createdMs > 0 ? new Date(createdMs).toISOString() : undefined;
+      const cleanHeadline = stripCreditLeak(r.headline_bn);
+      return {
+        id: r.id,
+        slug: r.slug,
+        category: inferEditorialCategory(r.category, r.source_name, cleanHeadline),
+        headline: cleanHeadline,
+        deck: stripCreditLeak(r.deck_bn),
+        bodyParagraphs: parseParagraphsField(
+          (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
+        )
+          .map(stripCreditLeak)
+          .filter(Boolean),
+        imageUrl: cleanPublicImageUrl(r.image_url),
+        imageAlt: r.image_alt,
+        captionBn: r.caption_bn,
+        photoCredit: r.photo_credit,
+        aspectRatio: r.aspect_ratio,
+        imageWidth: r.image_width,
+        imageHeight: r.image_height,
+        publishedAt,
+        publishedLabel: String(r.published_label || '').trim() || formatPublishedLabelBn(createdMs),
+        readMinutes: r.read_minutes,
+        audioDurationSec: r.audio_duration_sec,
+        audioDurationLabel: r.audio_duration_label,
+        anchorScriptBn: r.anchor_script_bn,
+        sourceName: r.source_name,
+        sourceUrl: r.source_url,
+        isBreaking: Boolean(r.is_breaking),
+        audioUrl: r.audio_url,
+        screenLabelBn: r.screen_label_bn,
+      };
+    });
 }
 
 export function getPublicArticleBySlug(
@@ -1914,7 +1992,7 @@ export function getPublicArticleBySlug(
     .prepare(
       `SELECT id, slug, category, headline_bn, deck_bn, body_paragraphs_json, image_url, image_alt, caption_bn, photo_credit,
               aspect_ratio, image_width, image_height, published_label, read_minutes, audio_duration_sec, audio_duration_label,
-              anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn
+              anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc
        FROM articles
        WHERE tenant_id = ?
          AND id NOT IN (${STARTER_ARTICLE_IDS.map(() => '?').join(', ')})
@@ -1946,24 +2024,29 @@ export function getPublicArticleBySlug(
         is_breaking: number;
         audio_url: string | null;
         screen_label_bn: string | null;
+        created_at_utc: number;
       }
     | undefined;
   if (!r) return null;
+  const createdMs = Number(r.created_at_utc);
+  const publishedAt =
+    Number.isFinite(createdMs) && createdMs > 0 ? new Date(createdMs).toISOString() : undefined;
   return {
     id: r.id,
     slug: r.slug,
-    category: r.category,
+    category: inferEditorialCategory(r.category, r.source_name, r.headline_bn),
     headline: r.headline_bn,
     deck: r.deck_bn,
     bodyParagraphs: parseParagraphsField((r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs),
-    imageUrl: r.image_url,
+    imageUrl: cleanPublicImageUrl(r.image_url),
     imageAlt: r.image_alt,
     captionBn: r.caption_bn,
     photoCredit: r.photo_credit,
     aspectRatio: r.aspect_ratio,
     imageWidth: r.image_width,
     imageHeight: r.image_height,
-    publishedLabel: r.published_label,
+    publishedAt,
+    publishedLabel: String(r.published_label || '').trim() || formatPublishedLabelBn(createdMs),
     readMinutes: r.read_minutes,
     audioDurationSec: r.audio_duration_sec,
     audioDurationLabel: r.audio_duration_label,
@@ -2034,7 +2117,7 @@ export function upsertYouTubeVideo(
 }
 
 export function listYouTubeVideos(
-  limit = 4,
+  limit = 12,
   tenantId: string = DEFAULT_DB_TENANT_ID,
 ): YouTubeVideoRecord[] {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
@@ -2043,9 +2126,8 @@ export function listYouTubeVideos(
       `SELECT id, youtube_video_id, title_bn, category, duration_label, screen_label_bn, tasl_credit, published_at_label, sort_order, is_featured, created_at_utc
        FROM videos
        WHERE tenant_id = ?
-         AND is_featured = 1
          AND youtube_video_id NOT IN (${DEMO_YOUTUBE_VIDEO_IDS.map(() => '?').join(', ')})
-       ORDER BY sort_order ASC, created_at_utc DESC
+       ORDER BY is_featured DESC, sort_order ASC, created_at_utc DESC
        LIMIT ?`,
     )
     .all(safeTenantId, ...DEMO_YOUTUBE_VIDEO_IDS, limit) as Array<{
@@ -3030,15 +3112,20 @@ export async function bootstrapDatabaseBridge(
           row.thumbnail_url ||
           '',
       ).trim();
-      const safeImageUrl =
-        rawImageCandidate && !/\/api\/brand-card(?:\?|$|\/)/i.test(rawImageCandidate)
-          ? rawImageCandidate
-          : '';
+      const safeImageUrl = cleanPublicImageUrl(rawImageCandidate);
+      const sourceName = String(row.source_name ?? 'বাংলার ভয়েস ডেস্ক');
+      const normalizedCategory = inferEditorialCategory(
+        String(row.category ?? row.category_key ?? 'বাংলাদেশ'),
+        sourceName,
+        headlineText,
+      );
+      const hydratedPublishedLabel =
+        String(row.published_label ?? '').trim() || formatPublishedLabelBn(parsedTimestamp);
       hydrateArticleStmt.run(
         String(row.id ?? ''),
         safeTenantId,
         String(row.slug ?? row.id ?? ''),
-        String(row.category ?? row.category_key ?? 'বাংলাদেশ'),
+        normalizedCategory,
         headlineText,
         resolvedDeck,
         bodyJson,
@@ -3049,12 +3136,12 @@ export async function bootstrapDatabaseBridge(
         row.aspect_ratio === '3:2' ? '3:2' : '16:9',
         Number(row.image_width) || 1280,
         Number(row.image_height) || 720,
-        String(row.published_label ?? ''),
+        hydratedPublishedLabel,
         String(row.read_minutes ?? '২ মিনিট পড়া'),
         Number(row.audio_duration_sec) || 60,
         String(row.audio_duration_label ?? '০১:০০'),
         String(row.anchor_script_bn ?? ''),
-        String(row.source_name ?? 'বাংলার ভয়েস ডেস্ক'),
+        sourceName,
         String(row.source_url ?? 'https://banglar-voice-studio.vercel.app'),
         row.is_breaking ? 1 : 0,
         row.audio_url ? String(row.audio_url) : null,

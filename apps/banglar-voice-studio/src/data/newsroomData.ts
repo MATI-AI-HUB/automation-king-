@@ -31,6 +31,7 @@ export interface NewsArticle {
   aspectRatio: '16:9' | '3:2';
   imageWidth: number;
   imageHeight: number;
+  publishedAt?: string;
   publishedLabel: string;
   readMinutes: string;
   audioDurationSec: number;
