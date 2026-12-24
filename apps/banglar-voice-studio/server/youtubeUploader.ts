@@ -307,6 +307,38 @@ export async function fetchChannelVideosFromYouTube(
         };
       })
       .filter((v): v is NonNullable<typeof v> => v !== null);
+    } catch {
+    // Fall through to zero-quota YouTube RSS feed
+  }
+
+  const channelId = (process.env.YOUTUBE_CHANNEL_ID || process.env.NEXT_PUBLIC_YOUTUBE_CHANNEL_ID || "").trim();
+  if (!channelId) return [];
+  try {
+    const rssUrl = "https://www.youtube.com/feeds/videos.xml?channel_id=" + encodeURIComponent(channelId);
+    const rssRes = await fetch(rssUrl, { signal: AbortSignal.timeout(12_000) });
+    if (!rssRes.ok) return [];
+    const xml = await rssRes.text();
+    const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)].slice(0, maxResults);
+    return entries
+      .map((m) => {
+        const block = m[1] ?? "";
+        const youtubeVideoId = (/<yt:videoId>([^<]+)<\/yt:videoId>/i.exec(block)?.[1] ?? "").trim();
+        if (!isValidYouTubeVideoId(youtubeVideoId)) return null;
+        const title = (/<title>([\s\S]*?)<\/title>/i.exec(block)?.[1] ?? "").trim();
+        const description = (/<media:description>([\s\S]*?)<\/media:description>/i.exec(block)?.[1] ?? "").trim();
+        const publishedAt = (/<published>([^<]+)<\/published>/i.exec(block)?.[1] ?? new Date().toISOString()).trim();
+        return {
+          id: `yt-${youtubeVideoId}`,
+          youtubeVideoId,
+          title,
+          description,
+          publishedAt,
+          thumbnailUrl: `https://i.ytimg.com/vi/${youtubeVideoId}/hqdefault.jpg`,
+          watchUrl: `https://www.youtube.com/watch?v=${youtubeVideoId}`,
+          status: "published",
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
   } catch {
     return [];
   }

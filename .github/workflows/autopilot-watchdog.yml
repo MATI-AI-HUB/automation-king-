@@ -12,24 +12,26 @@ jobs:
     steps:
       - name: Wake Render Media API
         run: |
-          curl -fsSL --max-time 25 "https://banglar-voice-api.onrender.com/api/health" || true
+          curl -sS --max-time 25 "https://banglar-voice-api.onrender.com/api/health" || true
 
       - name: Trigger Supabase 14m Article Ingest
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          TARGET_URL="${SUPABASE_URL:-https://fqqdpngmftoddffvdukn.supabase.co}/functions/v1/ingest"
-          curl -fsSL --max-time 55 -X POST "$TARGET_URL" \
+          HTTP_CODE=$(curl -sS -o /tmp/ingest.out -w "%{http_code}" --max-time 55 -X POST "https://fqqdpngmftoddffvdukn.supabase.co/functions/v1/ingest" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "x-cron-secret: ${CRON_SECRET}" \
             -H "Content-Type: application/json" \
-            -d '{"source":"github-actions-14m"}'
+            -d '{"source":"github-actions-14m"}')
+          echo "Supabase ingest HTTP $HTTP_CODE"
+          cat /tmp/ingest.out
+          test "$HTTP_CODE" -ge 200 -a "$HTTP_CODE" -lt 300
 
       - name: Trigger Render YouTube Video Sync
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl -fsSL --max-time 30 -X POST "https://onrender.com" \
+          curl -sS --max-time 30 -X POST "https://banglar-voice-api.onrender.com/api/cron/youtube-sync" \
             -H "x-cron-secret: ${CRON_SECRET}" || true
