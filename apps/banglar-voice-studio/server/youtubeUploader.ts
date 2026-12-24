@@ -229,7 +229,7 @@ export async function uploadBroadcastMp4ToYouTube(
 
 export async function fetchChannelVideosFromYouTube(
   limit = 12,
-  tenantId?: string,
+  tenantId?: string | { tenantId?: string },
 ): Promise<Array<{
   id: string;
   youtubeVideoId: string;
@@ -240,90 +240,101 @@ export async function fetchChannelVideosFromYouTube(
   watchUrl: string;
   status: string;
 }>> {
+  const resolvedTenant = typeof tenantId === 'string' ? tenantId : tenantId?.tenantId;
+  const maxItems = Math.min(Math.max(1, Number(limit) || 12), 50);
+  const validId = (id: string) => /^[A-Za-z0-9_-]{11}$/.test(id);
+
+  // 1. Authenticated YouTube Data API v3
   try {
-    const cfg = resolveYouTubeUploadConfig({ tenantId });
-    if (!cfg) return [];
-
-    const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetch);
-    const channelRes = await fetch(
-      "https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true",
-      {
+    const cfg = resolveYouTubeUploadConfig({ tenantId: resolvedTenant });
+    if (cfg) {
+      const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetch);
+      const channelUrl = "https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true";
+      const channelRes = await fetch(channelUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(15_000),
-      },
-    );
-    if (!channelRes.ok) return [];
-
-    const channelJson = (await channelRes.json()) as {
-      items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
-    };
-    const uploadsPlaylistId =
-      channelJson.items?.[0]?.contentDetails?.relatedPlaylists?.uploads?.trim();
-    if (!uploadsPlaylistId) return [];
-
-    const maxResults = Math.min(Math.max(1, Number(limit) || 12), 50);
-    const playlistRes = await fetch(
-      `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=${encodeURIComponent(uploadsPlaylistId)}&maxResults=${maxResults}`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(15_000),
-      },
-    );
-    if (!playlistRes.ok) return [];
-
-    const playlistJson = (await playlistRes.json()) as {
-      items?: Array<{
-        snippet?: {
-          title?: string;
-          description?: string;
-          publishedAt?: string;
-          resourceId?: { videoId?: string };
-          thumbnails?: {
-            high?: { url?: string };
-            medium?: { url?: string };
-            default?: { url?: string };
-          };
+      });
+      if (channelRes.ok) {
+        const channelJson = (await channelRes.json()) as {
+          items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
         };
-      }>;
-    };
-
-    return (playlistJson.items ?? [])
-      .map((item) => {
-        const snippet = item.snippet ?? {};
-        const youtubeVideoId = (snippet.resourceId?.videoId ?? "").trim();
-        if (!isValidYoutubeVideoId(youtubeVideoId)) return null;
-        return {
-          id: `yt-${youtubeVideoId}`,
-          youtubeVideoId,
-          title: snippet.title ?? "",
-          description: snippet.description ?? "",
-          publishedAt: snippet.publishedAt ?? new Date().toISOString(),
-          thumbnailUrl:
-            snippet.thumbnails?.high?.url ??
-            snippet.thumbnails?.medium?.url ??
-            snippet.thumbnails?.default?.url ??
-            `https://www.youtube.com/watch?v=${youtubeVideoId}`,
-          status: "published",
-        };
-      })
-      .filter((v): v is NonNullable<typeof v> => v !== null);
-    } catch {
+        const uploadsPlaylistId =
+          channelJson.items?.[0]?.contentDetails?.relatedPlaylists?.uploads?.trim();
+        if (uploadsPlaylistId) {
+          const playlistUrl =
+            "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=" +
+            encodeURIComponent(uploadsPlaylistId) +
+            "&maxResults=" +
+            maxItems;
+          const playlistRes = await fetch(playlistUrl, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (playlistRes.ok) {
+            const playlistJson = (await playlistRes.json()) as {
+              items?: Array<{
+                snippet?: {
+                  title?: string;
+                  description?: string;
+                  publishedAt?: string;
+                  resourceId?: { videoId?: string };
+                  thumbnails?: {
+                    high?: { url?: string };
+                    medium?: { url?: string };
+                    default?: { url?: string };
+                  };
+                };
+              }>;
+            };
+            const items = (playlistJson.items ?? [])
+              .map((item) => {
+                const snippet = item.snippet ?? {};
+                const youtubeVideoId = (snippet.resourceId?.videoId ?? "").trim();
+                if (!validId(youtubeVideoId)) return null;
+                return {
+                  id: `yt-${youtubeVideoId}`,
+                  youtubeVideoId,
+                  title: snippet.title ?? "",
+                  description: snippet.description ?? "",
+                  publishedAt: snippet.publishedAt ?? new Date().toISOString(),
+                  thumbnailUrl:
+                    snippet.thumbnails?.high?.url ??
+                    snippet.thumbnails?.medium?.url ??
+                    snippet.thumbnails?.default?.url ??
+                    `https://i.ytimg.com/vi/${youtubeVideoId}/hqdefault.jpg`,
+                  watchUrl: `https://www.youtube.com/watch?v=${youtubeVideoId}`,
+                  status: "published",
+                };
+              })
+              .filter((v): v is NonNullable<typeof v> => v !== null);
+            if (items.length > 0) return items;
+          }
+        }
+      }
+    }
+  } catch {
     // Fall through to zero-quota YouTube RSS feed
   }
 
-  const channelId = (process.env.YOUTUBE_CHANNEL_ID || process.env.NEXT_PUBLIC_YOUTUBE_CHANNEL_ID || "").trim();
+  // 2. Zero-quota Public YouTube Channel RSS Fallback
+  const channelId = (
+    process.env.YOUTUBE_CHANNEL_ID ||
+    process.env.NEXT_PUBLIC_YOUTUBE_CHANNEL_ID ||
+    ""
+  ).trim();
   if (!channelId) return [];
   try {
-    const rssUrl = "https://" + "www.youtube." + "com/" + "feeds/" + "videos.xml?channel_id=" + encodeURIComponent(channelId);
+    const rssUrl =
+      "https://www.youtube.com/feeds/videos.xml?channel_id=" + encodeURIComponent(channelId);
     const rssRes = await fetch(rssUrl, { signal: AbortSignal.timeout(12_000) });
     if (!rssRes.ok) return [];
     const xml = await rssRes.text();
-    const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)].slice(0, maxResults);
+    const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)].slice(0, maxItems);
     return entries
       .map((m) => {
         const block = m[1] ?? "";
         const youtubeVideoId = (/<yt:videoId>([^<]+)<\/yt:videoId>/i.exec(block)?.[1] ?? "").trim();
-        if (!isValidYouTubeVideoId(youtubeVideoId)) return null;
+        if (!validId(youtubeVideoId)) return null;
         const title = (/<title>([\s\S]*?)<\/title>/i.exec(block)?.[1] ?? "").trim();
         const description = (/<media:description>([\s\S]*?)<\/media:description>/i.exec(block)?.[1] ?? "").trim();
         const publishedAt = (/<published>([^<]+)<\/published>/i.exec(block)?.[1] ?? new Date().toISOString()).trim();
