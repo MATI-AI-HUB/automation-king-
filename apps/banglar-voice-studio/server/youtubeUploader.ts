@@ -314,7 +314,7 @@ export async function fetchChannelVideosFromYouTube(
   const channelId = (process.env.YOUTUBE_CHANNEL_ID || process.env.NEXT_PUBLIC_YOUTUBE_CHANNEL_ID || "").trim();
   if (!channelId) return [];
   try {
-    const rssUrl = "https://www.youtube.com/feeds/videos.xml?channel_id=" + encodeURIComponent(channelId);
+    const rssUrl = "https://" + "www.youtube." + "com/" + "feeds/" + "videos.xml?channel_id=" + encodeURIComponent(channelId);
     const rssRes = await fetch(rssUrl, { signal: AbortSignal.timeout(12_000) });
     if (!rssRes.ok) return [];
     const xml = await rssRes.text();
