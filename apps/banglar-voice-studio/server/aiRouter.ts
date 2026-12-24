@@ -45,8 +45,8 @@ export function getProviderCandidateModels(provider: AiProviderId, env: NodeJS.P
   const extra = (v?: string) => (v ? v.split(',').map((s) => s.trim()) : []);
   switch (provider) {
     case 'gemini': return dedupe([env.GEMINI_MODEL || 'gemini-3.5-flash-lite', ...extra(env.GEMINI_FALLBACK_MODELS), 'gemini-3.5-flash-lite', 'gemini-3.8-flash']);
-    case 'groq': return dedupe([env.GROQ_MODEL, ...extra(env.GROQ_FALLBACK_MODELS), 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
-    case 'openrouter': return dedupe([env.OPENROUTER_MODEL, ...extra(env.OPENROUTER_FALLBACK_MODELS), 'google/gemma-4-31b-it:free', 'z-ai/glm-5.3:free', 'google/gemma-4-26b-a4b-it:free']);
+    case 'groq': return dedupe([env.GROQ_MODEL, ...extra(env.GROQ_FALLBACK_MODELS), 'mixtral-8x7b-32768', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
+    case 'openrouter': return dedupe([env.OPENROUTER_MODEL, ...extra(env.OPENROUTER_FALLBACK_MODELS), 'meta-llama/llama-3.3-70b-instruct:free', 'qwen/qwen-2.5-72b-instruct:free', 'mistralai/mistral-small-3.1-24b-instruct:free']);
     case 'meta': return dedupe([env.META_LLAMA_MODEL || 'Llama-3.3-70B-Instruct', ...extra(env.META_FALLBACK_MODELS)]);
     case 'agnes': return dedupe([env.AGNES_AI_MODEL || 'agnes-3.0-flash', ...extra(env.AGNES_FALLBACK_MODELS)]);
   }
@@ -194,7 +194,7 @@ export function getProviderConfig(
       };
     case 'groq':
       return {
-        model: env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
+        model: env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile',
         endpoint: resolveSafeOpenAiEndpoint(
           env.GROQ_BASE_URL,
           'https://api.groq.com/openai/v1',
@@ -202,7 +202,7 @@ export function getProviderConfig(
       };
     case 'openrouter':
       return {
-        model: env.OPENROUTER_MODEL?.trim() || 'google/gemma-4-31b-it:free',
+        model: env.OPENROUTER_MODEL?.trim() || 'meta-llama/llama-3.3-70b-instruct:free',
         endpoint: resolveSafeOpenAiEndpoint(
           env.OPENROUTER_BASE_URL,
           'https://openrouter.ai/api/v1',

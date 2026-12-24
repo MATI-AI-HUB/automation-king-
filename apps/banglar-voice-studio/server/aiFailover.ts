@@ -618,8 +618,8 @@ export function createRouterFromEnv(env: Record<string, string | undefined>, dep
         // Fast; free plan = 30 RPM, ~1K RPD, 8K TPM, 200K TPD PER MODEL (org-wide). Keep prompts small.
         id: 'groq', kind: 'openai', baseUrl: 'https://api.groq.com/openai/v1', apiKey: env.GROQ_API_KEY,
         models: [
-          { prefer: [/^openai\/gpt-oss-120b$/, 'openai/gpt-oss-120b'], limits: { rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 }, extraBody: { reasoning_effort: 'low' } },
-          { prefer: [/^qwen\/qwen3/, 'qwen/qwen3.8-27b'], limits: { rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 } },
+          { prefer: [/^openai\/gpt-oss-120b$/, 'llama-3.3-70b-versatile'], limits: { rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 }, extraBody: { reasoning_effort: 'low' } },
+          { prefer: [/^qwen\/qwen3/, 'mixtral-8x7b-32768'], limits: { rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 } },
           { prefer: [/^openai\/gpt-oss-20b$/], limits: { rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 }, extraBody: { reasoning_effort: 'low' } },
           { prefer: [/^llama-3\.3-70b/], limits: { rpm: 30, rpd: 1000, tpm: 6000, tpd: 100_000 } },
           { prefer: [/^llama-3\.1-8b-instant$/, 'llama-3.1-8b-instant'], limits: { rpm: 30, rpd: 14_400, tpm: 6000, tpd: 500_000 } },
@@ -636,7 +636,7 @@ export function createRouterFromEnv(env: Record<string, string | undefined>, dep
       },
       {
         // OpenAI-compatible; ~30 RPM per account (third-party listing; daily cap unpublished). Model names churn.
-        id: 'agnes', kind: 'openai', baseUrl: 'https://apihub.agnes-ai.com/v1', apiKey: env.AGNESAI_API_KEY, supportsJsonMode: false,
+        id: 'agnes', kind: 'openai', baseUrl: 'https://apihub.agnes-ai.com/v1', apiKey: env.AGNESAI_API_KEY, supportsJsonMode: true,
         models: [{ prefer: [/^agnes-[\d.]+-flash$/, 'agnes-3.0-flash'], limits: { rpm: 30 } }],
       },
     ],
