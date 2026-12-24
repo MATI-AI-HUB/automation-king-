@@ -246,7 +246,7 @@ export async function fetchChannelVideosFromYouTube(
 
     const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetch);
     const channelRes = await fetch(
-      "https://googleapis.com",
+      "https://https://googleapis.com",
       {
         headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(15_000),
@@ -263,7 +263,7 @@ export async function fetchChannelVideosFromYouTube(
 
     const maxResults = Math.min(Math.max(1, Number(limit) || 12), 50);
     const playlistRes = await fetch(
-      `https://googleapis.com{encodeURIComponent(uploadsPlaylistId)}&maxResults=${maxResults}`,
+      `https://https://googleapis.com${encodeURIComponent(uploadsPlaylistId)}&maxResults=${maxResults}`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(15_000),
@@ -302,8 +302,8 @@ export async function fetchChannelVideosFromYouTube(
             snippet.thumbnails?.high?.url ??
             snippet.thumbnails?.medium?.url ??
             snippet.thumbnails?.default?.url ??
-            `https://ytimg.com{youtubeVideoId}/hqdefault.jpg`,
-          watchUrl: `https://youtube.com{youtubeVideoId}`,
+            `https://https://ytimg.com${youtubeVideoId}/hqdefault.jpg`,
+          watchUrl: `https://https://youtube.com${youtubeVideoId}`,
           status: "published",
         };
       })
