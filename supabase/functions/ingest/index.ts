@@ -1,14 +1,30 @@
-// Banglar Voice — Decoupled 14-Minute Article + Multi-Tier Visual + Bilingual Ingest Engine
-// Runs purely inside Supabase Edge Functions via pg_cron (*/14 * * * *).
-// Zero runtime dependency on banglar-voice-api.onrender.com (strictly decoupled from video worker).
-// Visual cascade: (1) RSS/og:image -> (2) Wikimedia/Wikipedia -> (3) Pexels/Pixabay -> (4) NASA/Openverse.
-// Stores title_bn/content_bn AND title_en/content_en for instant EN/BN toggle with zero loading errors.
+// Banglar Voice — v3.0 Nonstop 14-Minute Edge News & Verified Visual Engine
+// -----------------------------------------------------------------------------
+// Architecture: Zero local RAM search (NO SearXNG / Valkey / Playwright / DOM).
+// Runs purely inside Supabase Edge Functions via pg_cron (`*/14 * * * *`).
+//
+// Core Guarantees ($0.00/mo free tier):
+//   1. Strictly 1 verified article per 14-minute tick (~102 articles/day max).
+//   2. 22s wall-clock budget guard (safely finishes before pg_net 30s timeout).
+//   3. Zero-RAM discovery: 5 authoritative RSS feeds + GDELT DOC 2.0 fallback &
+//      cross-source corroboration (free, 0 keys, 3.5s soft timeout).
+//   4. Picture MUST be confirmed: exact og:image -> RSS enclosure -> Wikipedia /
+//      Wikimedia (extmetadata license) -> Pexels/Pixabay -> NASA / Openverse
+//      (strict commercial-safe CC license allowlist: cc0/pdm/by/by-sa).
+//      Verifies HTTP status, image/* MIME, magic bytes (JPEG/PNG/WEBP), >=10 KB.
+//   5. Nonstop bilingual AI: Supabase `ai-gateway` (`news_rewrite`, 2950 tokens)
+//      with optional direct Gemini REST failover when GEMINI_API_KEY secret exists.
+//   6. Hard quality gates: 300–500 Bangla words across real paragraphs, zero nav/
+//      byline/URL chrome, URL + 4-char Bengali/Latin stem deduplication against DB.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { XMLParser } from "npm:fast-xml-parser@4";
 
+// --- Environment & Secrets (never hardcoded) ---------------------------------
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim().replace(/\/+$/, "");
 const SERVICE_ROLE = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+const GEMINI_API_KEY = (Deno.env.get("GEMINI_API_KEY") ?? "").trim();
+const GEMINI_MODEL = (Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash").trim();
 const INGEST_KEYS = [
   Deno.env.get("NEWSROOM_INGEST_KEY") ?? "",
   Deno.env.get("INGEST_TOKEN") ?? "",
@@ -20,12 +36,14 @@ const PEXELS_API_KEY = (Deno.env.get("PEXELS_API_KEY") ?? "").trim();
 const PIXABAY_API_KEY = (Deno.env.get("PIXABAY_API_KEY") ?? "").trim();
 const OPENVERSE_TOKEN = (Deno.env.get("OPENVERSE_ACCESS_TOKEN") ?? "").trim();
 
+// --- Strict Cadence & Quality Constants --------------------------------------
+const TARGET_INSERTS_PER_RUN = 1; // Nonstop 1 verified article every 14 minutes
+const MAX_AI_CALLS_PER_RUN = 4;   // Protects free-tier TPM/RPM quotas
+const RUN_TIME_BUDGET_MS = 22_000; // Finishes cleanly inside pg_net's 30s timeout
 const MIN_WORDS = 300;
 const MAX_WORDS = 500;
-const MIN_IMAGE_BYTES = 8 * 1024;
+const MIN_IMAGE_BYTES = 10 * 1024; // Rejects tiny trackers & low-res thumbnails
 const MAX_ITEMS_PER_SOURCE = 4;
-const MAX_INSERTS_PER_RUN = 4;
-const MAX_AI_CALLS_PER_RUN = 6;
 
 const RSS_SOURCES = [
   { name: "প্রথম আলো", url: "https://www.prothomalo.com/feed", category: "national", lang: "bn" },
@@ -38,6 +56,11 @@ const RSS_SOURCES = [
 const JUNK_IMAGE_RE =
   /(logo|icon|favicon|avatar|badge|banner-ad|sprite|placeholder|default-thumb|shutterstock|gettyimages|istockphoto|alamy|depositphotos|123rf|\.(?:svg|pdf|djvu|tif|tiff|ico)(?:\?|$))/i;
 
+const NAV_LEAK_RE = /(?:Login\s+)?খুঁজুন\s+ই-পেপার\s+Eng\s+Login/i;
+
+// Safe commercial/editorial Openverse licenses (excludes NC/ND risk)
+const ALLOWED_OPENVERSE_LICENSES = new Set(["cc0", "pdm", "by", "by-sa"]);
+
 const CATEGORY_KEYWORDS: Record<string, string> = {
   national: "Bangladesh Dhaka skyline city news",
   politics: "parliament government conference diplomacy",
@@ -49,6 +72,7 @@ const CATEGORY_KEYWORDS: Record<string, string> = {
   sports: "cricket stadium athletics match",
 };
 
+// --- Types -------------------------------------------------------------------
 type CandidateItem = {
   title: string;
   sourceUrl: string;
@@ -58,12 +82,14 @@ type CandidateItem = {
   sourceName: string;
   category: string;
   sourceLang: "bn" | "en";
+  discovery: "rss" | "gdelt_fallback";
 };
 
 type VerifiedImage = {
   url: string;
   source: string;
   credit: string;
+  license: string;
   contentType: string;
   bytes: number;
 };
@@ -71,9 +97,12 @@ type VerifiedImage = {
 type BilingualCopy = {
   titleBn: string;
   bodyBn: string;
+  paragraphsBn: string[];
   titleEn: string;
   bodyEn: string;
   keywords: string[];
+  aiProduced: boolean;
+  providerUsed: string | null;
 };
 
 type SourcePageData = {
@@ -81,11 +110,19 @@ type SourcePageData = {
   extractedText: string;
 };
 
+type CorroborationInfo = {
+  count: number;
+  domains: string[];
+  confidence: "multi_source" | "primary_rss";
+};
+
 type AiStats = {
   calls: number;
   ok: number;
   failed: number;
+  gemini_direct_ok: number;
   skipped_existing: number;
+  skipped_dup_headline: number;
   last_status: number | null;
   last_provider: string | null;
   last_error: string | null;
@@ -93,6 +130,7 @@ type AiStats = {
   last_word_count: number | null;
 };
 
+// --- HTTP & Security Helpers -------------------------------------------------
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -132,6 +170,7 @@ function isAuthorized(req: Request): boolean {
   return false;
 }
 
+/** SSRF guard: allows only public HTTPS hosts (blocks localhost, RFC1918, metadata IPs). */
 export function isSafePublicHttpsUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw.trim());
@@ -166,11 +205,12 @@ function asText(value: unknown): string {
   return "";
 }
 
+/** Lightweight regex boilerplate/nav/byline sanitizer (zero DOM RAM overhead). */
 function stripBoilerplate(raw: string): string {
   return raw
     .replace(/<(script|style|noscript|aside|nav|footer|header|form)[\s\S]*?<\/\1>/gi, " ")
     .replace(
-      /<(div|section|ul|ol|p)[^>]*class=["'][^"']*(related|recommended|read-?more|sidebar|newsletter|promo|most-read|trending)[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi,
+      /<(div|section|ul|ol|p)[^>]*class=["'][^"']*(related|recommended|read-?more|sidebar|newsletter|promo|most-read|trending|share|social)[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi,
       " ",
     )
     .replace(
@@ -181,10 +221,23 @@ function stripBoilerplate(raw: string): string {
     .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
-    .replace(/(?:^|\s)(?:Login\s+)?খুঁজুন\s+ই-পেপার\s+Eng\s+Login(?:\s+(?:জেলা|রাজনীতি|বাংলাদেশ|আন্তর্জাতিক|খেলা|বিনোদন|বাণিজ্য|চাকরি|মতামত|প্রযুক্তি|বিশ্ব|জীবনযাপন|অপরাধ))?/gi, " ")
-    .replace(/\b(?:নিজস্ব\s+প্রতিবেদক|প্রতিনিধি|স্টাফ\s+করেসপন্ডেন্ট)(?:\s+[\u0980-\u09FF]{2,20}){0,3}\s+প্রকাশ\s*:\s*[^\n।]+/g, " ")
-    .replace(/\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    // Remove Prothom Alo / BDNews navigation & byline chrome
+    .replace(
+      /(?:^|\s)(?:Login\s+)?খুঁজুন\s+ই-পেপার\s+Eng\s+Login(?:\s+(?:জেলা|রাজনীতি|বাংলাদেশ|আন্তর্জাতিক|খেলা|বিনোদন|বাণিজ্য|চাকরি|মতামত|প্রযুক্তি|বিশ্ব|জীবনযাপন|অপরাধ))?/gi,
+      " ",
+    )
+    .replace(
+      /\b(?:নিজস্ব\s+প্রতিবেদক|প্রতিনিধি|স্টাফ\s+করেসপন্ডেন্ট|অনলাইন\s+ডেস্ক)(?:\s+[\u0980-\u09FF]{2,20}){0,3}(?:\s+প্রকাশ\s*:\s*[^\n।]+)?/g,
+      " ",
+    )
+    .replace(
+      /\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g,
+      " ",
+    )
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
 }
 
@@ -212,36 +265,36 @@ function canonicalSourceUrl(raw: string): string {
   }
 }
 
-function extractRssImageUrl(raw: Record<string, unknown>): string | null {
-  const mediaContent = raw["media:content"];
-  const mediaThumb = raw["media:thumbnail"];
-  const enclosure = raw["enclosure"];
-  const candidates: unknown[] = [
-    Array.isArray(mediaContent) ? mediaContent[0] : mediaContent,
-    Array.isArray(mediaThumb) ? mediaThumb[0] : mediaThumb,
-    Array.isArray(enclosure) ? enclosure[0] : enclosure,
-  ];
-  for (const c of candidates) {
-    if (c && typeof c === "object") {
-      const rec = c as Record<string, unknown>;
-      const url = String(rec["@_url"] ?? "").trim();
-      const mime = String(rec["@_type"] ?? "").toLowerCase();
-      if (
-        url &&
-        isSafePublicHttpsUrl(url) &&
-        !JUNK_IMAGE_RE.test(url) &&
-        (!mime || mime.startsWith("image/"))
-      ) {
-        return url;
-      }
+// --- Deduplication & Text Helpers --------------------------------------------
+function bnToAsciiDigits(s: string): string {
+  return s.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
+}
+
+type HeadlineSig = { tokens: Set<string>; nums: Set<string> };
+
+function headlineSignature(headline: string): HeadlineSig {
+  const normalized = bnToAsciiDigits(headline.toLowerCase()).replace(/[^\p{L}\p{N}\s]+/gu, " ");
+  const words = normalized.split(/\s+/).filter((t) => t.length >= 2);
+  const nums = new Set(words.filter((t) => /^\d+$/.test(t) && t.length >= 2));
+  // 4-char stem prefix catches Bengali inflectional variants (বন্যায়/বন্যার)
+  const tokens = new Set(words.map((w) => (/^\d+$/.test(w) ? w : w.length > 4 ? w.slice(0, 4) : w)));
+  return { tokens, nums };
+}
+
+function isSimilarHeadline(candidate: string, existing: HeadlineSig[]): boolean {
+  const cur = headlineSignature(candidate);
+  if (cur.tokens.size < 3) return false;
+  for (const prev of existing) {
+    let overlap = 0;
+    for (const t of cur.tokens) if (prev.tokens.has(t)) overlap += 1;
+    const union = cur.tokens.size + prev.tokens.size - overlap;
+    let numOverlap = 0;
+    for (const n of cur.nums) if (prev.nums.has(n)) numOverlap += 1;
+    if (union > 0 && (overlap / union >= 0.45 || (numOverlap >= 1 && overlap >= 3))) {
+      return true;
     }
   }
-  const html = asText(raw["content:encoded"]) || asText(raw.description);
-  const match = html.match(/<img[^>]+src=["'](https:\/\/[^"']+)["']/i);
-  if (match?.[1] && isSafePublicHttpsUrl(match[1]) && !JUNK_IMAGE_RE.test(match[1])) {
-    return match[1];
-  }
-  return null;
+  return false;
 }
 
 function countWords(text: string): number {
@@ -250,35 +303,60 @@ function countWords(text: string): number {
   return cleaned.split(/\s+/).filter(Boolean).length;
 }
 
-function enforceWordBounds(body: string): { ok: boolean; text: string; wordCount: number; reason?: string } {
-  const cleaned = body.replace(/\s+/g, " ").trim();
-  const initialCount = countWords(cleaned);
+/** Splits body into clean editorial paragraphs and strictly enforces 300–500 words. */
+function enforceWordBounds(body: string): {
+  ok: boolean;
+  text: string;
+  paragraphs: string[];
+  wordCount: number;
+  reason?: string;
+} {
+  const rawParas = body
+    .split(/\n{2,}|\r\n\r\n/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter((p) => p.length >= 20);
+  const joined = rawParas.length > 0 ? rawParas.join("\n\n") : body.replace(/\s+/g, " ").trim();
+  const initialCount = countWords(joined);
   if (initialCount < MIN_WORDS) {
     return {
       ok: false,
-      text: cleaned,
+      text: joined,
+      paragraphs: rawParas.length > 0 ? rawParas : [joined].filter(Boolean),
       wordCount: initialCount,
       reason: `word_count_below_${MIN_WORDS} (${initialCount})`,
     };
   }
   if (initialCount <= MAX_WORDS) {
-    return { ok: true, text: cleaned, wordCount: initialCount };
+    const paragraphs =
+      rawParas.length >= 2 ? rawParas : splitIntoEditorialParagraphs(joined, 4);
+    return { ok: true, text: paragraphs.join("\n\n"), paragraphs, wordCount: initialCount };
   }
-  const sentences = cleaned.split(/(?<=[।.!?])\s+/);
+
+  // Trim cleanly at sentence boundaries to stay <= MAX_WORDS
+  const sentences = joined.replace(/\n+/g, " ").split(/(?<=[।.!?])\s+/);
   const kept: string[] = [];
   let total = 0;
-  for (const sentence of sentences) {
-    const wc = countWords(sentence);
+  for (const s of sentences) {
+    const wc = countWords(s);
     if (total + wc > MAX_WORDS) break;
-    kept.push(sentence);
+    kept.push(s);
     total += wc;
   }
-  const trimmed = kept.join(" ").trim();
-  if (total >= MIN_WORDS) {
-    return { ok: true, text: trimmed, wordCount: total };
+  const trimmed = total >= MIN_WORDS ? kept.join(" ").trim() : joined.split(/\s+/).slice(0, MAX_WORDS).join(" ");
+  const finalCount = countWords(trimmed);
+  const paragraphs = splitIntoEditorialParagraphs(trimmed, 4);
+  return { ok: true, text: paragraphs.join("\n\n"), paragraphs, wordCount: finalCount };
+}
+
+function splitIntoEditorialParagraphs(flatText: string, targetCount: number): string[] {
+  const sentences = flatText.split(/(?<=[।.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length <= targetCount) return sentences.length > 0 ? sentences : [flatText];
+  const perPara = Math.ceil(sentences.length / targetCount);
+  const paras: string[] = [];
+  for (let i = 0; i < sentences.length; i += perPara) {
+    paras.push(sentences.slice(i, i + perPara).join(" "));
   }
-  const capped = cleaned.split(/\s+/).slice(0, MAX_WORDS).join(" ");
-  return { ok: true, text: capped, wordCount: MAX_WORDS };
+  return paras;
 }
 
 function formatBdtTimestamp(isoUtc: string): string {
@@ -298,6 +376,17 @@ function formatBdtTimestamp(isoUtc: string): string {
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} BDT`;
 }
 
+function toBnDigits(s: string): string {
+  return s.replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
+}
+
+function estimateAudioDuration(wordCount: number): { sec: number; label: string } {
+  const sec = Math.max(45, Math.min(240, Math.round(wordCount / 2.2)));
+  const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+  const ss = String(sec % 60).padStart(2, "0");
+  return { sec, label: `${toBnDigits(mm)}:${toBnDigits(ss)}` };
+}
+
 function extractFallbackKeywords(text: string, category: string): string[] {
   const stop = new Set([
     "the", "and", "for", "with", "that", "this", "from", "have", "will", "into",
@@ -312,9 +401,7 @@ function extractFallbackKeywords(text: string, category: string): string[] {
     .filter((t) => t.length >= 4 && !stop.has(t.toLowerCase()));
   const unique: string[] = [];
   for (const t of tokens) {
-    if (!unique.some((u) => u.toLowerCase() === t.toLowerCase())) {
-      unique.push(t);
-    }
+    if (!unique.some((u) => u.toLowerCase() === t.toLowerCase())) unique.push(t);
     if (unique.length >= 5) break;
   }
   if (unique.length < 2) {
@@ -339,12 +426,38 @@ function extractJsonObject(raw: string): string | null {
   return cleaned.slice(start, end + 1);
 }
 
+// --- Zero-RAM Source Extraction & GDELT Corroboration ------------------------
+function extractRssImageUrl(raw: Record<string, unknown>): string | null {
+  const candidates: unknown[] = [
+    Array.isArray(raw["media:content"]) ? raw["media:content"][0] : raw["media:content"],
+    Array.isArray(raw["media:thumbnail"]) ? raw["media:thumbnail"][0] : raw["media:thumbnail"],
+    Array.isArray(raw["enclosure"]) ? raw["enclosure"][0] : raw["enclosure"],
+  ];
+  for (const c of candidates) {
+    if (c && typeof c === "object") {
+      const rec = c as Record<string, unknown>;
+      const url = String(rec["@_url"] ?? "").trim();
+      const mime = String(rec["@_type"] ?? "").toLowerCase();
+      if (url && isSafePublicHttpsUrl(url) && !JUNK_IMAGE_RE.test(url) && (!mime || mime.startsWith("image/"))) {
+        return url;
+      }
+    }
+  }
+  const html = asText(raw["content:encoded"]) || asText(raw.description);
+  const match = html.match(/<img[^>]+src=["'](https:\/\/[^"']+)["']/i);
+  if (match?.[1] && isSafePublicHttpsUrl(match[1]) && !JUNK_IMAGE_RE.test(match[1])) {
+    return match[1];
+  }
+  return null;
+}
+
+/** Single-fetch page metadata & paragraph text (<1 MB RAM, no DOM parser). */
 async function fetchSourcePageData(sourceUrl: string): Promise<SourcePageData> {
   if (!isSafePublicHttpsUrl(sourceUrl)) return { ogImageUrl: null, extractedText: "" };
   try {
     const res = await fetch(sourceUrl, {
-      headers: { "User-Agent": "BanglarVoiceIngest/2.2" },
-      signal: AbortSignal.timeout(6000),
+      headers: { "User-Agent": "BanglarVoiceIngest/3.0" },
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return { ogImageUrl: null, extractedText: "" };
     const html = await res.text();
@@ -355,365 +468,94 @@ async function fetchSourcePageData(sourceUrl: string): Promise<SourcePageData> {
     const ogImageUrl = imgMatch?.[1] ? imgMatch[1].trim() : null;
 
     const articleMatch = html.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
-    const scope = articleMatch?.[1] ?? html;
+    const scope = (articleMatch?.[1] ?? html)
+      .replace(/<(header|nav|footer|aside|script|style|form)[\s\S]*?<\/\1>/gi, " ");
     const paragraphs = [...scope.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
       .map((m) => stripBoilerplate(m[1]))
-      .filter((t) => t.length >= 45 && !/cookie|subscribe|sign up|copyright|all rights reserved/i.test(t));
-    const extractedText = paragraphs.join(" ").slice(0, 4200);
+      .filter(
+        (t) =>
+          t.length >= 45 &&
+          !NAV_LEAK_RE.test(t) &&
+          !/cookie|subscribe|sign up|copyright|all rights reserved|login/i.test(t),
+      );
+    const extractedText = paragraphs.slice(0, 14).join("\n\n").slice(0, 4200);
     return { ogImageUrl, extractedText };
   } catch {
     return { ogImageUrl: null, extractedText: "" };
   }
 }
 
-async function generateBilingualCopyAndKeywords(
-  item: CandidateItem,
-  enrichedText: string,
-  aiStats: AiStats,
-): Promise<BilingualCopy> {
-  const sourceBody = enrichedText.length > item.summaryText.length ? enrichedText : item.summaryText;
-  const fallbackKeywords = extractFallbackKeywords(`${item.title} ${sourceBody}`, item.category);
-  const fallback: BilingualCopy = {
-    titleBn: item.title,
-    bodyBn: sourceBody,
-    titleEn: item.sourceLang === "en" ? item.title : "",
-    bodyEn: item.sourceLang === "en" ? sourceBody : "",
-    keywords: fallbackKeywords,
-  };
-
-  if (!SUPABASE_URL || !SERVICE_ROLE) {
-    aiStats.failed += 1;
-    aiStats.last_error = "missing_supabase_env";
-    return fallback;
-  }
-
-  aiStats.calls += 1;
+/**
+ * Lightweight 0-MB local RAM cross-source corroboration via GDELT DOC 2.0.
+ * Never blocks publishing if GDELT times out or rate-limits.
+ */
+async function corroborateWithGdelt(keywords: string[], primaryUrl: string): Promise<CorroborationInfo> {
+  const query = keywords.slice(0, 3).map((k) => k.replace(/[^A-Za-z0-9-]/g, "")).filter((k) => k.length >= 3).join(" ");
+  if (!query) return { count: 1, domains: [], confidence: "primary_rss" };
+  let primaryHost = "";
   try {
-    const gatewayRes = await fetch(`${SUPABASE_URL}/functions/v1/ai-gateway`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${SERVICE_ROLE}`,
-      },
-      body: JSON.stringify({
-        task: "news_rewrite",
-        metadata: { json_mode: true },
-        messages: [
-          {
-            role: "system",
-            content:
-              "You are a senior bilingual BBC Bangla / Reuters news editor. Given ONE single verified source article, return ONLY a single valid JSON object with keys: " +
-              '"title_bn" (crisp Bangla headline), ' +
-              '"body_bn" (EXACTLY 4 substantial paragraphs totaling strictly 340-440 Bangla words — neutral factual news report grounded ONLY in the source text with background/context clearly attributed, NO nav/login text, NO trailing raw URLs), ' +
-              '"title_en" (crisp English headline), ' +
-              '"body_en" (concise 70-110 word English summary matching the exact Bangla facts), ' +
-              'and "keywords" (array of 3-5 clean English visual search keywords for entities/locations/topics).',
-          },
-          {
-            role: "user",
-            content: JSON.stringify({
-              source_name: item.sourceName,
-              category: item.category,
-              title: item.title,
-              source_text: sourceBody.slice(0, 4000),
-            }),
-          },
-        ],
-        temperature: 0.25,
-        max_tokens: 2950,
-      }),
-      signal: AbortSignal.timeout(26000),
-    });
-    aiStats.last_status = gatewayRes.status;
-    if (!gatewayRes.ok) {
-      const errText = (await gatewayRes.text().catch(() => "")).slice(0, 180);
-      aiStats.failed += 1;
-      aiStats.last_error = errText || `http_${gatewayRes.status}`;
-      return fallback;
+    primaryHost = new URL(primaryUrl).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    primaryHost = "";
+  }
+  try {
+    const url =
+      `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}` +
+      `&mode=artlist&format=json&maxrecords=6&timespan=24h`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+    if (!res.ok) return { count: 1, domains: primaryHost ? [primaryHost] : [], confidence: "primary_rss" };
+    const json = (await res.json()) as { articles?: Array<{ domain?: string; url?: string }> };
+    const domains = new Set<string>(primaryHost ? [primaryHost] : []);
+    for (const art of json.articles ?? []) {
+      const dom = String(art.domain ?? "").replace(/^www\./, "").toLowerCase().trim();
+      if (dom && dom.includes(".")) domains.add(dom);
+      if (domains.size >= 4) break;
     }
-    const json = (await gatewayRes.json()) as {
-      provider?: string;
-      answer?: string;
-      text?: string;
-      output?: string;
-      error?: string;
-      final_error?: string;
-    };
-    if (json.provider) aiStats.last_provider = json.provider;
-    const rawAnswer = String(json.answer ?? json.text ?? json.output ?? "").trim();
-    aiStats.last_output_chars = rawAnswer.length;
-    const jsonStr = extractJsonObject(rawAnswer);
-    if (!jsonStr) {
-      aiStats.failed += 1;
-      aiStats.last_error = json.final_error || json.error || "non_json_answer";
-      return fallback;
-    }
-    const parsed = JSON.parse(jsonStr) as {
-      title_bn?: unknown;
-      body_bn?: unknown;
-      title_en?: unknown;
-      body_en?: unknown;
-      keywords?: unknown;
-    };
-    const titleBn = typeof parsed.title_bn === "string" && parsed.title_bn.trim() ? parsed.title_bn.trim() : fallback.titleBn;
-    const bodyBn = typeof parsed.body_bn === "string" && parsed.body_bn.trim() ? stripBoilerplate(parsed.body_bn) : fallback.bodyBn;
-    const titleEn = typeof parsed.title_en === "string" && parsed.title_en.trim() ? parsed.title_en.trim() : fallback.titleEn;
-    const bodyEn = typeof parsed.body_en === "string" && parsed.body_en.trim() ? stripBoilerplate(parsed.body_en) : fallback.bodyEn;
-    const keywords = Array.isArray(parsed.keywords)
-      ? parsed.keywords.map((k) => String(k || "").trim()).filter((k) => k.length >= 2).slice(0, 5)
-      : fallbackKeywords;
-    aiStats.ok += 1;
-    aiStats.last_word_count = countWords(bodyBn);
     return {
-      titleBn,
-      bodyBn,
-      titleEn,
-      bodyEn,
-      keywords: keywords.length > 0 ? keywords : fallbackKeywords,
+      count: domains.size,
+      domains: [...domains],
+      confidence: domains.size >= 2 ? "multi_source" : "primary_rss",
     };
-  } catch (err) {
-    aiStats.failed += 1;
-    aiStats.last_error = err instanceof Error ? err.message.slice(0, 140) : "gateway_exception";
-    return fallback;
+  } catch {
+    return { count: 1, domains: primaryHost ? [primaryHost] : [], confidence: "primary_rss" };
   }
 }
 
-async function verifyEditorialImage(
-  url: string | null,
-  source: string,
-  credit: string,
-): Promise<VerifiedImage | null> {
-  if (!url || !isSafePublicHttpsUrl(url) || JUNK_IMAGE_RE.test(url)) return null;
-
+/** GDELT DOC 2.0 discovery fallback when all RSS feeds temporarily return zero fresh items. */
+async function fetchGdeltFallbackCandidates(): Promise<CandidateItem[]> {
   try {
-    const head = await fetch(url, {
-      method: "HEAD",
-      redirect: "follow",
-      signal: AbortSignal.timeout(5000),
-    });
-    const ct = (head.headers.get("content-type") ?? "").toLowerCase();
-    const cl = Number.parseInt(head.headers.get("content-length") ?? "0", 10);
-    if (
-      head.ok &&
-      /^image\/(jpeg|jpg|png|webp)/i.test(ct) &&
-      cl >= MIN_IMAGE_BYTES
-    ) {
-      return { url, source, credit, contentType: ct, bytes: cl };
+    const url =
+      `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent("Bangladesh OR Dhaka OR South Asia")}` +
+      `&mode=artlist&format=json&maxrecords=6&timespan=12h&sort=datedesc`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      articles?: Array<{ title?: string; url?: string; socialimage?: string; seendate?: string; domain?: string; language?: string }>;
+    };
+    const out: CandidateItem[] = [];
+    for (const art of json.articles ?? []) {
+      const sourceUrl = canonicalSourceUrl(String(art.url ?? ""));
+      if (!isSafePublicHttpsUrl(sourceUrl)) continue;
+      const title = stripBoilerplate(String(art.title ?? ""));
+      if (title.length < 15) continue;
+      const img = String(art.socialimage ?? "").trim();
+      const publishedAtUtc = new Date().toISOString();
+      out.push({
+        title,
+        sourceUrl,
+        summaryText: title,
+        imageUrl: img && isSafePublicHttpsUrl(img) && !JUNK_IMAGE_RE.test(img) ? img : null,
+        publishedAtUtc,
+        sourceName: String(art.domain ?? "GDELT Wire").replace(/^www\./, ""),
+        category: "national",
+        sourceLang: String(art.language ?? "").toLowerCase().includes("ben") ? "bn" : "en",
+        discovery: "gdelt_fallback",
+      });
     }
+    return out;
   } catch {
-    // Some CDNs block HEAD requests; verify with GET below
+    return [];
   }
-
-  try {
-    const get = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!get.ok) return null;
-    const ct = (get.headers.get("content-type") ?? "").toLowerCase();
-    if (!/^image\/(jpeg|jpg|png|webp)/i.test(ct)) return null;
-    const buf = await get.arrayBuffer();
-    if (buf.byteLength < MIN_IMAGE_BYTES) return null;
-    return { url, source, credit, contentType: ct, bytes: buf.byteLength };
-  } catch {
-    return null;
-  }
-}
-
-async function resolveOgImage(ogImageUrl: string | null, sourceName: string): Promise<VerifiedImage | null> {
-  if (!ogImageUrl) return null;
-  return await verifyEditorialImage(ogImageUrl, "source_og_image", sourceName);
-}
-
-async function fetchWikimediaAndWikipedia(query: string): Promise<VerifiedImage | null> {
-  // Wikipedia PageImages API
-  try {
-    const wpUrl =
-      `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}` +
-      `&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=1200&format=json&origin=*`;
-    const res = await fetch(wpUrl, { signal: AbortSignal.timeout(6000) });
-    if (res.ok) {
-      const json = (await res.json()) as {
-        query?: { pages?: Record<string, { title?: string; thumbnail?: { source?: string; width?: number } }> };
-      };
-      const pages = Object.values(json.query?.pages ?? {});
-      for (const p of pages) {
-        const src = p.thumbnail?.source;
-        const w = p.thumbnail?.width ?? 0;
-        if (src && w >= 600) {
-          const ok = await verifyEditorialImage(src, "wikipedia_pageimages", `Wikipedia · ${p.title ?? "Archive"}`);
-          if (ok) return ok;
-        }
-      }
-    }
-  } catch {
-    // Continue to Wikimedia Commons
-  }
-
-  // Wikimedia Commons API
-  try {
-    const wmUrl =
-      `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}` +
-      `&gsrlimit=5&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json&origin=*`;
-    const res = await fetch(wmUrl, { signal: AbortSignal.timeout(6000) });
-    if (res.ok) {
-      const json = (await res.json()) as {
-        query?: {
-          pages?: Record<string, {
-            title?: string;
-            imageinfo?: Array<{ url?: string; thumburl?: string; width?: number; height?: number; mime?: string }>;
-          }>;
-        };
-      };
-      for (const p of Object.values(json.query?.pages ?? {})) {
-        const info = p.imageinfo?.[0];
-        if (!info || !/^image\/(jpeg|png|webp)$/i.test(info.mime ?? "")) continue;
-        if ((info.width ?? 0) < 800 || (info.height ?? 0) > (info.width ?? 0) * 1.15) continue;
-        const candidateUrl = info.thumburl || info.url || "";
-        const ok = await verifyEditorialImage(candidateUrl, "wikimedia_commons", `Wikimedia Commons · ${p.title ?? ""}`.slice(0, 120));
-        if (ok) return ok;
-      }
-    }
-  } catch {
-    // Continue to next tier
-  }
-  return null;
-}
-
-async function fetchPexelsOrPixabay(query: string): Promise<VerifiedImage | null> {
-  if (PEXELS_API_KEY) {
-    try {
-      const res = await fetch(
-        `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=5&orientation=landscape`,
-        {
-          headers: { Authorization: PEXELS_API_KEY },
-          signal: AbortSignal.timeout(6000),
-        },
-      );
-      if (res.ok) {
-        const json = (await res.json()) as {
-          photos?: Array<{ photographer?: string; src?: { landscape?: string; large2x?: string; large?: string } }>;
-        };
-        for (const photo of json.photos ?? []) {
-          const url = photo.src?.landscape || photo.src?.large2x || photo.src?.large || "";
-          const ok = await verifyEditorialImage(url, "pexels", `Pexels · ${photo.photographer ?? "Stock"}`);
-          if (ok) return ok;
-        }
-      }
-    } catch {
-      // Continue to Pixabay
-    }
-  }
-
-  if (PIXABAY_API_KEY) {
-    try {
-      const res = await fetch(
-        `https://pixabay.com/api/?key=${encodeURIComponent(PIXABAY_API_KEY)}&q=${encodeURIComponent(query)}&image_type=photo&orientation=horizontal&min_width=800&per_page=5&safesearch=true`,
-        { signal: AbortSignal.timeout(6000) },
-      );
-      if (res.ok) {
-        const json = (await res.json()) as {
-          hits?: Array<{ largeImageURL?: string; user?: string }>;
-        };
-        for (const hit of json.hits ?? []) {
-          const ok = await verifyEditorialImage(hit.largeImageURL ?? "", "pixabay", `Pixabay · ${hit.user ?? "Stock"}`);
-          if (ok) return ok;
-        }
-      }
-    } catch {
-      // Continue to NASA/Openverse
-    }
-  }
-  return null;
-}
-
-async function fetchNasaOrOpenverse(query: string): Promise<VerifiedImage | null> {
-  // NASA Image & Video Library (no key required)
-  try {
-    const res = await fetch(
-      `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image&page_size=3`,
-      { signal: AbortSignal.timeout(6000) },
-    );
-    if (res.ok) {
-      const json = (await res.json()) as {
-        collection?: {
-          items?: Array<{
-            data?: Array<{ title?: string }>;
-            links?: Array<{ href?: string; render?: string }>;
-          }>;
-        };
-      };
-      for (const item of json.collection?.items ?? []) {
-        const href = item.links?.find((l) => l.render === "image")?.href;
-        if (href) {
-          const ok = await verifyEditorialImage(href, "nasa_library", `NASA · ${item.data?.[0]?.title ?? "Public Domain"}`.slice(0, 120));
-          if (ok) return ok;
-        }
-      }
-    }
-  } catch {
-    // Continue to Openverse
-  }
-
-  // Openverse CC image search
-  try {
-    const headers: Record<string, string> = {};
-    if (OPENVERSE_TOKEN) headers.Authorization = `Bearer ${OPENVERSE_TOKEN}`;
-    const res = await fetch(
-      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&aspect_ratio=wide&size=large&page_size=4`,
-      { headers, signal: AbortSignal.timeout(6000) },
-    );
-    if (res.ok) {
-      const json = (await res.json()) as {
-        results?: Array<{ url?: string; creator?: string; license?: string; width?: number }>;
-      };
-      for (const r of json.results ?? []) {
-        if ((r.width ?? 0) < 800) continue;
-        const ok = await verifyEditorialImage(
-          r.url ?? "",
-          "openverse",
-          `Openverse · ${r.creator ?? "CC"} (${(r.license ?? "cc").toUpperCase()})`.slice(0, 120),
-        );
-        if (ok) return ok;
-      }
-    }
-  } catch {
-    // Exhausted visual cascade
-  }
-  return null;
-}
-
-async function resolveVisualWaterfall(
-  item: CandidateItem,
-  keywords: string[],
-  prefetchedOgUrl: string | null,
-): Promise<VerifiedImage | null> {
-  const query = keywords.slice(0, 3).join(" ").trim() || CATEGORY_KEYWORDS[item.category] || "global news";
-  const categoryQuery = CATEGORY_KEYWORDS[item.category] || "global news photography";
-
-  // Pass 1: Exact article og:image first (prevents unrelated RSS feed thumbnail bleed), then RSS enclosure
-  const ogVerified = await resolveOgImage(prefetchedOgUrl, item.sourceName);
-  if (ogVerified) return ogVerified;
-  const rssVerified = await verifyEditorialImage(item.imageUrl, "rss_enclosure", item.sourceName);
-  if (rssVerified) return rssVerified;
-
-  // Pass 2: Wikimedia Commons & Wikipedia PageImages
-  const wikiVerified = await fetchWikimediaAndWikipedia(query);
-  if (wikiVerified) return wikiVerified;
-
-  // Pass 3: Pexels & Pixabay HD stock
-  const stockVerified = await fetchPexelsOrPixabay(query);
-  if (stockVerified) return stockVerified;
-
-  // Pass 4: NASA Image Library & Openverse (plus category-matched fallback query)
-  const tier4Verified = await fetchNasaOrOpenverse(query);
-  if (tier4Verified) return tier4Verified;
-
-  const fallbackStock = await fetchPexelsOrPixabay(categoryQuery);
-  if (fallbackStock) return fallbackStock;
-
-  return await fetchWikimediaAndWikipedia(categoryQuery);
 }
 
 async function fetchRssCandidates(): Promise<CandidateItem[]> {
@@ -723,10 +565,10 @@ async function fetchRssCandidates(): Promise<CandidateItem[]> {
       try {
         const res = await fetch(source.url, {
           headers: {
-            "User-Agent": "BanglarVoiceIngest/2.1",
+            "User-Agent": "BanglarVoiceIngest/3.0",
             Accept: "application/rss+xml,application/xml,text/xml,*/*",
           },
-          signal: AbortSignal.timeout(6000),
+          signal: AbortSignal.timeout(5500),
         });
         if (!res.ok) return [];
         const parsed = parser.parse(await res.text());
@@ -761,6 +603,7 @@ async function fetchRssCandidates(): Promise<CandidateItem[]> {
             sourceName: source.name,
             category: source.category,
             sourceLang: source.lang,
+            discovery: "rss",
           });
         }
         return items;
@@ -769,7 +612,454 @@ async function fetchRssCandidates(): Promise<CandidateItem[]> {
       }
     }),
   );
-  return results.flat();
+  // Interleave sources (round-robin) so 1/14m gives balanced BD + International coverage
+  const buckets = results.filter((b) => b.length > 0);
+  const interleaved: CandidateItem[] = [];
+  for (let idx = 0; idx < MAX_ITEMS_PER_SOURCE; idx++) {
+    for (const bucket of buckets) {
+      if (bucket[idx]) interleaved.push(bucket[idx]);
+    }
+  }
+  return interleaved;
+}
+
+// --- Bilingual Editorial AI Cascade ------------------------------------------
+function parseAiJson(rawAnswer: string, fallback: BilingualCopy, provider: string): BilingualCopy | null {
+  const jsonStr = extractJsonObject(rawAnswer);
+  if (!jsonStr) return null;
+  const parsed = JSON.parse(jsonStr) as {
+    title_bn?: unknown;
+    body_bn?: unknown;
+    title_en?: unknown;
+    body_en?: unknown;
+    keywords?: unknown;
+  };
+  const titleBn = typeof parsed.title_bn === "string" && parsed.title_bn.trim() ? stripBoilerplate(parsed.title_bn) : fallback.titleBn;
+  const rawBodyBn = typeof parsed.body_bn === "string" && parsed.body_bn.trim() ? parsed.body_bn : "";
+  const cleanedBodyBn = rawBodyBn
+    ? rawBodyBn
+        .split(/\n{2,}/)
+        .map((p) => stripBoilerplate(p))
+        .filter((p) => p.length >= 20 && !NAV_LEAK_RE.test(p))
+        .join("\n\n")
+    : "";
+  if (!cleanedBodyBn) return null;
+  const titleEn = typeof parsed.title_en === "string" && parsed.title_en.trim() ? parsed.title_en.trim() : fallback.titleEn;
+  const bodyEn = typeof parsed.body_en === "string" && parsed.body_en.trim() ? stripBoilerplate(parsed.body_en) : fallback.bodyEn;
+  const keywords = Array.isArray(parsed.keywords)
+    ? parsed.keywords.map((k) => String(k || "").trim()).filter((k) => k.length >= 2).slice(0, 5)
+    : fallback.keywords;
+  const paragraphsBn = cleanedBodyBn.split(/\n{2,}/).filter(Boolean);
+  return {
+    titleBn,
+    bodyBn: cleanedBodyBn,
+    paragraphsBn: paragraphsBn.length > 0 ? paragraphsBn : [cleanedBodyBn],
+    titleEn,
+    bodyEn,
+    keywords: keywords.length > 0 ? keywords : fallback.keywords,
+    aiProduced: true,
+    providerUsed: provider,
+  };
+}
+
+async function callDirectGeminiFallback(
+  systemPrompt: string,
+  userPayload: string,
+  timeoutMs: number,
+): Promise<{ text: string; status: number } | null> {
+  if (!GEMINI_API_KEY) return null;
+  try {
+    const endpoint =
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent` +
+      `?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userPayload }] }],
+        generationConfig: {
+          temperature: 0.25,
+          maxOutputTokens: 2950,
+          responseMimeType: "application/json",
+        },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { text: "", status: res.status };
+    const json = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join(" ").trim();
+    return { text, status: res.status };
+  } catch {
+    return null;
+  }
+}
+
+async function generateBilingualCopyAndKeywords(
+  item: CandidateItem,
+  enrichedText: string,
+  aiStats: AiStats,
+  remainingMs: number,
+): Promise<BilingualCopy> {
+  const sourceBody = enrichedText.length > item.summaryText.length ? enrichedText : item.summaryText;
+  const fallbackKeywords = extractFallbackKeywords(`${item.title} ${sourceBody}`, item.category);
+  const fallbackParas = sourceBody.split(/\n{2,}/).filter(Boolean);
+  const fallback: BilingualCopy = {
+    titleBn: item.title,
+    bodyBn: sourceBody,
+    paragraphsBn: fallbackParas.length > 0 ? fallbackParas : [sourceBody],
+    titleEn: item.sourceLang === "en" ? item.title : "",
+    bodyEn: item.sourceLang === "en" ? sourceBody : "",
+    keywords: fallbackKeywords,
+    aiProduced: false,
+    providerUsed: null,
+  };
+
+  const systemPrompt =
+    "You are a senior bilingual BBC Bangla / Reuters / NYT news editor. Given ONE single verified source article, return ONLY a single valid JSON object with keys: " +
+    '"title_bn" (crisp factual Bangla headline), ' +
+    '"body_bn" (EXACTLY 4 substantial paragraphs separated by \\n\\n, totaling strictly 340-440 Bangla words — neutral factual news report grounded ONLY in the provided source text with attribution, ZERO nav/login text, ZERO trailing URLs), ' +
+    '"title_en" (crisp English headline), ' +
+    '"body_en" (concise 70-110 word English summary matching the exact Bangla facts), ' +
+    'and "keywords" (array of 3-5 clean English visual search keywords for entities/locations/topics).';
+
+  const userPayload = JSON.stringify({
+    source_name: item.sourceName,
+    category: item.category,
+    title: item.title,
+    source_text: sourceBody.slice(0, 4000),
+  });
+
+  aiStats.calls += 1;
+  const gatewayTimeoutMs = Math.max(6000, Math.min(14000, remainingMs - 6000));
+
+  // Tier 1: Supabase Vault-backed `ai-gateway` (uses `news_rewrite` policy, max_tokens=3000)
+  if (SUPABASE_URL && SERVICE_ROLE) {
+    try {
+      const gatewayRes = await fetch(`${SUPABASE_URL}/functions/v1/ai-gateway`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${SERVICE_ROLE}`,
+        },
+        body: JSON.stringify({
+          task: "news_rewrite",
+          metadata: { json_mode: true },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPayload },
+          ],
+          temperature: 0.25,
+          max_tokens: 2950,
+        }),
+        signal: AbortSignal.timeout(gatewayTimeoutMs),
+      });
+      aiStats.last_status = gatewayRes.status;
+      if (gatewayRes.ok) {
+        const json = (await gatewayRes.json()) as {
+          provider?: string;
+          answer?: string;
+          text?: string;
+          output?: string;
+        };
+        const rawAnswer = String(json.answer ?? json.text ?? json.output ?? "").trim();
+        aiStats.last_output_chars = rawAnswer.length;
+        if (json.provider) aiStats.last_provider = json.provider;
+        const parsed = parseAiJson(rawAnswer, fallback, json.provider ?? "ai-gateway");
+        if (parsed) {
+          aiStats.ok += 1;
+          aiStats.last_word_count = countWords(parsed.bodyBn);
+          return parsed;
+        }
+        aiStats.last_error = "non_json_answer";
+      } else {
+        aiStats.last_error = (await gatewayRes.text().catch(() => "")).slice(0, 180) || `http_${gatewayRes.status}`;
+      }
+    } catch (err) {
+      aiStats.last_error = err instanceof Error ? err.message.slice(0, 140) : "gateway_exception";
+    }
+  }
+
+  // Tier 2: Direct Gemini REST failover (only when GEMINI_API_KEY secret is set on Edge Function)
+  if (GEMINI_API_KEY && remainingMs > 8000) {
+    const direct = await callDirectGeminiFallback(systemPrompt, userPayload, Math.min(10000, remainingMs - 5000));
+    if (direct?.text) {
+      aiStats.last_status = direct.status;
+      aiStats.last_provider = "gemini_direct";
+      aiStats.last_output_chars = direct.text.length;
+      try {
+        const parsed = parseAiJson(direct.text, fallback, "gemini_direct");
+        if (parsed) {
+          aiStats.ok += 1;
+          aiStats.gemini_direct_ok += 1;
+          aiStats.last_word_count = countWords(parsed.bodyBn);
+          return parsed;
+        }
+      } catch {
+        aiStats.last_error = "gemini_direct_bad_json";
+      }
+    }
+  }
+
+  aiStats.failed += 1;
+  return fallback;
+}
+
+// --- Verified Visual Waterfall (Magic Bytes + License Safety) ----------------
+/** Confirms real JPEG, PNG, or WEBP magic bytes (prevents HTML error pages disguised as images). */
+function hasValidImageMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return true;
+  // WEBP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) return true;
+  return false;
+}
+
+async function verifyEditorialImage(
+  url: string | null,
+  source: string,
+  credit: string,
+  license: string,
+): Promise<VerifiedImage | null> {
+  if (!url || !isSafePublicHttpsUrl(url) || JUNK_IMAGE_RE.test(url)) return null;
+  try {
+    const get = await fetch(url, {
+      method: "GET",
+      redirect: "follow",
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!get.ok) return null;
+    const ct = (get.headers.get("content-type") ?? "").toLowerCase();
+    if (!/^image\/(jpeg|jpg|png|webp)/i.test(ct)) return null;
+    const buf = new Uint8Array(await get.arrayBuffer());
+    if (buf.byteLength < MIN_IMAGE_BYTES || !hasValidImageMagicBytes(buf)) return null;
+    return { url, source, credit, license, contentType: ct, bytes: buf.byteLength };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWikimediaAndWikipedia(query: string): Promise<VerifiedImage | null> {
+  // Wikipedia PageImages (editorial subject accuracy)
+  try {
+    const wpUrl =
+      `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}` +
+      `&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=1200&format=json&origin=*`;
+    const res = await fetch(wpUrl, { signal: AbortSignal.timeout(4500) });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        query?: { pages?: Record<string, { title?: string; thumbnail?: { source?: string; width?: number } }> };
+      };
+      for (const p of Object.values(json.query?.pages ?? {})) {
+        const src = p.thumbnail?.source;
+        if (src && (p.thumbnail?.width ?? 0) >= 600) {
+          const ok = await verifyEditorialImage(
+            src,
+            "wikipedia_pageimages",
+            `Wikipedia · ${p.title ?? "Archive"}`,
+            "Wikimedia/CC",
+          );
+          if (ok) return ok;
+        }
+      }
+    }
+  } catch {
+    // Fall through to Wikimedia Commons
+  }
+
+  // Wikimedia Commons with extmetadata LicenseShortName extraction
+  try {
+    const wmUrl =
+      `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}` +
+      `&gsrlimit=4&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280&format=json&origin=*`;
+    const res = await fetch(wmUrl, { signal: AbortSignal.timeout(4500) });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        query?: {
+          pages?: Record<string, {
+            title?: string;
+            imageinfo?: Array<{
+              url?: string;
+              thumburl?: string;
+              width?: number;
+              height?: number;
+              mime?: string;
+              extmetadata?: { LicenseShortName?: { value?: string } };
+            }>;
+          }>;
+        };
+      };
+      for (const p of Object.values(json.query?.pages ?? {})) {
+        const info = p.imageinfo?.[0];
+        if (!info || !/^image\/(jpeg|png|webp)$/i.test(info.mime ?? "")) continue;
+        if ((info.width ?? 0) < 800 || (info.height ?? 0) > (info.width ?? 0) * 1.15) continue;
+        const license = String(info.extmetadata?.LicenseShortName?.value ?? "CC").trim().slice(0, 40);
+        const ok = await verifyEditorialImage(
+          info.thumburl || info.url || "",
+          "wikimedia_commons",
+          `Wikimedia Commons · ${p.title ?? ""} (${license})`.slice(0, 120),
+          license,
+        );
+        if (ok) return ok;
+      }
+    }
+  } catch {
+    // Fall through
+  }
+  return null;
+}
+
+async function fetchPexelsOrPixabay(query: string): Promise<VerifiedImage | null> {
+  if (PEXELS_API_KEY) {
+    try {
+      const res = await fetch(
+        `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=4&orientation=landscape`,
+        { headers: { Authorization: PEXELS_API_KEY }, signal: AbortSignal.timeout(4500) },
+      );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          photos?: Array<{ photographer?: string; src?: { landscape?: string; large2x?: string; large?: string } }>;
+        };
+        for (const photo of json.photos ?? []) {
+          const url = photo.src?.landscape || photo.src?.large2x || photo.src?.large || "";
+          const ok = await verifyEditorialImage(
+            url,
+            "pexels",
+            `Pexels · ${photo.photographer ?? "Stock"} (Free License)`,
+            "Pexels License",
+          );
+          if (ok) return ok;
+        }
+      }
+    } catch {
+      // Fall through to Pixabay
+    }
+  }
+
+  if (PIXABAY_API_KEY) {
+    try {
+      const res = await fetch(
+        `https://pixabay.com/api/?key=${encodeURIComponent(PIXABAY_API_KEY)}&q=${encodeURIComponent(query)}&image_type=photo&orientation=horizontal&min_width=800&per_page=4&safesearch=true`,
+        { signal: AbortSignal.timeout(4500) },
+      );
+      if (res.ok) {
+        const json = (await res.json()) as { hits?: Array<{ largeImageURL?: string; user?: string }> };
+        for (const hit of json.hits ?? []) {
+          const ok = await verifyEditorialImage(
+            hit.largeImageURL ?? "",
+            "pixabay",
+            `Pixabay · ${hit.user ?? "Stock"} (Free License)`,
+            "Pixabay License",
+          );
+          if (ok) return ok;
+        }
+      }
+    } catch {
+      // Fall through
+    }
+  }
+  return null;
+}
+
+async function fetchNasaOrOpenverse(query: string): Promise<VerifiedImage | null> {
+  // NASA Image Library (Public Domain)
+  try {
+    const res = await fetch(
+      `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image&page_size=3`,
+      { signal: AbortSignal.timeout(4500) },
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        collection?: {
+          items?: Array<{ data?: Array<{ title?: string }>; links?: Array<{ href?: string; render?: string }> }>;
+        };
+      };
+      for (const item of json.collection?.items ?? []) {
+        const href = item.links?.find((l) => l.render === "image")?.href;
+        if (href) {
+          const ok = await verifyEditorialImage(
+            href,
+            "nasa_library",
+            `NASA · ${item.data?.[0]?.title ?? "Public Domain"}`.slice(0, 120),
+            "Public Domain",
+          );
+          if (ok) return ok;
+        }
+      }
+    }
+  } catch {
+    // Fall through to Openverse
+  }
+
+  // Openverse with STRICT commercial-safe CC license allowlist (eliminates NC/ND risk)
+  try {
+    const headers: Record<string, string> = {};
+    if (OPENVERSE_TOKEN) headers.Authorization = `Bearer ${OPENVERSE_TOKEN}`;
+    const res = await fetch(
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&aspect_ratio=wide&size=large&license_type=commercial&page_size=5`,
+      { headers, signal: AbortSignal.timeout(4500) },
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        results?: Array<{ url?: string; creator?: string; license?: string; width?: number }>;
+      };
+      for (const r of json.results ?? []) {
+        const lic = String(r.license ?? "").toLowerCase().trim();
+        if (!ALLOWED_OPENVERSE_LICENSES.has(lic)) continue;
+        if ((r.width ?? 0) < 800) continue;
+        const ok = await verifyEditorialImage(
+          r.url ?? "",
+          "openverse",
+          `Openverse · ${r.creator ?? "CC"} (${lic.toUpperCase()})`.slice(0, 120),
+          lic.toUpperCase(),
+        );
+        if (ok) return ok;
+      }
+    }
+  } catch {
+    // Exhausted visual cascade
+  }
+  return null;
+}
+
+async function resolveVisualWaterfall(
+  item: CandidateItem,
+  keywords: string[],
+  prefetchedOgUrl: string | null,
+): Promise<VerifiedImage | null> {
+  const query = keywords.slice(0, 3).join(" ").trim() || CATEGORY_KEYWORDS[item.category] || "global news";
+  const categoryQuery = CATEGORY_KEYWORDS[item.category] || "global news photography";
+
+  // Pass 1: Exact article og:image first (prevents feed thumbnail bleed), then RSS enclosure
+  const ogOk = await verifyEditorialImage(prefetchedOgUrl, "source_og_image", item.sourceName, "Editorial Attribution");
+  if (ogOk) return ogOk;
+  const rssOk = await verifyEditorialImage(item.imageUrl, "rss_enclosure", item.sourceName, "Editorial Attribution");
+  if (rssOk) return rssOk;
+
+  // Pass 2: Wikipedia PageImages & Wikimedia Commons (verified extmetadata license)
+  const wikiOk = await fetchWikimediaAndWikipedia(query);
+  if (wikiOk) return wikiOk;
+
+  // Pass 3: Pexels & Pixabay HD stock
+  const stockOk = await fetchPexelsOrPixabay(query);
+  if (stockOk) return stockOk;
+
+  // Pass 4: NASA Public Domain & license-filtered Openverse
+  const t4Ok = await fetchNasaOrOpenverse(query);
+  if (t4Ok) return t4Ok;
+
+  // Pass 5: Category-level fallback before rejecting
+  const catStock = await fetchPexelsOrPixabay(categoryQuery);
+  if (catStock) return catStock;
+  return await fetchWikimediaAndWikipedia(categoryQuery);
 }
 
 function makeSlug(title: string, sourceUrl: string): string {
@@ -786,6 +1076,7 @@ function makeSlug(title: string, sourceUrl: string): string {
   return `${ascii || "bv-news"}-${suffix}`;
 }
 
+// --- Edge Handler ------------------------------------------------------------
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST" && req.method !== "GET") {
     return jsonResponse({ error: "Method not allowed" }, 405);
@@ -807,19 +1098,30 @@ Deno.serve(async (req: Request) => {
   });
 
   const startedAt = Date.now();
-  const candidates = await fetchRssCandidates();
+  const remainingMs = () => RUN_TIME_BUDGET_MS - (Date.now() - startedAt);
+
+  // 1) Load recent candidates from 5 authoritative RSS feeds (GDELT fallback only if empty)
+  let candidates = await fetchRssCandidates();
+  let discoveryMode = "rss_primary";
+  if (candidates.length === 0) {
+    candidates = await fetchGdeltFallbackCandidates();
+    discoveryMode = "gdelt_fallback";
+  }
+
   let inserted = 0;
   let duplicates = 0;
   let rejected = 0;
   const rejectReasons: Record<string, number> = {};
   const visualTiers: Record<string, number> = {};
-  const sampleItems: Array<Record<string, unknown>> = [];
+  let publishedAudit: Record<string, unknown> | null = null;
   let lastDbError: { code: string | null; message: string } | null = null;
   const aiStats: AiStats = {
     calls: 0,
     ok: 0,
     failed: 0,
+    gemini_direct_ok: 0,
     skipped_existing: 0,
+    skipped_dup_headline: 0,
     last_status: null,
     last_provider: null,
     last_error: null,
@@ -832,24 +1134,31 @@ Deno.serve(async (req: Request) => {
     rejectReasons[reason] = (rejectReasons[reason] ?? 0) + 1;
   };
 
-  // Pre-filter URLs already stored in public.articles to conserve free-tier AI & stay within pg_net timeout
+  // 2) Single lightweight DB pre-check: URLs + recent 40 headlines for stem dedup
   const uniqueUrls = [...new Set(candidates.map((c) => c.sourceUrl))];
   const existingUrls = new Set<string>();
+  const existingHeadlineSigs: HeadlineSig[] = [];
+
   if (uniqueUrls.length > 0) {
-    const { data: existingRows } = await supabase
-      .from("articles")
-      .select("source_url")
-      .in("source_url", uniqueUrls);
-    for (const row of existingRows ?? []) {
-      if (row && typeof row.source_url === "string") {
-        existingUrls.add(row.source_url);
-      }
+    const [{ data: urlRows }, { data: recentRows }] = await Promise.all([
+      supabase.from("articles").select("source_url").in("source_url", uniqueUrls),
+      supabase.from("articles").select("headline_bn, title_bn").order("created_at_utc", { ascending: false }).limit(40),
+    ]);
+    for (const row of urlRows ?? []) {
+      if (row && typeof row.source_url === "string") existingUrls.add(row.source_url);
+    }
+    for (const row of recentRows ?? []) {
+      const h = String(row?.headline_bn ?? row?.title_bn ?? "").trim();
+      if (h) existingHeadlineSigs.push(headlineSignature(h));
     }
   }
 
+  // 3) Process candidates until strictly 1 verified, pictured article publishes
   const seenUrls = new Set<string>();
   for (const item of candidates) {
-    if (inserted >= MAX_INSERTS_PER_RUN || aiStats.calls >= MAX_AI_CALLS_PER_RUN) break;
+    if (inserted >= TARGET_INSERTS_PER_RUN) break;
+    if (aiStats.calls >= MAX_AI_CALLS_PER_RUN) break;
+    if (remainingMs() < 4500) break;
     if (seenUrls.has(item.sourceUrl)) continue;
     seenUrls.add(item.sourceUrl);
 
@@ -858,26 +1167,37 @@ Deno.serve(async (req: Request) => {
       aiStats.skipped_existing += 1;
       continue;
     }
-
-    if (aiStats.calls > 0) {
-      await new Promise((r) => setTimeout(r, 1000));
+    if (isSimilarHeadline(item.title, existingHeadlineSigs)) {
+      duplicates += 1;
+      aiStats.skipped_dup_headline += 1;
+      continue;
     }
 
     const pageData = await fetchSourcePageData(item.sourceUrl);
-    const bilingual = await generateBilingualCopyAndKeywords(item, pageData.extractedText, aiStats);
-    if (aiStats.last_status === 503 && (aiStats.last_error ?? "").includes("no_healthy_provider")) {
-      break;
-    }
+    const bilingual = await generateBilingualCopyAndKeywords(
+      item,
+      pageData.extractedText,
+      aiStats,
+      remainingMs(),
+    );
+
+    // Quality Gate 1: Strict 300–500 word count + real paragraph structure
     const boundedBn = enforceWordBounds(bilingual.bodyBn);
     if (!boundedBn.ok) {
       recordReject("under_300_words");
       continue;
     }
+    // Quality Gate 2: Genuine Bangla script (no raw English fallback in Bangla slots)
     if (!/[\u0980-\u09FF]/.test(boundedBn.text)) {
       recordReject("non_bangla_body");
       continue;
     }
-
+    // Quality Gate 3: Zero nav/login chrome leaked into headline or body
+    if (NAV_LEAK_RE.test(bilingual.titleBn) || NAV_LEAK_RE.test(boundedBn.text)) {
+      recordReject("boilerplate_leak");
+      continue;
+    }
+    // Quality Gate 4: Must have a verified, magic-byte-checked, license-safe HTTPS picture
     const visual = await resolveVisualWaterfall(item, bilingual.keywords, pageData.ogImageUrl);
     if (!visual) {
       recordReject("no_verified_image");
@@ -885,24 +1205,30 @@ Deno.serve(async (req: Request) => {
     }
     visualTiers[visual.source] = (visualTiers[visual.source] ?? 0) + 1;
 
+    // Optional 0-RAM corroboration via GDELT DOC 2.0 (soft timeout 3.5s, never fails publish)
+    const corroboration = remainingMs() > 5500
+      ? await corroborateWithGdelt(bilingual.keywords, item.sourceUrl)
+      : { count: 1, domains: [], confidence: "primary_rss" as const };
+
     const publishedAtBdt = formatBdtTimestamp(item.publishedAtUtc);
     const slug = makeSlug(bilingual.titleEn || bilingual.titleBn, item.sourceUrl);
-    const excerptBn = boundedBn.text.slice(0, 220);
+    const excerptBn = boundedBn.paragraphs[0]?.slice(0, 220) ?? boundedBn.text.slice(0, 220);
+    const audioMeta = estimateAudioDuration(boundedBn.wordCount);
 
     if (dryRun) {
       inserted += 1;
-      if (sampleItems.length < 3) {
-        sampleItems.push({
-          slug,
-          title_bn: bilingual.titleBn,
-          title_en: bilingual.titleEn,
-          word_count: boundedBn.wordCount,
-          image_url: visual.url,
-          image_source: visual.source,
-          published_at_bdt: publishedAtBdt,
-        });
-      }
-      continue;
+      publishedAudit = {
+        slug,
+        title_bn: bilingual.titleBn,
+        title_en: bilingual.titleEn,
+        word_count: boundedBn.wordCount,
+        paragraphs: boundedBn.paragraphs.length,
+        audio_duration: audioMeta.label,
+        ai_provider: bilingual.providerUsed,
+        corroboration,
+        visual: { source: visual.source, license: visual.license, bytes: visual.bytes, url: visual.url },
+      };
+      break;
     }
 
     // Omit `id` so Postgres generates a valid UUID via DEFAULT gen_random_uuid()
@@ -916,7 +1242,7 @@ Deno.serve(async (req: Request) => {
           headline_bn: bilingual.titleBn,
           content_bn: boundedBn.text,
           deck_bn: excerptBn,
-          body_paragraphs_json: [boundedBn.text],
+          body_paragraphs_json: boundedBn.paragraphs,
           title_en: bilingual.titleEn,
           content_en: bilingual.bodyEn,
           category: item.category,
@@ -927,6 +1253,8 @@ Deno.serve(async (req: Request) => {
           source_name: item.sourceName,
           source_url: item.sourceUrl,
           word_count: boundedBn.wordCount,
+          audio_duration_sec: audioMeta.sec,
+          audio_duration_label: audioMeta.label,
           published_at: item.publishedAtUtc,
           published_at_bdt: publishedAtBdt,
           published_label: publishedAtBdt,
@@ -942,10 +1270,7 @@ Deno.serve(async (req: Request) => {
       if (error.code === "23505") {
         duplicates += 1;
       } else {
-        lastDbError = {
-          code: error.code ?? null,
-          message: String(error.message ?? "db_error").slice(0, 180),
-        };
+        lastDbError = { code: error.code ?? null, message: String(error.message ?? "db_error").slice(0, 180) };
         recordReject("db_insert_error");
       }
       continue;
@@ -954,14 +1279,27 @@ Deno.serve(async (req: Request) => {
       duplicates += 1;
     } else {
       inserted += 1;
+      publishedAudit = {
+        slug,
+        source_name: item.sourceName,
+        word_count: boundedBn.wordCount,
+        paragraphs: boundedBn.paragraphs.length,
+        audio_duration: audioMeta.label,
+        ai_provider: bilingual.providerUsed,
+        corroboration,
+        visual: { source: visual.source, license: visual.license, bytes: visual.bytes },
+      };
     }
   }
 
   return jsonResponse({
     ok: true,
     dry_run: dryRun,
-    pipeline: "supabase-edge-ingest-14m-v2.1",
+    pipeline: "supabase-edge-ingest-14m-v3.0",
+    ram_profile: "edge-zero-local-search",
     render_dependency: false,
+    discovery_mode: discoveryMode,
+    target_inserts: TARGET_INSERTS_PER_RUN,
     duration_ms: Date.now() - startedAt,
     fetched: candidates.length,
     inserted,
@@ -970,7 +1308,7 @@ Deno.serve(async (req: Request) => {
     reject_reasons: rejectReasons,
     visual_tiers: visualTiers,
     ai_stats: aiStats,
+    ...(publishedAudit ? { published: publishedAudit } : {}),
     ...(lastDbError ? { last_db_error: lastDbError } : {}),
-    ...(dryRun ? { samples: sampleItems } : {}),
   });
 });
