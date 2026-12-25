@@ -7,9 +7,15 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { XMLParser } from "npm:fast-xml-parser@4";
 
-const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
-const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const INGEST_TOKEN = Deno.env.get("NEWSROOM_INGEST_KEY") ?? "";
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim().replace(/\/+$/, "");
+const SERVICE_ROLE = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+const INGEST_KEYS = [
+  Deno.env.get("NEWSROOM_INGEST_KEY") ?? "",
+  Deno.env.get("INGEST_TOKEN") ?? "",
+  Deno.env.get("CRON_SECRET") ?? "",
+]
+  .map((k) => k.trim())
+  .filter(Boolean);
 const PEXELS_API_KEY = (Deno.env.get("PEXELS_API_KEY") ?? "").trim();
 const PIXABAY_API_KEY = (Deno.env.get("PIXABAY_API_KEY") ?? "").trim();
 const OPENVERSE_TOKEN = (Deno.env.get("OPENVERSE_ACCESS_TOKEN") ?? "").trim();
@@ -92,11 +98,18 @@ function isAuthorized(req: Request): boolean {
   const bearer = authHeader.toLowerCase().startsWith("bearer ")
     ? authHeader.slice(7).trim()
     : "";
-  const altKey = (req.headers.get("x-ingest-key") ?? "").trim();
-  const presented = bearer || altKey;
-  if (!presented) return false;
-  if (SERVICE_ROLE && constantTimeEqual(presented, SERVICE_ROLE)) return true;
-  if (INGEST_TOKEN && constantTimeEqual(presented, INGEST_TOKEN)) return true;
+  const candidates = [
+    bearer,
+    (req.headers.get("x-ingest-key") ?? "").trim(),
+    (req.headers.get("x-cron-secret") ?? "").trim(),
+  ].filter(Boolean);
+  if (candidates.length === 0) return false;
+  for (const presented of candidates) {
+    if (SERVICE_ROLE && constantTimeEqual(presented, SERVICE_ROLE)) return true;
+    for (const secret of INGEST_KEYS) {
+      if (constantTimeEqual(presented, secret)) return true;
+    }
+  }
   return false;
 }
 

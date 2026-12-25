@@ -330,17 +330,24 @@ async function startServer() {
     allowedOrigins.add('http://127.0.0.1:5173');
   }
 
+  const VERCEL_PREVIEW_ORIGIN_RE = /^https:\/\/banglar-voice-studio-[a-z0-9-]+\.vercel\.app$/i;
+
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin?.trim().replace(/\/+$/, '');
-    if (origin && allowedOrigins.has(origin)) {
+    const isPublicRoute = req.path.startsWith('/api/public/');
+    const isExactAllowed = Boolean(origin && allowedOrigins.has(origin));
+    const isScopedPreviewAllowed = Boolean(
+      isPublicRoute && origin && VERCEL_PREVIEW_ORIGIN_RE.test(origin),
+    );
+    if (origin && (isExactAllowed || isScopedPreviewAllowed)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      if (!req.path.startsWith('/api/public/')) {
+      if (!isPublicRoute && isExactAllowed) {
         res.setHeader('Access-Control-Allow-Credentials', 'true');
       }
       res.setHeader(
         'Access-Control-Allow-Methods',
-        req.path.startsWith('/api/public/') ? 'GET,OPTIONS' : 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+        isPublicRoute ? 'GET,OPTIONS' : 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
       );
       res.setHeader(
         'Access-Control-Allow-Headers',
