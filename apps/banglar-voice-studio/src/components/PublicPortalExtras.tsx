@@ -447,12 +447,12 @@ export function PublicPortalExtras({
                       <img
                         src={`https://i.ytimg.com/vi/${activeVideos[0].youtubeVideoId}/hqdefault.jpg`}
                         alt={activeVideos[0].titleBn || 'Latest broadcast bulletin'}
-                        className="absolute inset-0 h-full w-full object-cover opacity-35"
+                        className="absolute inset-0 h-full w-full object-cover opacity-20"
                         loading="lazy"
                       />
                     )}
-                    <div className="relative z-10 flex flex-col items-center gap-2.5">
-                      <span className="font-bangla border border-white/30 bg-black/55 px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-100">
+                    <div className="relative z-10 flex flex-col items-center gap-2.5 rounded-sm bg-[#0A0F1A]/75 px-5 py-4 backdrop-blur-[2px]">
+                      <span className="font-bangla border border-white/35 bg-black/70 px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-100">
                         {lang === 'en' ? 'OFF AIR · STANDBY' : 'সম্প্রচার বিরতি · স্ট্যান্ডবাই'}
                       </span>
                       <p className="font-editorial max-w-sm text-base font-semibold leading-snug text-white">

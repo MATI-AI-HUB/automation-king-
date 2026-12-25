@@ -181,6 +181,9 @@ function stripBoilerplate(raw: string): string {
     .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
+    .replace(/(?:^|\s)(?:Login\s+)?খুঁজুন\s+ই-পেপার\s+Eng\s+Login(?:\s+(?:জেলা|রাজনীতি|বাংলাদেশ|আন্তর্জাতিক|খেলা|বিনোদন|বাণিজ্য|চাকরি|মতামত|প্রযুক্তি|বিশ্ব|জীবনযাপন|অপরাধ))?/gi, " ")
+    .replace(/\b(?:নিজস্ব\s+প্রতিবেদক|প্রতিনিধি|স্টাফ\s+করেসপন্ডেন্ট)(?:\s+[\u0980-\u09FF]{2,20}){0,3}\s+প্রকাশ\s*:\s*[^\n।]+/g, " ")
+    .replace(/\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -401,9 +404,9 @@ async function generateBilingualCopyAndKeywords(
             content:
               "You are a senior bilingual BBC Bangla / Reuters news editor. Given ONE single verified source article, return ONLY a single valid JSON object with keys: " +
               '"title_bn" (crisp Bangla headline), ' +
-              '"body_bn" (strictly 340-440 Bangla words neutral factual news report grounded ONLY in the provided source text with context/background clearly attributed, NO trailing raw URLs), ' +
+              '"body_bn" (EXACTLY 4 substantial paragraphs totaling strictly 340-440 Bangla words — neutral factual news report grounded ONLY in the source text with background/context clearly attributed, NO nav/login text, NO trailing raw URLs), ' +
               '"title_en" (crisp English headline), ' +
-              '"body_en" (concise 100-180 word English summary matching the exact Bangla facts), ' +
+              '"body_en" (concise 70-110 word English summary matching the exact Bangla facts), ' +
               'and "keywords" (array of 3-5 clean English visual search keywords for entities/locations/topics).',
           },
           {
@@ -417,7 +420,7 @@ async function generateBilingualCopyAndKeywords(
           },
         ],
         temperature: 0.25,
-        max_tokens: 2600,
+        max_tokens: 2950,
       }),
       signal: AbortSignal.timeout(26000),
     });

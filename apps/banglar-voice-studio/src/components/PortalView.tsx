@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -501,6 +501,47 @@ export function PortalView({
     combinedArticles.find((a) => a.isBreaking) ??
     leadArticle;
   const briefingRail = remainingArticles.slice(0, 4);
+  const requestedEnSlugsRef = useRef<Set<string>>(new Set());
+
+  const topEnSlugsKey = [leadArticle?.slug, ...briefingRail.map((a) => a.slug)].filter(Boolean).join('|');
+  useEffect(() => {
+    if (lang !== 'en' || showOriginalBn) return;
+    const targets = [leadArticle, ...briefingRail]
+      .filter((a): a is NewsArticle => Boolean(a?.slug))
+      .filter((a) => !a.headlineEn?.trim() || a.headlineEn.trim() === a.headline)
+      .filter((a) => !requestedEnSlugsRef.current.has(a.slug))
+      .slice(0, 5);
+    if (targets.length === 0) return;
+
+    let alive = true;
+    (async () => {
+      for (const art of targets) {
+        if (!alive) break;
+        requestedEnSlugsRef.current.add(art.slug);
+        try {
+          const res = await fetch(`${apiBase}/api/public/articles/${encodeURIComponent(art.slug)}/translate?lang=en`);
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (alive && data?.ok && data.headline) {
+            setTranslatedMap((prev) => ({
+              ...prev,
+              [art.slug]: {
+                headline: data.headline,
+                deck: data.deck || '',
+                bodyParagraphs: Array.isArray(data.bodyParagraphs) ? data.bodyParagraphs : [],
+                provider: String(data.provider || 'ai'),
+              },
+            }));
+          }
+        } catch {
+          // Leave Bengali fallback in place quietly on transient errors
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [lang, showOriginalBn, topEnSlugsKey, apiBase]);
   const filteredArchive =
     selectedCategory === 'সব'
       ? remainingArticles
@@ -861,7 +902,9 @@ export function PortalView({
             onClick={() => openArticle(breakingArticle)}
             className="font-bangla min-w-0 flex-1 py-1 text-left text-sm font-medium text-[var(--nyt-ink-primary)] transition-colors hover:text-[var(--nyt-editorial-blue-ink)]"
           >
-            {breakingArticle.headline}
+            {lang === 'en'
+              ? breakingArticle.headlineEn || translatedMap[breakingArticle.slug]?.headline || breakingArticle.headline
+              : breakingArticle.headline}
           </button>
         </div>
 
@@ -923,12 +966,16 @@ export function PortalView({
                   onClick={() => openArticle(leadArticle)}
                   className="text-left transition-colors hover:text-[var(--nyt-editorial-blue-ink)]"
                 >
-                  {lang === 'en' && leadArticle.headlineEn ? leadArticle.headlineEn : leadArticle.headline}
+                  {lang === 'en'
+                    ? leadArticle.headlineEn || translatedMap[leadArticle.slug]?.headline || leadArticle.headline
+                    : leadArticle.headline}
                 </button>
               </h1>
 
               <p className="font-bangla editorial-prose text-base leading-relaxed text-[var(--nyt-ink-primary)] sm:text-[17px]">
-                {lang === 'en' && leadArticle.deckEn ? leadArticle.deckEn : leadArticle.deck}
+                {lang === 'en'
+                  ? leadArticle.deckEn || translatedMap[leadArticle.slug]?.deck || leadArticle.deck
+                  : leadArticle.deck}
               </p>
 
               <p className="font-bangla text-xs font-medium text-[var(--nyt-ink-secondary)]">
@@ -1048,7 +1095,9 @@ export function PortalView({
                           onClick={() => openArticle(item)}
                           className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
                         >
-                          {lang === 'en' && item.headlineEn ? item.headlineEn : item.headline}
+                          {lang === 'en'
+                            ? item.headlineEn || translatedMap[item.slug]?.headline || item.headline
+                            : item.headline}
                         </button>
                       </h3>
 
@@ -1173,12 +1222,16 @@ export function PortalView({
                           onClick={() => openArticle(article)}
                           className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
                         >
-                          {lang === 'en' && article.headlineEn ? article.headlineEn : article.headline}
+                          {lang === 'en'
+                            ? article.headlineEn || translatedMap[article.slug]?.headline || article.headline
+                            : article.headline}
                         </button>
                       </h3>
 
                       <p className="font-bangla editorial-prose line-clamp-3 text-sm leading-relaxed text-[var(--nyt-ink-secondary)]">
-                        {lang === 'en' && article.deckEn ? article.deckEn : article.deck}
+                        {lang === 'en'
+                          ? article.deckEn || translatedMap[article.slug]?.deck || article.deck
+                          : article.deck}
                       </p>
                     </div>
                   </div>

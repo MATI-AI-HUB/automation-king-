@@ -2028,8 +2028,30 @@ export function listPublicArticles(
       .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
       .replace(/^\s*সূত্র\s*:\s*.*https?:\/\/\S+.*$/gim, '')
       .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, '')
+      // Strip leaked Prothom Alo / BDNews navigation & byline chrome
+      .replace(/(?:^|\s)(?:Login\s+)?খুঁজুন\s+ই-পেপার\s+Eng\s+Login(?:\s+(?:জেলা|রাজনীতি|বাংলাদেশ|আন্তর্জাতিক|খেলা|বিনোদন|বাণিজ্য|চাকরি|মতামত|প্রযুক্তি|বিশ্ব|জীবনযাপন|অপরাধ))?/gi, ' ')
+      .replace(/\b(?:নিজস্ব\s+প্রতিবেদক|প্রতিনিধি|স্টাফ\s+করেসপন্ডেন্ট)(?:\s+[\u0980-\u09FF]{2,20}){0,3}\s+প্রকাশ\s*:\s*[^\n।]+/g, ' ')
+      .replace(/\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g, ' ')
       .replace(/\s{2,}/g, ' ')
       .trim();
+
+  const deriveAudioDuration = (
+    rawSec: number,
+    rawLabel: string,
+    bodyParas: string[],
+  ): { sec: number; label: string } => {
+    const trimmedLabel = String(rawLabel || '').trim();
+    if (Number.isFinite(rawSec) && rawSec > 0 && rawSec !== 60 && trimmedLabel) {
+      return { sec: rawSec, label: trimmedLabel };
+    }
+    const words = bodyParas.join(' ').trim().split(/\s+/).filter(Boolean).length;
+    if (words < 30) return { sec: rawSec || 60, label: trimmedLabel || '০১:০০' };
+    const estSec = Math.max(45, Math.min(240, Math.round(words / 2.2)));
+    const mm = String(Math.floor(estSec / 60)).padStart(2, '0');
+    const ss = String(estSec % 60).padStart(2, '0');
+    const toBn = (s: string) => s.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]);
+    return { sec: estSec, label: `${toBn(mm)}:${toBn(ss)}` };
+  };
 
   const parseStoredEnglish = (
     headlineBn: string,
@@ -2055,25 +2077,33 @@ export function listPublicArticles(
     };
   };
 
-  const seenHeadlines: Set<string>[] = [];
-  const tokenizeHeadline = (h: string): Set<string> =>
-    new Set(
-      h
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-        .split(/\s+/)
-        .filter((t) => t.length >= 2),
+  const seenHeadlines: Array<{ tokens: Set<string>; nums: Set<string> }> = [];
+  const bnToAsciiDigits = (s: string) =>
+    s.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+  const tokenizeHeadline = (h: string): { tokens: Set<string>; nums: Set<string> } => {
+    const normalized = bnToAsciiDigits(h.toLowerCase()).replace(/[^\p{L}\p{N}\s]+/gu, ' ');
+    const words = normalized.split(/\s+/).filter((t) => t.length >= 2);
+    const nums = new Set(words.filter((t) => /^\d+$/.test(t) && t.length >= 2));
+    // Prefix-stem Bengali/Latin words to 4 chars so inflections (বন্যায়/বন্যার) match
+    const tokens = new Set(
+      words.map((w) => (/^\d+$/.test(w) ? w : w.length > 4 ? w.slice(0, 4) : w)),
     );
+    return { tokens, nums };
+  };
   const isDuplicateHeadline = (h: string): boolean => {
-    const tokens = tokenizeHeadline(h);
-    if (tokens.size < 3) return false;
+    const cur = tokenizeHeadline(h);
+    if (cur.tokens.size < 3) return false;
     for (const prev of seenHeadlines) {
       let overlap = 0;
-      for (const t of tokens) if (prev.has(t)) overlap += 1;
-      const union = tokens.size + prev.size - overlap;
-      if (union > 0 && overlap / union >= 0.5) return true;
+      for (const t of cur.tokens) if (prev.tokens.has(t)) overlap += 1;
+      const union = cur.tokens.size + prev.tokens.size - overlap;
+      let numOverlap = 0;
+      for (const n of cur.nums) if (prev.nums.has(n)) numOverlap += 1;
+      if (union > 0 && (overlap / union >= 0.45 || (numOverlap >= 1 && overlap >= 3))) {
+        return true;
+      }
     }
-    seenHeadlines.push(tokens);
+    seenHeadlines.push(cur);
     return false;
   };
 
@@ -2085,17 +2115,28 @@ export function listPublicArticles(
       const publishedAt =
         Number.isFinite(createdMs) && createdMs > 0 ? new Date(createdMs).toISOString() : undefined;
       const cleanHeadline = stripCreditLeak(r.headline_bn);
+      const cleanBody = parseParagraphsField(
+        (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
+      )
+        .map(stripCreditLeak)
+        .filter(Boolean);
+      const cleanDeckRaw = stripCreditLeak(r.deck_bn);
+      const cleanDeck =
+        cleanDeckRaw.length >= 25
+          ? cleanDeckRaw
+          : (cleanBody[0]?.slice(0, 220) ?? cleanDeckRaw);
+      const audioMeta = deriveAudioDuration(
+        Number(r.audio_duration_sec),
+        r.audio_duration_label,
+        cleanBody,
+      );
       return {
         id: r.id,
         slug: r.slug,
         category: inferEditorialCategory(r.category, r.source_name, cleanHeadline),
         headline: cleanHeadline,
-        deck: stripCreditLeak(r.deck_bn),
-        bodyParagraphs: parseParagraphsField(
-          (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
-        )
-          .map(stripCreditLeak)
-          .filter(Boolean),
+        deck: cleanDeck,
+        bodyParagraphs: cleanBody,
         ...parseStoredEnglish(cleanHeadline, r.title_en, r.deck_en, r.content_en),
         imageUrl: cleanPublicImageUrl(r.image_url),
         imageAlt: r.image_alt,
@@ -2107,8 +2148,8 @@ export function listPublicArticles(
         publishedAt,
         publishedLabel: String(r.published_label || '').trim() || formatPublishedLabelBn(createdMs),
         readMinutes: r.read_minutes,
-        audioDurationSec: r.audio_duration_sec,
-        audioDurationLabel: r.audio_duration_label,
+        audioDurationSec: audioMeta.sec,
+        audioDurationLabel: audioMeta.label,
         anchorScriptBn: r.anchor_script_bn,
         sourceName: r.source_name,
         sourceUrl: r.source_url,
@@ -2174,12 +2215,32 @@ export function getPublicArticleBySlug(
       .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
       .replace(/^\s*সূত্র\s*:\s*.*https?:\/\/\S+.*$/gim, '')
       .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, '')
+      .replace(/(?:^|\s)(?:Login\s+)?খুঁজুন\s+ই-পেপার\s+Eng\s+Login(?:\s+(?:জেলা|রাজনীতি|বাংলাদেশ|আন্তর্জাতিক|খেলা|বিনোদন|বাণিজ্য|চাকরি|মতামত|প্রযুক্তি|বিশ্ব|জীবনযাপন|অপরাধ))?/gi, ' ')
+      .replace(/\b(?:নিজস্ব\s+প্রতিবেদক|প্রতিনিধি|স্টাফ\s+করেসপন্ডেন্ট)(?:\s+[\u0980-\u09FF]{2,20}){0,3}\s+প্রকাশ\s*:\s*[^\n।]+/g, ' ')
+      .replace(/\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g, ' ')
       .replace(/\s{2,}/g, ' ')
       .trim();
   const createdMs = Number(r.created_at_utc);
   const publishedAt =
     Number.isFinite(createdMs) && createdMs > 0 ? new Date(createdMs).toISOString() : undefined;
   const cleanHeadline = stripLeak(r.headline_bn);
+  const cleanBody = parseParagraphsField(
+    (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
+  )
+    .map(stripLeak)
+    .filter(Boolean);
+  const rawEstWords = cleanBody.join(' ').trim().split(/\s+/).filter(Boolean).length;
+  const estSec =
+    Number.isFinite(r.audio_duration_sec) && r.audio_duration_sec > 0 && r.audio_duration_sec !== 60
+      ? r.audio_duration_sec
+      : rawEstWords >= 30
+        ? Math.max(45, Math.min(240, Math.round(rawEstWords / 2.2)))
+        : 60;
+  const toBn = (s: string) => s.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]);
+  const estLabel =
+    Number.isFinite(r.audio_duration_sec) && r.audio_duration_sec > 0 && r.audio_duration_sec !== 60 && r.audio_duration_label
+      ? r.audio_duration_label
+      : `${toBn(String(Math.floor(estSec / 60)).padStart(2, '0'))}:${toBn(String(estSec % 60).padStart(2, '0'))}`;
   const titleEn = String(r.title_en || '').trim();
   const hasDistinctEnglish =
     Boolean(titleEn) &&
@@ -2199,12 +2260,8 @@ export function getPublicArticleBySlug(
     slug: r.slug,
     category: inferEditorialCategory(r.category, r.source_name, cleanHeadline),
     headline: cleanHeadline,
-    deck: stripLeak(r.deck_bn),
-    bodyParagraphs: parseParagraphsField(
-      (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
-    )
-      .map(stripLeak)
-      .filter(Boolean),
+    deck: stripLeak(r.deck_bn) || (cleanBody[0]?.slice(0, 220) ?? ''),
+    bodyParagraphs: cleanBody,
     ...(hasDistinctEnglish ? { headlineEn: titleEn } : {}),
     ...(deckEn ? { deckEn } : {}),
     ...(bodyParagraphsEn.length > 0 ? { bodyParagraphsEn } : {}),
@@ -2218,8 +2275,8 @@ export function getPublicArticleBySlug(
     publishedAt,
     publishedLabel: String(r.published_label || '').trim() || formatPublishedLabelBn(createdMs),
     readMinutes: r.read_minutes,
-    audioDurationSec: r.audio_duration_sec,
-    audioDurationLabel: r.audio_duration_label,
+    audioDurationSec: estSec,
+    audioDurationLabel: estLabel,
     anchorScriptBn: r.anchor_script_bn,
     sourceName: r.source_name,
     sourceUrl: r.source_url,
@@ -2261,6 +2318,10 @@ export function upsertYouTubeVideo(
     throw new Error(`Invalid YouTube-only youtube_video_id "${video.youtubeVideoId}".`);
   }
   const now = video.createdAtUtcMs ?? Date.now();
+  // Remove duplicate hydrated rows (e.g. UUID row from Supabase vs yt-<id> row from YouTube API)
+  db.prepare(
+    `DELETE FROM videos WHERE tenant_id = ? AND youtube_video_id = ? AND id <> ?`,
+  ).run(safeTenantId, video.youtubeVideoId, video.id);
   db.prepare(
     `INSERT OR REPLACE INTO videos
      (id, tenant_id, youtube_video_id, title_bn, category, duration_label, screen_label_bn, tasl_credit, published_at_label, sort_order, is_featured, created_at_utc)
@@ -2346,7 +2407,15 @@ export function listYouTubeVideos(
     created_at_utc: number;
   }>;
 
-  return rows.map((r) => ({
+  const seenYtIds = new Set<string>();
+  const uniqueRows = rows.filter((r) => {
+    const ytId = String(r.youtube_video_id || '').trim();
+    if (!ytId || seenYtIds.has(ytId)) return false;
+    seenYtIds.add(ytId);
+    return true;
+  });
+
+  return uniqueRows.slice(0, limit).map((r) => ({
     id: r.id,
     youtubeVideoId: r.youtube_video_id,
     titleBn: r.title_bn,
@@ -2403,6 +2472,9 @@ export function upsertEpaperEdition(
       id: cloudEpaperId,
       tenant_id: safeTenantId,
       edition_date: edition.editionDate,
+      title: edition.editionLabelBn || edition.leadHeadlineBn || `Banglar Voice ${edition.editionDate}`,
+      html: edition.leadSummaryBn || edition.leadHeadlineBn || '',
+      article_count: Array.isArray(edition.sections) ? edition.sections.length : 0,
       edition_label_bn: edition.editionLabelBn,
       lead_headline_bn: edition.leadHeadlineBn,
       lead_summary_bn: edition.leadSummaryBn,
