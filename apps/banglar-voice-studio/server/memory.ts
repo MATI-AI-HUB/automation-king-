@@ -2280,12 +2280,24 @@ export function upsertYouTubeVideo(
     now,
   );
 
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const cloudVideoId = UUID_RE.test(video.id)
+    ? video.id
+    : (() => {
+        const hex = crypto
+          .createHash('sha256')
+          .update(`banglar-voice-video:${safeTenantId}:${video.youtubeVideoId}`)
+          .digest('hex');
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      })();
+
   void mirrorUpsertToCloud(
     'videos',
     'id',
     {
-      id: video.id,
+      id: cloudVideoId,
       tenant_id: safeTenantId,
+      youtube_id: video.youtubeVideoId,
       youtube_video_id: video.youtubeVideoId,
       title_bn: video.titleBn,
       category: video.category,

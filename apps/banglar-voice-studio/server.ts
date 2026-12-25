@@ -1028,6 +1028,7 @@ async function startServer() {
   const execFileAsync = promisify(execFile);
   const AUDIO_CACHE_DIR = path.join(os.tmpdir(), 'bv-audio-cache');
   const AUDIO_CACHE_MAX_FILES = 80;
+  const inFlightAudio = new Map<string, Promise<boolean>>();
 
   app.get('/api/public/articles/:slug/audio', async (req, res) => {
     const tenantId = getRequestTenantId(req);
@@ -1040,21 +1041,18 @@ async function startServer() {
 
     const spokenText =
       langParam === 'en' && article.headlineEn
-        ? [article.headlineEn, article.deckEn || '', ...(article.bodyParagraphsEn || []).slice(0, 3)]
+        ? [article.headlineEn, article.deckEn || '']
+            .filter(Boolean)
             .join('. ')
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 1800)
-        : [
-            article.headline,
-            article.deck,
-            article.anchorScriptBn || (article.bodyParagraphs || []).slice(0, 2).join(' '),
-          ]
+            .slice(0, 750)
+        : [article.headline, article.deck]
             .filter(Boolean)
             .join('। ')
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 1800);
+            .slice(0, 750);
 
     if (!spokenText) {
       return res.status(422).json({ ok: false, error: 'No narration text available for this article.' });
@@ -1085,44 +1083,60 @@ async function startServer() {
     }
 
     fs.mkdirSync(AUDIO_CACHE_DIR, { recursive: true });
-    const edgeTtsBin = fs.existsSync('/opt/venv/bin/edge-tts') ? '/opt/venv/bin/edge-tts' : 'edge-tts';
-    const tmpTxt = path.join(AUDIO_CACHE_DIR, `${cacheHash}.${process.pid}.${Date.now()}.txt`);
-    const tmpMp3 = path.join(AUDIO_CACHE_DIR, `${cacheHash}.${process.pid}.${Date.now()}.mp3`);
-    try {
-      fs.writeFileSync(tmpTxt, spokenText, 'utf-8');
-      await execFileAsync(
-        edgeTtsBin,
-        ['--voice', voice, '--rate=+4%', '--file', tmpTxt, '--write-media', tmpMp3],
-        { timeout: 30_000 },
-      );
-      if (!fs.existsSync(tmpMp3) || fs.statSync(tmpMp3).size <= 1024) {
-        return res.status(503).json({ ok: false, error: 'TTS produced empty audio stream.' });
-      }
-      fs.renameSync(tmpMp3, mp3Path);
-      // Bound disk cache to prevent Render free-tier disk exhaustion
-      try {
-        const files = fs
-          .readdirSync(AUDIO_CACHE_DIR)
-          .filter((f) => f.endsWith('.mp3'))
-          .map((f) => ({ f, m: fs.statSync(path.join(AUDIO_CACHE_DIR, f)).mtimeMs }))
-          .sort((a, b) => a.m - b.m);
-        while (files.length > AUDIO_CACHE_MAX_FILES) {
-          const oldest = files.shift();
-          if (oldest) fs.unlinkSync(path.join(AUDIO_CACHE_DIR, oldest.f));
+    let pending = inFlightAudio.get(cacheHash);
+    if (!pending) {
+      const edgeTtsBin = fs.existsSync('/opt/venv/bin/edge-tts') ? '/opt/venv/bin/edge-tts' : 'edge-tts';
+      const tmpTxt = path.join(AUDIO_CACHE_DIR, `${cacheHash}.${process.pid}.${Date.now()}.txt`);
+      const tmpMp3 = path.join(AUDIO_CACHE_DIR, `${cacheHash}.${process.pid}.${Date.now()}.mp3`);
+      pending = (async () => {
+        try {
+          fs.writeFileSync(tmpTxt, spokenText, 'utf-8');
+          await execFileAsync(
+            edgeTtsBin,
+            ['--voice', voice, '--rate=+4%', '--file', tmpTxt, '--write-media', tmpMp3],
+            { timeout: 45_000 },
+          );
+          if (!fs.existsSync(tmpMp3) || fs.statSync(tmpMp3).size <= 1024) {
+            return false;
+          }
+          fs.renameSync(tmpMp3, mp3Path);
+          try {
+            const files = fs
+              .readdirSync(AUDIO_CACHE_DIR)
+              .filter((f) => f.endsWith('.mp3'))
+              .map((f) => ({ f, m: fs.statSync(path.join(AUDIO_CACHE_DIR, f)).mtimeMs }))
+              .sort((a, b) => a.m - b.m);
+            while (files.length > AUDIO_CACHE_MAX_FILES) {
+              const oldest = files.shift();
+              if (oldest) fs.unlinkSync(path.join(AUDIO_CACHE_DIR, oldest.f));
+            }
+          } catch {
+            // Non-fatal cleanup error
+          }
+          return true;
+        } catch (err) {
+          console.warn(
+            `[audio-tts] synthesis failed for ${article.slug} (${langParam}):`,
+            err instanceof Error ? err.message : err,
+          );
+          return false;
+        } finally {
+          try { if (fs.existsSync(tmpTxt)) fs.unlinkSync(tmpTxt); } catch { /* ignore */ }
+          try { if (fs.existsSync(tmpMp3)) fs.unlinkSync(tmpMp3); } catch { /* ignore */ }
+          inFlightAudio.delete(cacheHash);
         }
-      } catch {
-        // Non-fatal cleanup error
-      }
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
-      res.setHeader('Accept-Ranges', 'bytes');
-      return res.sendFile(mp3Path);
-    } catch {
-      return res.status(503).json({ ok: false, error: 'Neural audio stream temporarily unavailable.' });
-    } finally {
-      try { if (fs.existsSync(tmpTxt)) fs.unlinkSync(tmpTxt); } catch { /* ignore */ }
-      try { if (fs.existsSync(tmpMp3)) fs.unlinkSync(tmpMp3); } catch { /* ignore */ }
+      })();
+      inFlightAudio.set(cacheHash, pending);
     }
+
+    const ok = await pending;
+    if (!ok || !fs.existsSync(mp3Path)) {
+      return res.status(503).json({ ok: false, error: 'Neural audio stream temporarily unavailable.' });
+    }
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+    res.setHeader('Accept-Ranges', 'bytes');
+    return res.sendFile(mp3Path);
   });
 
   app.get('/api/public/articles/:slug', (req, res) => {
