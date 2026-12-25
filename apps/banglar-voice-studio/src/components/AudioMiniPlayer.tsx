@@ -174,7 +174,7 @@ export function AudioMiniPlayer({
 
   if (!article && !isLiveDockOpen) return null;
 
-  if (isLiveDockOpen && !article && liveStream?.embedUrl) {
+  if (isLiveDockOpen && !article && liveStream?.isLive && liveStream.embedUrl) {
     return (
       <aside
         aria-label={lang === 'en' ? 'Live TV Mini Player' : 'লাইভ টিভি মিনি-প্লেয়ার'}

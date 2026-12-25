@@ -188,6 +188,7 @@ BEGIN
        OR youtube_id !~ '^[A-Za-z0-9_-]{11}$';
 
     ALTER TABLE public.videos
+      ALTER COLUMN youtube_id SET NOT NULL,
       ALTER COLUMN is_demo SET NOT NULL,
       ALTER COLUMN is_demo SET DEFAULT false;
 

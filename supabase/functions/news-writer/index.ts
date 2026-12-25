@@ -683,14 +683,79 @@ Deno.serve(async () => {
         }
         : baseDecision;
 
-      const image = await fetchPexelsImage(rewritten.category_key);
+      let image = await fetchPexelsImage(rewritten.category_key);
+      if (!image && queueItem.source_url?.startsWith("https://")) {
+        try {
+          const parsedSrc = new URL(queueItem.source_url);
+          const host = parsedSrc.hostname.toLowerCase();
+          const isBlocked =
+            host === "localhost" || host === "127.0.0.1" || host === "169.254.169.254" ||
+            host.endsWith(".local") || host.endsWith(".internal") ||
+            /^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+          if (!isBlocked) {
+            const pageRes = await fetch(parsedSrc.toString(), {
+              headers: { "User-Agent": "BanglarVoiceNewsroom/1.0" },
+              signal: AbortSignal.timeout(6000),
+            });
+            if (pageRes.ok) {
+              const html = await pageRes.text();
+              const ogMatch =
+                html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["'](https:\/\/[^"']+)["']/i) ||
+                html.match(/<meta[^>]+content=["'](https:\/\/[^"']+)["'][^>]+property=["']og:image["']/i) ||
+                html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["'](https:\/\/[^"']+)["']/i);
+              const ogUrl = ogMatch?.[1]?.trim();
+              if (ogUrl) {
+                const parsedImg = new URL(ogUrl);
+                const imgHost = parsedImg.hostname.toLowerCase();
+                const imgBlocked =
+                  parsedImg.protocol !== "https:" ||
+                  imgHost === "localhost" || imgHost === "127.0.0.1" || imgHost === "169.254.169.254" ||
+                  imgHost.endsWith(".local") || imgHost.endsWith(".internal") ||
+                  /^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[0-1])\./.test(imgHost);
+                if (!imgBlocked) {
+                  const imgRes = await fetch(parsedImg.toString(), {
+                    method: "HEAD",
+                    redirect: "follow",
+                    signal: AbortSignal.timeout(5000),
+                  });
+                  const ct = (imgRes.headers.get("content-type") ?? "").toLowerCase();
+                  const cl = Number.parseInt(imgRes.headers.get("content-length") ?? "0", 10);
+                  if (imgRes.ok && ct.startsWith("image/") && cl >= 8192) {
+                    image = { url: parsedImg.toString(), credit: `${queueItem.source_name}` };
+                  } else {
+                    const getRes = await fetch(parsedImg.toString(), {
+                      method: "GET",
+                      redirect: "follow",
+                      signal: AbortSignal.timeout(6000),
+                    });
+                    const getCt = (getRes.headers.get("content-type") ?? "").toLowerCase();
+                    if (getRes.ok && getCt.startsWith("image/")) {
+                      const buf = await getRes.arrayBuffer();
+                      if (buf.byteLength >= 8192) {
+                        image = { url: parsedImg.toString(), credit: `${queueItem.source_name}` };
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+          // Fail closed: keep article without unverified image
+        }
+      }
+
+      const cleanedBody = rewritten.content_bn
+        .replace(/^\s*সূত্র\s*:\s*.*https?:\/\/\S+.*$/gim, "")
+        .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, "")
+        .trim();
 
       const { data: article, error: insertError } = await supabase
         .from("articles")
         .insert({
           title_bn: rewritten.title_bn.slice(0, 250),
           title_en: "",
-          content_bn: rewritten.content_bn,
+          content_bn: cleanedBody,
           content_en: "",
           excerpt_bn: rewritten.excerpt_bn.slice(0, 400),
           category: rewritten.category_key,
@@ -723,6 +788,7 @@ Deno.serve(async () => {
           claims: [],
           context_blocks: [],
 
+          image_url: image?.url || "",
           thumbnail_url: image?.url || "",
           featured_image: image?.url || "",
           image_alt_bn: image

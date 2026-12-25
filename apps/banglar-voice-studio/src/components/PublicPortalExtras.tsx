@@ -407,11 +407,11 @@ export function PublicPortalExtras({
           </a>
         </div>
 
-        {liveStream?.embedUrl && (
+        {liveStream && (
           <div className="overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-surface)]">
             <div className="grid grid-cols-1 lg:grid-cols-12">
               <div className="relative aspect-video w-full bg-[#0A0F1A] lg:col-span-7 lg:border-r lg:border-[var(--nyt-border)]">
-                {liveUnmasked ? (
+                {liveStream.isLive && liveStream.embedUrl && liveUnmasked ? (
                   <iframe
                     src={`${liveStream.embedUrl}${liveStream.embedUrl.includes('?') ? '&' : '?'}autoplay=1`}
                     title={liveStream.title || 'Banglar Voice Live TV'}
@@ -419,7 +419,7 @@ export function PublicPortalExtras({
                     allowFullScreen
                     className="h-full w-full border-0"
                   />
-                ) : (
+                ) : liveStream.isLive && liveStream.embedUrl ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -431,13 +431,7 @@ export function PublicPortalExtras({
                     <span className="inline-flex min-h-[44px] items-center gap-2 border border-white bg-[var(--nyt-signal-red)] px-4 py-2 text-xs font-bold tracking-wide text-white">
                       <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                       <span className="font-bangla">
-                        {liveStream.isLive
-                          ? lang === 'en'
-                            ? 'Watch Live Broadcast'
-                            : 'সরাসরি সম্প্রচার দেখুন'
-                          : lang === 'en'
-                            ? 'Open Live TV Stream'
-                            : 'লাইভ টিভি স্ট্রিম চালু করুন'}
+                        {lang === 'en' ? 'Watch Live Broadcast' : 'সরাসরি সম্প্রচার দেখুন'}
                       </span>
                     </span>
                     <span className="font-bangla text-xs text-slate-300">
@@ -447,6 +441,22 @@ export function PublicPortalExtras({
                           : 'বাংলার ভয়েস ২৪ নিউজ · অফিশিয়াল ইউটিউব লাইভ হাব')}
                     </span>
                   </button>
+                ) : (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0A0F1A] px-6 text-center text-white">
+                    <span className="font-bangla border border-white/25 bg-white/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-200">
+                      {lang === 'en' ? 'OFF AIR · STANDBY' : 'সম্প্রচার বিরতি · স্ট্যান্ডবাই'}
+                    </span>
+                    <p className="font-editorial max-w-sm text-base font-semibold leading-snug text-white">
+                      {lang === 'en'
+                        ? 'No live stream is broadcasting right now'
+                        : 'এই মুহূর্তে কোনো সরাসরি সম্প্রচার চলছে না'}
+                    </p>
+                    <p className="font-bangla text-xs text-slate-300">
+                      {lang === 'en'
+                        ? 'Next bulletins air at 10 daily slots (08:00–23:45 BST).'
+                        : 'প্রতিদিন ১০টি নির্ধারিত স্লটে (সকাল ০৮:০০–রাত ২৩:৪৫) বুলেটিন প্রচারিত হয়।'}
+                    </p>
+                  </div>
                 )}
               </div>
               <div className="flex flex-col justify-between gap-4 p-5 lg:col-span-5">
@@ -463,17 +473,17 @@ export function PublicPortalExtras({
                   <h3 className="font-editorial text-lg font-bold leading-snug text-[var(--nyt-ink-primary)]">
                     {liveStream.title ||
                       (lang === 'en'
-                        ? 'Watch Banglar Voice 24News Live Stream'
-                        : 'বাংলার ভয়েস ২৪ নিউজ সরাসরি দেখুন')}
+                        ? 'Banglar Voice 24News Broadcast Hub'
+                        : 'বাংলার ভয়েস ২৪ নিউজ ব্রডকাস্ট হাব')}
                   </h3>
                   <p className="font-bangla text-xs leading-relaxed text-[var(--nyt-ink-secondary)]">
                     {lang === 'en'
-                      ? 'Scheduled peak-hour bulletins air 10 times daily across Bangladesh Standard Time (08:00–22:30 BST).'
-                      : 'বাংলাদেশ সময় সকাল ৮টা থেকে রাত ১০:৩০ পর্যন্ত প্রতিদিন ১০টি নির্ধারিত পিক-আওয়ার বুলেটিন প্রচারিত হয়।'}
+                      ? 'Scheduled peak-hour bulletins air 10 times daily across Bangladesh Standard Time (08:00–23:45 BST).'
+                      : 'বাংলাদেশ সময় সকাল ৮টা থেকে রাত ১১:৪৫ পর্যন্ত প্রতিদিন ১০টি নির্ধারিত পিক-আওয়ার বুলেটিন প্রচারিত হয়।'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {onOpenLiveDock && (
+                  {liveStream.isLive && liveStream.embedUrl && onOpenLiveDock && (
                     <button
                       type="button"
                       onClick={() => {

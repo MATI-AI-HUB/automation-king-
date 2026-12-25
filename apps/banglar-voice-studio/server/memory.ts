@@ -1987,6 +1987,8 @@ export function listPublicArticles(
   const stripCreditLeak = (text: string): string =>
     String(text || '')
       .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
+      .replace(/^\s*সূত্র\s*:\s*.*https?:\/\/\S+.*$/gim, '')
+      .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, '')
       .replace(/\s{2,}/g, ' ')
       .trim();
 
@@ -2086,7 +2088,18 @@ export function getPublicArticleBySlug(
     category: inferEditorialCategory(r.category, r.source_name, r.headline_bn),
     headline: r.headline_bn,
     deck: r.deck_bn,
-    bodyParagraphs: parseParagraphsField((r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs),
+    bodyParagraphs: parseParagraphsField(
+      (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
+    )
+      .map((p) =>
+        String(p || '')
+          .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
+          .replace(/^\s*সূত্র\s*:\s*.*https?:\/\/\S+.*$/gim, '')
+          .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim(),
+      )
+      .filter(Boolean),
     imageUrl: cleanPublicImageUrl(r.image_url),
     imageAlt: r.image_alt,
     captionBn: r.caption_bn,
