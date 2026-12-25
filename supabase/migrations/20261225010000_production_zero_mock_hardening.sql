@@ -19,7 +19,10 @@ BEGIN
       SELECT 1 FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'articles' AND column_name = 'content_bn'
     ) THEN
-      UPDATE public.articles
+      ALTER TABLE public.articles DROP CONSTRAINT IF EXISTS articles_status_check;
+ALTER TABLE public.articles DROP CONSTRAINT IF EXISTS articles_published_word_count_check;
+ALTER TABLE public.articles DROP CONSTRAINT IF EXISTS articles_no_demo_check;
+UPDATE public.articles
       SET word_count = COALESCE(
         NULLIF(array_length(regexp_split_to_array(btrim(COALESCE(content_bn, '')), '\s+'), 1), 0),
         0
@@ -159,6 +162,7 @@ DECLARE
   ];
 BEGIN
   IF to_regclass('public.videos') IS NOT NULL THEN
+    SET LOCAL session_replication_role = replica;
     ALTER TABLE public.videos
       ADD COLUMN IF NOT EXISTS youtube_id TEXT,
       ADD COLUMN IF NOT EXISTS slot_date_bdt DATE,
