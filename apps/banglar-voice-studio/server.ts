@@ -26,7 +26,7 @@ import {
   verifyStaffPasscode,
   verifyStaffSessionToken,
 } from './server/auth.ts';
-import { getCloudBridgeStatus } from './server/db.ts';
+import { claimVideoSlotInCloud, getCloudBridgeStatus } from './server/db.ts';
 import { createAttemptLimiter } from './server/loginRateLimit.ts';
 import { getVideoPipelineCapabilities } from './server/mediaRenderer.ts';
 import {
@@ -64,6 +64,7 @@ import {
   setAutopilotEnabled,
   setFieldSubmissionReviewStatus,
   setKillSwitchState,
+  tryClaimVideoSlotLocal,
   updateSchedulerRun,
   upsertNewsletterSubscriber,
   upsertSemanticEntity,
@@ -670,9 +671,8 @@ async function startServer() {
 
   app.get('/api/public/feed.json', (req, res) => {
     const tenantId = getRequestTenantId(req);
-    const rawLimit = Number.parseInt(String(req.query?.limit ?? '20'), 10);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 30);
     const rawOffset = Number.parseInt(String(req.query?.offset ?? '0'), 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 50) : 20;
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
     const articles = listPublicArticles(limit, tenantId, offset, true);
     const tsMap = listPublicArticleTimestamps(limit, tenantId, offset, true);
@@ -707,22 +707,23 @@ async function startServer() {
     };
     const etag = `"${crypto.createHash('sha1').update(JSON.stringify(payload)).digest('hex')}"`;
     if (req.headers['if-none-match'] === etag) {
-      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
       res.setHeader('ETag', etag);
       res.status(304).end();
       return;
     }
-    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
     res.setHeader('ETag', etag);
     res.type('application/feed+json; charset=utf-8').json(payload);
   });
 
   app.get('/api/public/videos.json', (req, res) => {
     const tenantId = getRequestTenantId(req);
-    const rawLimit = Number.parseInt(String(req.query?.limit ?? '12'), 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 30) : 12;
-    const videos = listYouTubeVideos(limit, tenantId);
-    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 30);
+    const videos = listYouTubeVideos(limit, tenantId).filter((v) =>
+      /^[A-Za-z0-9_-]{11}$/.test(String(v.youtubeVideoId ?? '').trim()),
+    );
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
     res.json({
       ok: true,
       tenantId,
@@ -1829,96 +1830,7 @@ async function startServer() {
       });
     }
 
-    const flagshipSeeds: Array<{
-      id: string;
-      headlineBn: string;
-      microLabelBn: string;
-      accentColor: '#D4AF37' | '#D9232E';
-      imageUrl: string;
-      visualType: VisualType;
-      mandatoryScreenLabelBn: MandatoryScreenLabelBn | null;
-      taslCredit: string;
-      sourceCitation: string;
-      exifVerified: boolean;
-      c2paStatus: 'valid' | 'absent';
-      licenseVerified: boolean;
-    }> = [
-      {
-        id: 'tv_flagship_dhaka_econ',
-        headlineBn: 'বিদেশি মুদ্রার রিজার্ভ ও রেমিট্যান্স প্রবাহে নতুন গতি, রপ্তানি খাতে প্রবৃদ্ধি',
-        microLabelBn: 'বাংলার ভয়েস · প্রতীকী ছবি · ঢাকা বাণিজ্য ডেস্ক',
-        accentColor: switches.tv_breaking_banner_override ? '#D9232E' : '#D4AF37',
-        imageUrl: '/api/media/sample_dhaka.jpg',
-        visualType: 'stock',
-        mandatoryScreenLabelBn: 'প্রতীকী ছবি',
-        taslCredit: 'Dhaka Skyline | BVAI Economics | Wikimedia Commons | CC-BY-4.0',
-        sourceCitation: 'https://banglar-voice-studio.vercel.app/economy/remittance-2026',
-        exifVerified: true,
-        c2paStatus: 'valid',
-        licenseVerified: true,
-      },
-      {
-        id: 'tv_flagship_ai_lab',
-        headlineBn: 'ঢাকায় সেমিকন্ডাক্টর ডিজাইন ও কৃত্রিম বুদ্ধিমত্তা গবেষণাগার উদ্বোধন',
-        microLabelBn: 'বাংলার ভয়েস · আর্কাইভ ফুটেজ · প্রযুক্তি ডেস্ক',
-        accentColor: '#D4AF37',
-        imageUrl: '/api/media/sample_ai_lab.jpg',
-        visualType: 'archive',
-        mandatoryScreenLabelBn: 'আর্কাইভ ফুটেজ',
-        taslCredit: 'Semiconductor AI Lab | BVAI Tech | Wikimedia Commons | CC-BY-SA-4.0',
-        sourceCitation: 'https://banglar-voice-studio.vercel.app/tech/semiconductor-lab',
-        exifVerified: true,
-        c2paStatus: 'absent',
-        licenseVerified: true,
-      },
-      {
-        id: 'tv_blocked_unverified_sample',
-        headlineBn: 'যাচাইবিহীন তৃতীয় পক্ষের ক্লিপ (স্বয়ংক্রিয়ভাবে সম্প্রচার থেকে অবরুদ্ধ)',
-        microLabelBn: 'অবরুদ্ধ ফুটেজ · লাইসেন্স ও লেবেল অনুপস্থিত',
-        accentColor: '#D9232E',
-        imageUrl: '/api/media/sample_summit.jpg',
-        visualType: 'archive',
-        mandatoryScreenLabelBn: null,
-        taslCredit: 'Unverified Clip',
-        sourceCitation: '',
-        exifVerified: false,
-        c2paStatus: 'absent',
-        licenseVerified: false,
-      },
-    ];
-
-    if (tenantId === DEFAULT_TENANT_ID) {
-      for (const seed of flagshipSeeds) {
-        const policyResult = evaluateEditorialPolicyGate({
-          headline: seed.headlineBn,
-          claimsVerified: Boolean(seed.sourceCitation),
-          sourceCitation: seed.sourceCitation,
-          visualType: seed.visualType,
-          mandatoryScreenLabelBn: seed.mandatoryScreenLabelBn,
-          licenseVerified: seed.licenseVerified,
-          licenseProofUrl: seed.licenseVerified ? seed.sourceCitation : '',
-          taslCredit: seed.taslCredit,
-          exifVerified: seed.exifVerified,
-          c2paStatus: seed.c2paStatus,
-          killSwitches: switches,
-          targetSurface: 'tv',
-        });
-        items.push({
-          id: seed.id,
-          headlineBn: seed.headlineBn,
-          microLabelBn: seed.microLabelBn,
-          accentColor: seed.accentColor,
-          imageUrl: seed.imageUrl,
-          visualType: seed.visualType,
-          mandatoryScreenLabelBn: seed.mandatoryScreenLabelBn,
-          taslCredit: seed.taslCredit,
-          sourceCitation: seed.sourceCitation,
-          durationSec: 42,
-          policyResult,
-          origin: 'flagship_desk',
-        });
-      }
-    }
+    // Zero mock/demo data: TV playout queue returns only verified submissions and live packages.
 
     res.json({
       tenantId,
@@ -2139,10 +2051,12 @@ async function startServer() {
 
       const requiredIntervalMs = bdtHour < 6 ? 60 * 60 * 1000 : 14 * 60 * 1000;
       const bdtMinutes = bdtHour * 60 + bdtMinute;
-      const matchedSlot = BANGLADESH_PEAK_SLOTS_BDT.find((s) => {
+      const matchedSlotIdx = BANGLADESH_PEAK_SLOTS_BDT.findIndex((s) => {
         const [h, m] = s.split(':').map(Number);
         return bdtMinutes >= h * 60 + m && bdtMinutes < h * 60 + m + 10;
       });
+      const matchedSlot = matchedSlotIdx >= 0 ? BANGLADESH_PEAK_SLOTS_BDT[matchedSlotIdx] : undefined;
+      const slotIndex = matchedSlotIdx >= 0 ? matchedSlotIdx + 1 : 0;
       const bdtSlotKey = matchedSlot ? `${bdtDate}T${matchedSlot}` : '';
       const isPeakSlot = Boolean(bdtHour >= 6 && matchedSlot && status.lastVideoSlotBdt !== bdtSlotKey);
 
@@ -2191,6 +2105,24 @@ async function startServer() {
         // Retain curated fallback topic cleanly
       }
 
+      if (isPeakSlot && matchedSlot && slotIndex >= 1 && slotIndex <= 10) {
+        const claimedLocal = tryClaimVideoSlotLocal({
+          slotDateBdt: bdtDate,
+          slotIndex,
+          slotTimeBdt: matchedSlot,
+        });
+        if (!claimedLocal) continue;
+        const claimedCloud = await claimVideoSlotInCloud({
+          slotDateBdt: bdtDate,
+          slotIndex,
+          slotTimeBdt: matchedSlot,
+        });
+        if (!claimedCloud) {
+          console.log(`[video-slots] Slot ${bdtDate} #${slotIndex} (${matchedSlot}) already locked in cloud; aborting.`);
+          continue;
+        }
+      }
+
       const isWireBreaking = /breaking|urgent|earthquake|cyclone|flood|emergency|alert/i.test(topic);
       activePipelineTenants.add(tenantId);
       try {
@@ -2199,7 +2131,7 @@ async function startServer() {
           cadenceType,
           targetDurationSec: 42,
           forceBreaking: isWireBreaking || Boolean(switches.tv_breaking_banner_override && isPeakSlot),
-          ...(isPeakSlot ? { videoSlotKey: bdtSlotKey } : {}),
+          ...(isPeakSlot && slotIndex >= 1 ? { videoSlotKey: bdtSlotKey, videoSlotDateBdt: bdtDate, videoSlotIndex: slotIndex } : {}),
           tenantId,
         });
         articleRetryByTenant.delete(tenantId);

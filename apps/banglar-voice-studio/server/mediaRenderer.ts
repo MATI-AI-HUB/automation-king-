@@ -315,8 +315,11 @@ export async function renderBroadcastMp4(params: {
   audioPath: string | null;
   durationSec: number;
   brollVideoPath?: string | null;
+  workDir?: string | null;
 }): Promise<string> {
-  const videoOutPath = path.join(MEDIA_DIR, `${params.packageId}.mp4`);
+  const outDir = params.workDir?.trim() || MEDIA_DIR;
+  fs.mkdirSync(outDir, { recursive: true });
+  const videoOutPath = path.join(outDir, `${params.packageId}.mp4`);
   const safeDuration = Math.max(8, Math.min(60, Math.ceil(params.durationSec)));
   const fadeOutStart = Math.max(1, safeDuration - 0.5);
   const useBroll = Boolean(params.brollVideoPath && fs.existsSync(params.brollVideoPath));
@@ -361,7 +364,7 @@ export async function renderBroadcastMp4(params: {
     '-c:v',
     'libx264',
     '-threads',
-    '1',
+    '2',
     '-preset',
     'ultrafast',
     '-crf',

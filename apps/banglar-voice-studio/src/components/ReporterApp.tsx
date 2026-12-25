@@ -36,26 +36,15 @@ interface OfflineQueuedReport {
 
 const OFFLINE_QUEUE_KEY = 'bvai-reporter-offline-queue';
 
-const SAMPLE_PRESETS = [
-  {
-    key: 'sample_port.jpg',
-    label: 'Chittagong Port Dawn (EXIF Sample)',
-    locationBn: 'চট্টগ্রাম বন্দর, বাংলাদেশ',
-    headlineBn: 'চট্টগ্রাম বন্দরে নতুন কনটেইনার স্ক্যানার চালু, পণ্য খালাসে গতি বৃদ্ধি',
-    tasl: 'Chittagong Port Dawn | BVAI Field Desk | Wikimedia Commons | CC-BY-4.0',
-    proofUrl: 'https://commons.wikimedia.org/wiki/File:Chittagong_Port.jpg',
-    sourceUrl: 'https://banglar-voice-studio.vercel.app/field/chittagong-scanner',
-  },
-  {
-    key: 'sample_dhaka.jpg',
-    label: 'Dhaka Skyline Dispatch (Archive)',
-    locationBn: 'মতিঝিল, ঢাকা',
-    headlineBn: 'ঢাকায় নতুন আর্থিক করিডোর ও মেট্রোরেল সংযোগ সড়কের কাজ পরিদর্শন',
-    tasl: 'Dhaka Skyline | BVAI Correspondent | Wikimedia Commons | CC-BY-SA-4.0',
-    proofUrl: 'https://commons.wikimedia.org/wiki/File:Dhaka_Skyline.jpg',
-    sourceUrl: 'https://banglar-voice-studio.vercel.app/field/dhaka-corridor',
-  },
-];
+const SAMPLE_PRESETS: Array<{
+  key: string;
+  label: string;
+  locationBn: string;
+  headlineBn: string;
+  tasl: string;
+  proofUrl: string;
+  sourceUrl: string;
+}> = [];
 
 export function ReporterApp({
   activeRole,

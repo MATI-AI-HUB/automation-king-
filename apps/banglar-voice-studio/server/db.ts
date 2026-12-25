@@ -27,6 +27,7 @@ export const ALLOWED_CLOUD_TABLES = new Set([
   'scheduler_config',
   'scheduler_logs',
   'staff_auth_config',
+  'video_slots',
 ]);
 
 const YOUTUBE_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
@@ -617,4 +618,124 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
   }
 
   return null;
+}
+
+export async function claimVideoSlotInCloud(params: {
+  slotDateBdt: string;
+  slotIndex: number;
+  slotTimeBdt: string;
+}): Promise<boolean> {
+  const mode = resolveDbBackendMode();
+  if (mode === 'sqlite_local') return true;
+  if (params.slotIndex < 1 || params.slotIndex > 10) return false;
+
+  if (mode === 'postgres') {
+    const pool = getPgPool();
+    if (!pool) return false;
+    try {
+      const res = await pool.query(
+        `INSERT INTO ${pgSchema()}.video_slots (slot_date_bdt, slot_index, slot_time_bdt, status)
+         VALUES ($1, $2, $3, 'rendering')
+         ON CONFLICT (slot_date_bdt, slot_index) DO NOTHING
+         RETURNING slot_date_bdt, slot_index`,
+        [params.slotDateBdt, params.slotIndex, params.slotTimeBdt],
+      );
+      return (res.rowCount ?? 0) > 0;
+    } catch (err) {
+      recordCloudError('video_slots', 'upsert', err);
+      return false;
+    }
+  }
+
+  if (mode === 'supabase_rest') {
+    const baseUrl = process.env.SUPABASE_URL!.trim().replace(/\/+$/, '');
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
+    try {
+      const res = await fetch(`${baseUrl}/rest/v1/video_slots?on_conflict=slot_date_bdt,slot_index`, {
+        method: 'POST',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json',
+          'Content-Profile': pgSchema(),
+          'Accept-Profile': pgSchema(),
+          Prefer: 'resolution=ignore-duplicates,return=representation',
+        },
+        body: JSON.stringify({
+          slot_date_bdt: params.slotDateBdt,
+          slot_index: params.slotIndex,
+          slot_time_bdt: params.slotTimeBdt,
+          status: 'rendering',
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) {
+        if (res.status === 409) return false;
+        throw new Error(`Supabase video_slots claim failed (${res.status})`);
+      }
+      const rows = (await res.json()) as unknown[];
+      return Array.isArray(rows) && rows.length > 0;
+    } catch (err) {
+      recordCloudError('video_slots', 'upsert', err);
+      return false;
+    }
+  }
+
+  return false;
+}
+
+export async function updateVideoSlotInCloud(params: {
+  slotDateBdt: string;
+  slotIndex: number;
+  status: 'published' | 'failed';
+  youtubeId?: string | null;
+}): Promise<void> {
+  const mode = resolveDbBackendMode();
+  if (mode === 'sqlite_local') return;
+  const safeYtId =
+    params.youtubeId && isValidYoutubeVideoId(params.youtubeId)
+      ? params.youtubeId.trim()
+      : null;
+
+  if (mode === 'postgres') {
+    const pool = getPgPool();
+    if (!pool) return;
+    try {
+      await pool.query(
+        `UPDATE ${pgSchema()}.video_slots
+         SET status = $1, youtube_id = COALESCE($2, youtube_id)
+         WHERE slot_date_bdt = $3 AND slot_index = $4`,
+        [params.status, safeYtId, params.slotDateBdt, params.slotIndex],
+      );
+    } catch (err) {
+      recordCloudError('video_slots', 'upsert', err);
+    }
+    return;
+  }
+
+  if (mode === 'supabase_rest') {
+    const baseUrl = process.env.SUPABASE_URL!.trim().replace(/\/+$/, '');
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
+    try {
+      const url =
+        `${baseUrl}/rest/v1/video_slots?slot_date_bdt=eq.${encodeURIComponent(params.slotDateBdt)}` +
+        `&slot_index=eq.${encodeURIComponent(String(params.slotIndex))}`;
+      await fetch(url, {
+        method: 'PATCH',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json',
+          'Content-Profile': pgSchema(),
+        },
+        body: JSON.stringify({
+          status: params.status,
+          ...(safeYtId ? { youtube_id: safeYtId } : {}),
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+    } catch (err) {
+      recordCloudError('video_slots', 'upsert', err);
+    }
+  }
 }

@@ -8,4 +8,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Render API Health
-        run: curl -fsSL -m 60 "https://banglar-voice-api.onrender.com/api/health"
+        run: |
+          status=$(curl -sS -o /tmp/health.json -w "%{http_code}" -m 60 "https://banglar-voice-api.onrender.com/api/health")
+          echo "Health check HTTP status: $status"
+          cat /tmp/health.json || true
+          echo ""
+          test "$status" -eq 200

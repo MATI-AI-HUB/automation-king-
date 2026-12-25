@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   executeAiWithFailover,
   hasAnyConfiguredAiProvider,
   parseJsonWithFenceStrip,
   type AiCitationItem,
 } from './aiRouter.ts';
-import { DEFAULT_DB_TENANT_ID, normalizeCloudTenantId } from './db.ts';
+import { DEFAULT_DB_TENANT_ID, normalizeCloudTenantId, updateVideoSlotInCloud } from './db.ts';
 import {
   checkEpisodicDuplicate72h,
   getBdtTimestamp,
@@ -13,6 +15,7 @@ import {
   recordSocialPublishLog,
   saveBroadcastPackage,
   updateSchedulerRun,
+  updateVideoSlotLocal,
   upsertDailyEpaperFromArticle,
   upsertPublicArticle,
   upsertSemanticEntity,
@@ -142,6 +145,8 @@ export async function runAutonomousNewsPipeline(params: {
   allowDuplicateOverride?: boolean;
   forceBreaking?: boolean;
   videoSlotKey?: string;
+  videoSlotDateBdt?: string;
+  videoSlotIndex?: number;
   tenantId?: string;
 }): Promise<{
   packageRecord: BroadcastPackageRecord;
@@ -494,6 +499,7 @@ ${JSON.stringify(editorial)}`,
   }
 
   const videoCaps = getVideoPipelineCapabilities();
+  const tempRenderDir = path.join('/tmp', `bv-job-${packageId.replace(/[^A-Za-z0-9_-]/g, '')}`);
   try {
     if (params.cadenceType === 'peak_hour_video' || audioPath) {
       if (!videoCaps.ffmpegAvailable) {
@@ -501,6 +507,7 @@ ${JSON.stringify(editorial)}`,
           'FFmpeg binary unavailable at /usr/bin/ffmpeg; skipped MP4 muxing (card & article still published).',
         );
       } else {
+        fs.mkdirSync(tempRenderDir, { recursive: true });
         videoPath = await renderBroadcastMp4({
           packageId,
           baseImagePath: visualResult.localImagePath,
@@ -508,9 +515,10 @@ ${JSON.stringify(editorial)}`,
           audioPath,
           durationSec: audioDurationSec,
           brollVideoPath: visualResult.localVideoBrollPath ?? null,
+          workDir: tempRenderDir,
         });
         pipelineNotes.push(
-          `FFmpeg 3-layer MP4 rendered (1280x720 H.264 yuv420p + AAC +faststart, ${Math.ceil(audioDurationSec)}s${visualResult.localVideoBrollPath ? ' + Pexels B-Roll' : ''}). YouTube upload=${videoCaps.youtubeUploadConfigured ? 'configured' : 'manual/OAuth-pending'}.`,
+          `FFmpeg 3-layer MP4 rendered in isolated /tmp job workspace (-threads 2 -preset ultrafast, ${Math.ceil(audioDurationSec)}s${visualResult.localVideoBrollPath ? ' + Pexels B-Roll' : ''}). YouTube upload=${videoCaps.youtubeUploadConfigured ? 'configured' : 'manual/OAuth-pending'}.`,
         );
       }
     }
@@ -631,7 +639,7 @@ ${JSON.stringify(editorial)}`,
     cadenceType: params.cadenceType,
   }, safeTenantId);
 
-  const [cardMirror, audioMirror, videoMirror] = await Promise.all([
+  const [cardMirror, audioMirror] = await Promise.all([
     mirrorMediaFileToObjectStorage({
       localFilePath: broadcastCardPath,
       objectKey: `media/${safeTenantId}/${packageId}_broadcast.png`,
@@ -642,16 +650,10 @@ ${JSON.stringify(editorial)}`,
           objectKey: `media/${safeTenantId}/${packageId}.wav`,
         })
       : Promise.resolve(null),
-    videoPath
-      ? mirrorMediaFileToObjectStorage({
-          localFilePath: videoPath,
-          objectKey: `media/${safeTenantId}/${packageId}.mp4`,
-        })
-      : Promise.resolve(null),
   ]);
   pipelineNotes.push(`Object Storage [card]: ${cardMirror.detail}`);
   if (audioMirror) pipelineNotes.push(`Object Storage [audio]: ${audioMirror.detail}`);
-  if (videoMirror) pipelineNotes.push(`Object Storage [video]: ${videoMirror.detail}`);
+  if (videoPath) pipelineNotes.push('Video storage: YouTube Data API v3 only (zero raw MP4 stored in Supabase Storage or Render disk).');
 
   if (!videoPath && (params.cadenceType === 'peak_hour_video' || audioPath)) {
     const fallbackResult = await dispatchGitHubVideoRenderFallback({
@@ -779,43 +781,68 @@ ${JSON.stringify(editorial)}`,
   }, safeTenantId);
 
   let youtubeWatchUrl: string | undefined;
-  if (videoPath && isVerifiedForAutoPublish) {
-    const ytUpload = await uploadBroadcastMp4ToYouTube(
-      {
-        videoPath,
-        titleBn: editorial.headline_bn,
-        descriptionBn: publishedArticleRecord.deck,
-        categoryBn: articleCategory,
-        screenLabelBn: visualResult.mandatoryScreenLabelBn ?? 'প্রতীকী ছবি',
-        taslCredit: visualResult.taslCredit,
-        articleUrl: canonicalArticleUrl,
-      },
-      { tenantId: safeTenantId },
-    );
-    pipelineNotes.push(ytUpload.reason);
-    if (ytUpload.watchUrl) youtubeWatchUrl = ytUpload.watchUrl;
-    if (ytUpload.uploaded && ytUpload.youtubeVideoId) {
-      upsertYouTubeVideo({
-        id: `yt_${packageId}`,
-        youtubeVideoId: ytUpload.youtubeVideoId,
-        titleBn: editorial.headline_bn,
-        category: articleCategory,
-        durationLabel: durLabel,
-        screenLabelBn: visualResult.mandatoryScreenLabelBn ?? 'প্রতীকী ছবি',
-        taslCredit: visualResult.taslCredit,
-        publishedAtLabel: `BDT ${publishSlotBdt.slice(11, 16)} · অটো-হাব`,
-        sortOrder: 0,
-        isFeatured: true,
+  let uploadedYoutubeId: string | null = null;
+  try {
+    if (videoPath && isVerifiedForAutoPublish) {
+      const ytUpload = await uploadBroadcastMp4ToYouTube(
+        {
+          videoPath,
+          titleBn: editorial.headline_bn,
+          descriptionBn: publishedArticleRecord.deck,
+          categoryBn: articleCategory,
+          screenLabelBn: visualResult.mandatoryScreenLabelBn ?? 'প্রতীকী ছবি',
+          taslCredit: visualResult.taslCredit,
+          articleUrl: canonicalArticleUrl,
+        },
+        { tenantId: safeTenantId },
+      );
+      pipelineNotes.push(ytUpload.reason);
+      if (ytUpload.watchUrl) youtubeWatchUrl = ytUpload.watchUrl;
+      if (ytUpload.uploaded && ytUpload.youtubeVideoId) {
+        uploadedYoutubeId = ytUpload.youtubeVideoId;
+        upsertYouTubeVideo({
+          id: `yt_${packageId}`,
+          youtubeVideoId: ytUpload.youtubeVideoId,
+          titleBn: editorial.headline_bn,
+          category: articleCategory,
+          durationLabel: durLabel,
+          screenLabelBn: visualResult.mandatoryScreenLabelBn ?? 'প্রতীকী ছবি',
+          taslCredit: visualResult.taslCredit,
+          publishedAtLabel: `BDT ${publishSlotBdt.slice(11, 16)} · অটো-হাব`,
+          sortOrder: 0,
+          isFeatured: true,
+        }, safeTenantId);
+      }
+      recordSocialPublishLog({
+        id: `soc_yt_${packageId}`,
+        packageId,
+        channel: 'youtube',
+        status: ytUpload.status,
+        externalRef: ytUpload.watchUrl ?? '',
+        detail: ytUpload.reason,
       }, safeTenantId);
     }
-    recordSocialPublishLog({
-      id: `soc_yt_${packageId}`,
-      packageId,
-      channel: 'youtube',
-      status: ytUpload.status,
-      externalRef: ytUpload.watchUrl ?? `/api/media/${packageId}.mp4`,
-      detail: ytUpload.reason,
-    }, safeTenantId);
+  } finally {
+    if (params.videoSlotDateBdt && params.videoSlotIndex) {
+      const slotStatus = uploadedYoutubeId ? 'published' : 'failed';
+      updateVideoSlotLocal({
+        slotDateBdt: params.videoSlotDateBdt,
+        slotIndex: params.videoSlotIndex,
+        status: slotStatus,
+        youtubeId: uploadedYoutubeId,
+      });
+      await updateVideoSlotInCloud({
+        slotDateBdt: params.videoSlotDateBdt,
+        slotIndex: params.videoSlotIndex,
+        status: slotStatus,
+        youtubeId: uploadedYoutubeId,
+      });
+    }
+    try {
+      fs.rmSync(tempRenderDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors on ephemeral /tmp workspace
+    }
   }
 
   if (isVerifiedForAutoPublish) await dispatchVerifiedPackageToSocial({
@@ -824,7 +851,7 @@ ${JSON.stringify(editorial)}`,
     summaryBn: publishedArticleRecord.deck,
     articleUrl: canonicalArticleUrl,
     cardImagePath: broadcastCardPath,
-    videoPath,
+    videoPath: null,
     youtubeWatchUrl,
     categoryBn: articleCategory,
     isBreaking: accentColor === '#D9232E',
@@ -839,7 +866,7 @@ ${JSON.stringify(editorial)}`,
     contract: strictContract,
     cardImagePath: broadcastCardPath,
     audioPath,
-    videoPath,
+    videoPath: null,
     ttsEngineUsed,
     audioDurationSec,
     phashHex: visualResult.phashHex,
@@ -861,7 +888,7 @@ ${JSON.stringify(editorial)}`,
       contract: strictContract,
       cardImageUrl: cardMirror.publicUrl ?? `/api/media/${packageId}_broadcast.png`,
       audioUrl: audioMirror?.publicUrl ?? (audioPath ? `/api/media/${packageId}.wav` : null),
-      videoUrl: videoMirror?.publicUrl ?? (videoPath ? `/api/media/${packageId}.mp4` : null),
+      videoUrl: youtubeWatchUrl ?? null,
       ttsEngineUsed,
       audioDurationSec,
       phashHex: visualResult.phashHex,

@@ -273,6 +273,16 @@ function createFreshMultiTenantSqliteSchema(): void {
       created_at_utc INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS video_slots (
+      slot_date_bdt TEXT NOT NULL,
+      slot_index INTEGER NOT NULL CHECK (slot_index BETWEEN 1 AND 10),
+      slot_time_bdt TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'locked',
+      locked_at INTEGER NOT NULL,
+      youtube_id TEXT,
+      PRIMARY KEY (slot_date_bdt, slot_index)
+    );
+
     CREATE TABLE IF NOT EXISTS epaper_editions (
       id TEXT PRIMARY KEY,
       tenant_id TEXT NOT NULL DEFAULT 'banglarvoice-main',
@@ -576,6 +586,9 @@ db.exec(`
 db.prepare(
   `DELETE FROM videos WHERE youtube_video_id IN (${DEMO_YOUTUBE_VIDEO_IDS.map(() => '?').join(', ')})`,
 ).run(...DEMO_YOUTUBE_VIDEO_IDS);
+db.prepare(
+  `DELETE FROM articles WHERE id IN (${STARTER_ARTICLE_IDS.map(() => '?').join(', ')})`,
+).run(...STARTER_ARTICLE_IDS);
 
 const bootstrappedTenants = new Set<string>();
 
@@ -1068,10 +1081,42 @@ export const BANGLADESH_PEAK_SLOTS_BDT = [
   '16:00',
   '18:00',
   '19:30',
-  '20:30',
-  '21:30',
+  '21:00',
   '22:30',
+  '23:45',
 ];
+
+export function tryClaimVideoSlotLocal(params: {
+  slotDateBdt: string;
+  slotIndex: number;
+  slotTimeBdt: string;
+}): boolean {
+  if (params.slotIndex < 1 || params.slotIndex > 10) return false;
+  const info = db
+    .prepare(
+      `INSERT OR IGNORE INTO video_slots (slot_date_bdt, slot_index, slot_time_bdt, status, locked_at)
+       VALUES (?, ?, ?, 'rendering', ?)`,
+    )
+    .run(params.slotDateBdt, params.slotIndex, params.slotTimeBdt, Date.now());
+  return Number(info.changes) > 0;
+}
+
+export function updateVideoSlotLocal(params: {
+  slotDateBdt: string;
+  slotIndex: number;
+  status: 'published' | 'failed';
+  youtubeId?: string | null;
+}): void {
+  const safeYtId =
+    params.youtubeId && isValidYoutubeVideoId(params.youtubeId)
+      ? params.youtubeId.trim()
+      : null;
+  db.prepare(
+    `UPDATE video_slots
+     SET status = ?, youtube_id = COALESCE(?, youtube_id)
+     WHERE slot_date_bdt = ? AND slot_index = ?`,
+  ).run(params.status, safeYtId, params.slotDateBdt, params.slotIndex);
+}
 
 export function getSchedulerStatus(tenantId: string = DEFAULT_DB_TENANT_ID) {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
@@ -2713,239 +2758,9 @@ export function saveClaimedStaffPasscode(
   return true;
 }
 
-const ALLOW_SEED_DATA = process.env.ALLOW_SEED_DATA === 'true';
-
-// Seed initial demo articles only when explicitly enabled for local dev/testing.
-const articleCnt = (
-  db
-    .prepare(`SELECT COUNT(*) AS cnt FROM articles WHERE tenant_id = ?`)
-    .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
-).cnt;
-if (ALLOW_SEED_DATA && articleCnt === 0) {
-  const seedArticles: Array<PublicArticleRecord & { createdAtUtcMs: number }> = [
-    {
-      id: 'dhaka-metro-corridor-2026',
-      slug: 'dhaka-metro-corridor-investment',
-      category: 'অর্থনীতি',
-      headline: 'ঢাকার মেট্রো করিডোরে নতুন বাণিজ্যিক বিনিয়োগ, পরিবহন ব্যয় কমবে ১৮ শতাংশ',
-      deck: 'রাজধানীর প্রধান অর্থনৈতিক অঞ্চলের সঙ্গে দ্রুতগতির গণপরিবহন যুক্ত হওয়ায় সরবরাহ ব্যবস্থায় গতি এসেছে বলে জানিয়েছে অর্থনৈতিক সমীক্ষা।',
-      bodyParagraphs: [
-        'ঢাকার প্রধান বাণিজ্যিক করিডোর ঘিরে নতুন প্রাতিষ্ঠানিক বিনিয়োগ বাড়তে শুরু করেছে। মেট্রোরেল ও এলিভেটেড সংযোগ সড়কের কারণে অফিস ও খুচরা বাণিজ্যিক এলাকায় দৈনিক যাতায়াত সময় গড়ে ৩৮ শতাংশ কমেছে বলে সাম্প্রতিক সমীক্ষায় উঠে এসেছে।',
-        'অর্থনীতিবিদদের মতে, পরিবহন খাতে সময় ও জ্বালানি ব্যয় সাশ্রয় হওয়ায় ক্ষুদ্র ও মাঝারি উদ্যোক্তাদের পরিচালন খরচ প্রায় ১৮ শতাংশ পর্যন্ত হ্রাস পেতে পারে।',
-        'তবে দীর্ঘমেয়াদী সুফল ধরে রাখতে হলে স্টেশন-সংলগ্ন ফিডার বাস সার্ভিস এবং ডিজিটাল টিকিটিং ব্যবস্থার সমন্বয় জরুরি বলে প্রতিবেদনে উল্লেখ করা হয়েছে।',
-      ],
-      imageUrl: '/api/media/sample_dhaka.jpg',
-      imageAlt: 'সন্ধ্যায় ঢাকার বাণিজ্যিক এলাকা ও মেট্রোরেল ভায়াডাক্টের দৃশ্য',
-      captionBn: 'সন্ধ্যার আলোয় ঢাকার মতিঝিল-ফার্মগেট মেট্রোরেল করিডোর ও বাণিজ্যিক অঞ্চলের সংযোগ সড়ক।',
-      photoCredit: 'বাংলার ভয়েস আর্কাইভ · ফটোগ্রাফি ডেস্ক',
-      aspectRatio: '16:9',
-      imageWidth: 1280,
-      imageHeight: 720,
-      publishedLabel: '১৭ ডিসেম্বর ২০২৬ · ২৫ মিনিট আগে',
-      readMinutes: '৪ মিনিট পড়া',
-      audioDurationSec: 85,
-      audioDurationLabel: '০১:২৫',
-      anchorScriptBn:
-        'ঢাকার প্রধান বাণিজ্যিক করিডোর ঘিরে নতুন বিনিয়োগ বাড়তে শুরু করেছে। অর্থনৈতিক সমীক্ষায় দেখা গেছে, মেট্রোরেল সংযোগের ফলে যাতায়াত সময় কমেছে এবং পরিবহন ব্যয় আঠারো শতাংশ পর্যন্ত কমতে পারে।',
-      sourceName: 'Bangladesh Economic Review',
-      sourceUrl: 'https://banglar-voice-studio.vercel.app/sources/economic-review',
-      isBreaking: true,
-      screenLabelBn: 'প্রতীকী ছবি',
-      createdAtUtcMs: nowUtc,
-    },
-    {
-      id: 'geneva-digital-trade-2026',
-      slug: 'geneva-digital-customs-accord',
-      category: 'বিশ্ব',
-      headline: 'জেনেভা সম্মেলনে ডিজিটাল শুল্ক ও সরবরাহ নিরাপত্তা চুক্তিতে ঐকমত্য',
-      deck: 'উন্নয়নশীল দেশগুলোর রপ্তানি প্রক্রিয়া সহজ করতে সীমান্ত-পারাপার কাগজপত্র শতভাগ ডিজিটাল করার প্রস্তাব গৃহীত হয়েছে।',
-      bodyParagraphs: [
-        'জেনেভায় অনুষ্ঠিত আন্তর্জাতিক বাণিজ্য সম্মেলনে ৪২টি দেশের প্রতিনিধিরা ডিজিটাল কাস্টমস ক্লিয়ারেন্স ও স্বয়ংক্রিয় শুল্ক যাচাইকরণ কাঠামোয় একমত হয়েছেন।',
-        'নতুন এই কাঠামোর আওতায় বন্দর থেকে পণ্য খালাসের সময়সীমা ৩০ শতাংশ কমে আসবে এবং মধ্যস্বত্বভোগী ব্যয় উল্লেখযোগ্যভাবে কমবে বলে আশা করা হচ্ছে।',
-      ],
-      imageUrl: '/api/media/sample_summit.jpg',
-      imageAlt: 'আন্তর্জাতিক কূনৈতিক সম্মেলন কক্ষের মঞ্চ ও মাইক্রোফোন',
-      captionBn: 'জেনেভায় বহুপাক্ষিক বাণিজ্য নিরাপত্তা ও ডিজিটাল শুল্ক অধিবেশনের মূল কক্ষ।',
-      photoCredit: 'Geneva Trade Wire · সিসি বাই ৪.০',
-      aspectRatio: '3:2',
-      imageWidth: 1200,
-      imageHeight: 800,
-      publishedLabel: '১৭ ডিসেম্বর ২০২৬ · ১ ঘণ্টা আগে',
-      readMinutes: '৩ মিনিট পড়া',
-      audioDurationSec: 72,
-      audioDurationLabel: '০১:১২',
-      anchorScriptBn:
-        'জেনেভায় আন্তর্জাতিক বাণিজ্য সম্মেলনে ডিজিটাল শুল্ক ও সরবরাহ নিরাপত্তা চুক্তিতে বিয়াল্লিশটি দেশ একমত হয়েছে। এর ফলে বন্দর থেকে পণ্য খালাস প্রক্রিয়া আরও দ্রুত হবে।',
-      sourceName: 'Geneva Trade Wire',
-      sourceUrl: 'https://banglar-voice-studio.vercel.app/sources/geneva-trade',
-      isBreaking: false,
-      screenLabelBn: 'আর্কাইভ ফুটেজ',
-      createdAtUtcMs: nowUtc - 3600_000,
-    },
-    {
-      id: 'edge-ai-bangla-newsroom-2026',
-      slug: 'low-latency-bangla-edge-ai',
-      category: 'প্রযুক্তি',
-      headline: 'বাংলা ভাষা ও সংবাদ প্রক্রিয়াকরণে লো-ল্যাটেন্সি এজ এআই অবকাঠামো চালু',
-      deck: 'স্থানীয় ডেটা সেন্টারে ভয়েস সিন্থেসিস ও রিয়েল-টাইম ফ্যাক্ট-চেকিং মডেল যুক্ত হওয়ায় ব্রডকাস্ট গতি দ্বিগুণ হয়েছে।',
-      bodyParagraphs: [
-        'বাংলা ভাষার যুক্তবর্ণ, সংখ্যা ও তারিখ স্বাভাবিকীকরণের জন্য বিশেষায়িত এজ কম্পিউটিং ও অডিও সিন্থেসিস পাইপলাইন চালু করা হয়েছে।',
-        'স্বয়ংক্রিয় প্রি-পাবলিশ যাচাইকরণ গেটের মাধ্যমে প্রতিটি খবরের সূত্র, ছবি এবং ভয়েস স্ক্রিপ্ট সম্প্রচারের আগেই পরীক্ষা করা সম্ভব হচ্ছে।',
-      ],
-      imageUrl: '/api/media/sample_ai_lab.jpg',
-      imageAlt: 'আধুনিক ক্লাউড ডেটা সেন্টারের সার্ভার র‍্যাক করিডোর',
-      captionBn: 'স্বয়ংক্রিয় বাংলা সংবাদ ও অডিও সিন্থেসিসের জন্য ব্যবহৃত লো-ল্যাটেন্সি ডেটা সেন্টার।',
-      photoCredit: 'South Asia Tech Desk · প্রতীকী চিত্র',
-      aspectRatio: '3:2',
-      imageWidth: 1200,
-      imageHeight: 800,
-      publishedLabel: '১৭ ডিসেম্বর ২০২৬ · ২ ঘণ্টা আগে',
-      readMinutes: '৫ মিনিট পড়া',
-      audioDurationSec: 94,
-      audioDurationLabel: '০১:৩৪',
-      anchorScriptBn:
-        'বাংলা ভাষায় স্বয়ংক্রিয় সংবাদ প্রক্রিয়াকরণ ও অডিও সিন্থেসিসের জন্য নতুন লো-ল্যাটেন্সি অবকাঠামো চালু হয়েছে। এতে ব্রডকাস্ট উৎপাদন গতি দ্বিগুণ হয়েছে।',
-      sourceName: 'South Asia Tech Desk',
-      sourceUrl: 'https://banglar-voice-studio.vercel.app/sources/tech-desk',
-      isBreaking: false,
-      screenLabelBn: 'প্রতীকী ছবি',
-      createdAtUtcMs: nowUtc - 7200_000,
-    },
-    {
-      id: 'chittagong-port-record-2026',
-      slug: 'chittagong-port-container-record',
-      category: 'বাণিজ্য',
-      headline: 'চট্টগ্রাম বন্দরে অটোমেটেড কনটেইনার হ্যান্ডলিংয়ে নতুন দৈনিক রেকর্ড',
-      deck: 'নতুন গ্যান্ট্রি ক্রেন ও ডিজিটাল ইয়ার্ড ম্যানেজমেন্ট চালুর পর জাহাজের গড় অবস্থানকাল ২৪ ঘণ্টার নিচে নেমেছে।',
-      bodyParagraphs: [
-        'চট্টগ্রাম সমুদ্রবন্দরের নিউমুরিং টার্মিনালে স্বয়ংক্রিয় ইয়ার্ড ট্র্যাকিং ও অতিরিক্ত গ্যান্ট্রি ক্রেন যুক্ত হওয়ায় দৈনিক কনটেইনার হ্যান্ডলিং সক্ষমতা বেড়েছে।',
-        'বন্দর কর্তৃপক্ষ জানিয়েছে, রপ্তানিমুখী তৈরি পোশাক ও শিল্প কাঁচামালের চালান এখন নির্ধারিত সময়ের আগেই জাহাজীকরণ করা সম্ভব হচ্ছে।',
-      ],
-      imageUrl: '/api/media/sample_port.jpg',
-      imageAlt: 'ভোরের কুয়াশায় চট্টগ্রাম বন্দরের কনটেইনার ও গ্যান্ট্রি ক্রেন',
-      captionBn: 'ভোরের আলোয় চট্টগ্রাম বন্দরের কনটেইনার টার্মিনালে স্বয়ংক্রিয় গ্যান্ট্রি ক্রেন কার্যক্রম।',
-      photoCredit: 'Maritime Logistics Bulletin · আর্কাইভ',
-      aspectRatio: '3:2',
-      imageWidth: 1200,
-      imageHeight: 800,
-      publishedLabel: '১৭ ডিসেম্বর ২০২৬ · ৩ ঘণ্টা আগে',
-      readMinutes: '৩ মিনিট পড়া',
-      audioDurationSec: 68,
-      audioDurationLabel: '০১:০৮',
-      anchorScriptBn:
-        'চট্টগ্রাম বন্দরে স্বয়ংক্রিয় কনটেইনার ব্যবস্থাপনার ফলে জাহাজের গড় অবস্থানকাল চব্বিশ ঘণ্টার নিচে নেমে এসেছে এবং রপ্তানি কার্যক্রম আরও গতিশীল হয়েছে।',
-      sourceName: 'Maritime Logistics Bulletin',
-      sourceUrl: 'https://banglar-voice-studio.vercel.app/sources/port-bulletin',
-      isBreaking: false,
-      screenLabelBn: 'আর্কাইভ ফুটেজ',
-      createdAtUtcMs: nowUtc - 10800_000,
-    },
-  ];
-  for (const a of seedArticles) {
-    upsertPublicArticle(a, DEFAULT_DB_TENANT_ID);
-  }
-}
-
-// Legacy seed videos are intentionally never inserted. Only OAuth-uploaded
-// or explicitly verified YouTube IDs may enter the public video hub.
-
-const epaperCnt = (
-  db
-    .prepare(`SELECT COUNT(*) AS cnt FROM epaper_editions WHERE tenant_id = ?`)
-    .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
-).cnt;
-if (ALLOW_SEED_DATA && epaperCnt === 0) {
-  upsertEpaperEdition(
-    {
-      id: 'epaper_2026_12_17',
-      editionDate: '2026-12-17',
-      editionLabelBn: 'বৃহস্পতিবার, ১৭ ডিসেম্বর ২০২৬ · ঢাকা সংস্করণ',
-      leadHeadlineBn: 'বাণিজ্য করিডোর ও ডিজিটাল বন্দরে নতুন বিনিয়োগ কাঠামো',
-      leadSummaryBn:
-        'প্রথম পাতায় ঢাকার মেট্রো করিডোর সমীক্ষা, চট্টগ্রাম বন্দরের রেকর্ড ও জেনেভা ডিজিটাল শুল্ক চুক্তির পূর্ণাঙ্গ বিশ্লেষণ।',
-      pageCount: 8,
-      sections: [
-        {
-          pageNumber: 1,
-          sectionBn: 'প্রথম পাতা',
-          headlineBn: 'ঢাকার মেট্রো করিডোরে নতুন বাণিজ্যিক বিনিয়োগ, পরিবহন ব্যয় কমবে ১৮ শতাংশ',
-          summaryBn: 'দ্রুতগতির গণপরিবহন ও ফিডার রুট সমন্বয়ে নগর সরবরাহ ব্যবস্থায় উল্লেখযোগ্য গতি।',
-        },
-        {
-          pageNumber: 2,
-          sectionBn: 'জাতীয় ও বন্দর',
-          headlineBn: 'চট্টগ্রাম বন্দরে অটোমেটেড কনটেইনার হ্যান্ডলিংয়ে নতুন দৈনিক রেকর্ড',
-          summaryBn: 'নিউমুরিং টার্মিনালে জাহাজের গড় অবস্থানকাল ২৪ ঘণ্টার নিচে নেমে এসেছে।',
-        },
-        {
-          pageNumber: 4,
-          sectionBn: 'আন্তর্জাতিক',
-          headlineBn: 'জেনেভা সম্মেলনে ডিজিটাল শুল্ক ও সরবরাহ নিরাপত্তা চুক্তিতে ঐকমত্য',
-          summaryBn: '৪২টি দেশের অংশগ্রহণে কাগজবিহীন কাস্টমস ক্লিয়ারেন্স কাঠামো অনুমোদন।',
-        },
-        {
-          pageNumber: 6,
-          sectionBn: 'প্রযুক্তি ও এআই',
-          headlineBn: 'বাংলা ভাষা ও সংবাদ প্রক্রিয়াকরণে লো-ল্যাটেন্সি এজ এআই অবকাঠামো চালু',
-          summaryBn: 'স্বয়ংক্রিয় প্রি-পাবলিশ ফ্যাক্ট-চেক ও ১৪৯ শব্দ/মিনিট ভয়েস স্বাভাবিকীকরণ।',
-        },
-      ],
-      coverImageUrl: '',
-      taslCredit: 'Dhaka Morning Broadsheet | BVAI Print Desk | Wikimedia Commons | CC-BY-4.0',
-      createdAtUtcMs: nowUtc,
-    },
-    DEFAULT_DB_TENANT_ID,
-  );
-
-  upsertEpaperEdition(
-    {
-      id: 'epaper_2026_12_16',
-      editionDate: '2026-12-16',
-      editionLabelBn: 'বুধবার, ১৬ ডিসেম্বর ২০২৬ · বিজয় দিবস বিশেষ সংস্করণ',
-      leadHeadlineBn: 'ডিজিটাল অর্থনীতি ও নবায়নযোগ্য বিদ্যুৎ গ্রিডের দীর্ঘমেয়াদী রোডম্যাপ',
-      leadSummaryBn:
-        'উত্তরাঞ্চলে ৩০০ মেগাওয়াট সৌরবিদ্যুৎ ও ব্যাটারি স্টোরেজ প্রকল্পের অগ্রগতি প্রতিবেদন।',
-      pageCount: 12,
-      sections: [
-        {
-          pageNumber: 1,
-          sectionBn: 'প্রথম পাতা',
-          headlineBn: 'উত্তরাঞ্চলে গ্রিড-স্কেল ব্যাটারি স্টোরেজসহ ৩০০ মেগাওয়াট সৌরবিদ্যুৎ প্রকল্প',
-          summaryBn: 'পিক আওয়ারে লোডশেডিং কমাতে জাতীয় গ্রিডে নবায়নযোগ্য বিদ্যুতের অংশীদারিত্ব বৃদ্ধি।',
-        },
-        {
-          pageNumber: 3,
-          sectionBn: 'অর্থনীতি',
-          headlineBn: 'তাৎক্ষণিক রেমিট্যান্স নিষ্পত্তিতে নতুন আন্তঃব্যাংক পেমেন্ট করিডোর চালু',
-          summaryBn: 'বৈধ ব্যাংকিং চ্যানেলে প্রবাসী আয় পাঠাতে খরচ ১ শতাংশের নিচে নামানোর লক্ষ্য।',
-        },
-      ],
-      coverImageUrl: '/api/media/sample_port.jpg',
-      taslCredit: 'Victory Day Edition | BVAI Archive | Wikimedia Commons | CC-BY-4.0',
-      createdAtUtcMs: nowUtc - 86_400_000,
-    },
-    DEFAULT_DB_TENANT_ID,
-  );
-}
-
-const socialCnt = (
-  db
-    .prepare(`SELECT COUNT(*) AS cnt FROM social_publish_logs WHERE tenant_id = ?`)
-    .get(DEFAULT_DB_TENANT_ID) as { cnt: number }
-).cnt;
-if (ALLOW_SEED_DATA && socialCnt === 0) {
-  recordSocialPublishLog(
-    {
-      id: 'soc_seed_01',
-      packageId: 'dhaka-metro-corridor-2026',
-      channel: 'youtube',
-      status: 'published',
-      externalRef: 'https://banglar-voice-studio.vercel.app/news/dhaka-metro-corridor-2026',
-      detail: 'Verified broadcast bulletin published with 4-part TASL credit and mandatory screen label.',
-    },
-    DEFAULT_DB_TENANT_ID,
-  );
-}
+// Zero mock/demo data: no starter articles, demo videos, fake e-Paper editions,
+// or synthetic social logs are ever seeded into SQLite or Supabase.
+void nowUtc;
 
 export async function bootstrapDatabaseBridge(
   tenantId: string = DEFAULT_DB_TENANT_ID,
