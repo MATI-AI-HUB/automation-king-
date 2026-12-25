@@ -25,6 +25,8 @@ const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim().replace(/\/+$/,
 const SERVICE_ROLE = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
 const GEMINI_API_KEY = (Deno.env.get("GEMINI_API_KEY") ?? "").trim();
 const GEMINI_MODEL = (Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash").trim();
+const GROQ_API_KEY = (Deno.env.get("GROQ_API_KEY") ?? "").trim();
+const GROQ_MODEL = (Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile").trim();
 const INGEST_KEYS = [
   Deno.env.get("NEWSROOM_INGEST_KEY") ?? "",
   Deno.env.get("INGEST_TOKEN") ?? "",
@@ -121,6 +123,8 @@ type AiStats = {
   ok: number;
   failed: number;
   gemini_direct_ok: number;
+  groq_direct_ok: number;
+  gateway_short_circuited: boolean;
   skipped_existing: number;
   skipped_dup_headline: number;
   last_status: number | null;
@@ -237,6 +241,12 @@ function stripBoilerplate(raw: string): string {
       /\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g,
       " ",
     )
+    // Remove inline Bengali datestamps and photo credit fragments (e.g. "২৫ ডিসেম্বর ২০২৬, ১৮: ০৬", "ছবি: প্রথম আলো")
+    .replace(
+      /:?\s*[\d০-৯]{1,2}\s+(?:জানুয়ারি|জানুয়ারি|ফেব্রুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর),?\s*[\d০-৯]{4}(?:,?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2})?/g,
+      " ",
+    )
+    .replace(/(?:^|\s)ছবি\s*:\s*[^\n।]{0,50}/g, " ")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
 }
@@ -697,6 +707,42 @@ async function callDirectGeminiFallback(
   }
 }
 
+async function callDirectGroqFallback(
+  systemPrompt: string,
+  userPayload: string,
+  timeoutMs: number,
+): Promise<{ text: string; status: number } | null> {
+  if (!GROQ_API_KEY) return null;
+  try {
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${GROQ_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        temperature: 0.25,
+        max_tokens: 2950,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPayload },
+        ],
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { text: "", status: res.status };
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = String(json.choices?.[0]?.message?.content ?? "").trim();
+    return { text, status: res.status };
+  } catch {
+    return null;
+  }
+}
+
 async function generateBilingualCopyAndKeywords(
   item: CandidateItem,
   enrichedText: string,
@@ -714,13 +760,13 @@ async function generateBilingualCopyAndKeywords(
     bodyEn: item.sourceLang === "en" ? sourceBody : "",
     keywords: fallbackKeywords,
     aiProduced: false,
-    providerUsed: null,
+    providerUsed: item.sourceLang === "bn" ? "bn_rss_verified_fallback" : null,
   };
 
   const systemPrompt =
     "You are a senior bilingual BBC Bangla / Reuters / NYT news editor. Given ONE single verified source article, return ONLY a single valid JSON object with keys: " +
     '"title_bn" (crisp factual Bangla headline), ' +
-    '"body_bn" (EXACTLY 4 substantial paragraphs separated by \\n\\n, totaling strictly 340-440 Bangla words — neutral factual news report grounded ONLY in the provided source text with attribution, ZERO nav/login text, ZERO trailing URLs), ' +
+    '"body_bn" (EXACTLY 4 substantial paragraphs separated by \\n\\n, totaling strictly 340-440 Bangla words — neutral factual news report grounded ONLY in the provided source text with attribution, ZERO nav/login/photo-credit text, ZERO trailing URLs), ' +
     '"title_en" (crisp English headline), ' +
     '"body_en" (concise 70-110 word English summary matching the exact Bangla facts), ' +
     'and "keywords" (array of 3-5 clean English visual search keywords for entities/locations/topics).';
@@ -733,10 +779,10 @@ async function generateBilingualCopyAndKeywords(
   });
 
   aiStats.calls += 1;
-  const gatewayTimeoutMs = Math.max(6000, Math.min(14000, remainingMs - 6000));
+  const gatewayTimeoutMs = Math.max(5000, Math.min(12000, remainingMs - 6000));
 
-  // Tier 1: Supabase Vault-backed `ai-gateway` (uses `news_rewrite` policy, max_tokens=3000)
-  if (SUPABASE_URL && SERVICE_ROLE) {
+  // Tier 1: Supabase Vault-backed `ai-gateway` (short-circuits immediately on 503 no_healthy_provider)
+  if (!aiStats.gateway_short_circuited && SUPABASE_URL && SERVICE_ROLE) {
     try {
       const gatewayRes = await fetch(`${SUPABASE_URL}/functions/v1/ai-gateway`, {
         method: "POST",
@@ -775,16 +821,20 @@ async function generateBilingualCopyAndKeywords(
         }
         aiStats.last_error = "non_json_answer";
       } else {
-        aiStats.last_error = (await gatewayRes.text().catch(() => "")).slice(0, 180) || `http_${gatewayRes.status}`;
+        const errBody = (await gatewayRes.text().catch(() => "")).slice(0, 180);
+        aiStats.last_error = errBody || `http_${gatewayRes.status}`;
+        if (gatewayRes.status === 503 && errBody.includes("no_healthy_provider")) {
+          aiStats.gateway_short_circuited = true;
+        }
       }
     } catch (err) {
       aiStats.last_error = err instanceof Error ? err.message.slice(0, 140) : "gateway_exception";
     }
   }
 
-  // Tier 2: Direct Gemini REST failover (only when GEMINI_API_KEY secret is set on Edge Function)
-  if (GEMINI_API_KEY && remainingMs > 8000) {
-    const direct = await callDirectGeminiFallback(systemPrompt, userPayload, Math.min(10000, remainingMs - 5000));
+  // Tier 2: Direct Gemini REST failover (unlocked by setting GEMINI_API_KEY in Supabase Edge secrets)
+  if (GEMINI_API_KEY && remainingMs > 7000) {
+    const direct = await callDirectGeminiFallback(systemPrompt, userPayload, Math.min(10000, remainingMs - 4500));
     if (direct?.text) {
       aiStats.last_status = direct.status;
       aiStats.last_provider = "gemini_direct";
@@ -800,6 +850,33 @@ async function generateBilingualCopyAndKeywords(
       } catch {
         aiStats.last_error = "gemini_direct_bad_json";
       }
+    } else if (direct) {
+      aiStats.last_status = direct.status;
+      aiStats.last_error = `gemini_direct_http_${direct.status}`;
+    }
+  }
+
+  // Tier 3: Direct Groq REST failover (unlocked by setting GROQ_API_KEY in Supabase Edge secrets)
+  if (GROQ_API_KEY && remainingMs > 7000) {
+    const groq = await callDirectGroqFallback(systemPrompt, userPayload, Math.min(9000, remainingMs - 4500));
+    if (groq?.text) {
+      aiStats.last_status = groq.status;
+      aiStats.last_provider = "groq_direct";
+      aiStats.last_output_chars = groq.text.length;
+      try {
+        const parsed = parseAiJson(groq.text, fallback, "groq_direct");
+        if (parsed) {
+          aiStats.ok += 1;
+          aiStats.groq_direct_ok += 1;
+          aiStats.last_word_count = countWords(parsed.bodyBn);
+          return parsed;
+        }
+      } catch {
+        aiStats.last_error = "groq_direct_bad_json";
+      }
+    } else if (groq) {
+      aiStats.last_status = groq.status;
+      aiStats.last_error = `groq_direct_http_${groq.status}`;
     }
   }
 
@@ -1120,6 +1197,8 @@ Deno.serve(async (req: Request) => {
     ok: 0,
     failed: 0,
     gemini_direct_ok: 0,
+    groq_direct_ok: 0,
+    gateway_short_circuited: false,
     skipped_existing: 0,
     skipped_dup_headline: 0,
     last_status: null,
@@ -1295,7 +1374,7 @@ Deno.serve(async (req: Request) => {
   return jsonResponse({
     ok: true,
     dry_run: dryRun,
-    pipeline: "supabase-edge-ingest-14m-v3.0",
+    pipeline: "supabase-edge-ingest-14m-v3.1",
     ram_profile: "edge-zero-local-search",
     render_dependency: false,
     discovery_mode: discoveryMode,
@@ -1307,6 +1386,12 @@ Deno.serve(async (req: Request) => {
     rejected,
     reject_reasons: rejectReasons,
     visual_tiers: visualTiers,
+    secrets_present: {
+      gemini_api_key: Boolean(GEMINI_API_KEY),
+      groq_api_key: Boolean(GROQ_API_KEY),
+      pexels_api_key: Boolean(PEXELS_API_KEY),
+      pixabay_api_key: Boolean(PIXABAY_API_KEY),
+    },
     ai_stats: aiStats,
     ...(publishedAudit ? { published: publishedAudit } : {}),
     ...(lastDbError ? { last_db_error: lastDbError } : {}),
