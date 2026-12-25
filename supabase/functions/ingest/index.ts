@@ -24,6 +24,7 @@ const MIN_WORDS = 300;
 const MAX_WORDS = 500;
 const MIN_IMAGE_BYTES = 8 * 1024;
 const MAX_ITEMS_PER_SOURCE = 4;
+const MAX_INSERTS_PER_RUN = 4;
 
 const RSS_SOURCES = [
   { name: "প্রথম আলো", url: "https://www.prothomalo.com/feed", category: "national", lang: "bn" },
@@ -72,6 +73,23 @@ type BilingualCopy = {
   titleEn: string;
   bodyEn: string;
   keywords: string[];
+};
+
+type SourcePageData = {
+  ogImageUrl: string | null;
+  extractedText: string;
+};
+
+type AiStats = {
+  calls: number;
+  ok: number;
+  failed: number;
+  skipped_existing: number;
+  last_status: number | null;
+  last_provider: string | null;
+  last_error: string | null;
+  last_output_chars: number | null;
+  last_word_count: number | null;
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -305,18 +323,67 @@ function extractFallbackKeywords(text: string, category: string): string[] {
   return unique;
 }
 
-async function generateBilingualCopyAndKeywords(item: CandidateItem): Promise<BilingualCopy> {
-  const fallbackKeywords = extractFallbackKeywords(`${item.title} ${item.summaryText}`, item.category);
+function extractJsonObject(raw: string): string | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) return null;
+  return cleaned.slice(start, end + 1);
+}
+
+async function fetchSourcePageData(sourceUrl: string): Promise<SourcePageData> {
+  if (!isSafePublicHttpsUrl(sourceUrl)) return { ogImageUrl: null, extractedText: "" };
+  try {
+    const res = await fetch(sourceUrl, {
+      headers: { "User-Agent": "BanglarVoiceIngest/2.2" },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return { ogImageUrl: null, extractedText: "" };
+    const html = await res.text();
+    const imgMatch =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["'](https:\/\/[^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["'](https:\/\/[^"']+)["'][^>]+property=["']og:image["']/i) ||
+      html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["'](https:\/\/[^"']+)["']/i);
+    const ogImageUrl = imgMatch?.[1] ? imgMatch[1].trim() : null;
+
+    const articleMatch = html.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
+    const scope = articleMatch?.[1] ?? html;
+    const paragraphs = [...scope.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
+      .map((m) => stripBoilerplate(m[1]))
+      .filter((t) => t.length >= 45 && !/cookie|subscribe|sign up|copyright|all rights reserved/i.test(t));
+    const extractedText = paragraphs.join(" ").slice(0, 4200);
+    return { ogImageUrl, extractedText };
+  } catch {
+    return { ogImageUrl: null, extractedText: "" };
+  }
+}
+
+async function generateBilingualCopyAndKeywords(
+  item: CandidateItem,
+  enrichedText: string,
+  aiStats: AiStats,
+): Promise<BilingualCopy> {
+  const sourceBody = enrichedText.length > item.summaryText.length ? enrichedText : item.summaryText;
+  const fallbackKeywords = extractFallbackKeywords(`${item.title} ${sourceBody}`, item.category);
   const fallback: BilingualCopy = {
-    titleBn: item.sourceLang === "bn" ? item.title : item.title,
-    bodyBn: item.summaryText,
+    titleBn: item.title,
+    bodyBn: sourceBody,
     titleEn: item.sourceLang === "en" ? item.title : "",
-    bodyEn: item.sourceLang === "en" ? item.summaryText : "",
+    bodyEn: item.sourceLang === "en" ? sourceBody : "",
     keywords: fallbackKeywords,
   };
 
-  if (!SUPABASE_URL || !SERVICE_ROLE) return fallback;
+  if (!SUPABASE_URL || !SERVICE_ROLE) {
+    aiStats.failed += 1;
+    aiStats.last_error = "missing_supabase_env";
+    return fallback;
+  }
 
+  aiStats.calls += 1;
   try {
     const gatewayRes = await fetch(`${SUPABASE_URL}/functions/v1/ai-gateway`, {
       method: "POST",
@@ -325,14 +392,17 @@ async function generateBilingualCopyAndKeywords(item: CandidateItem): Promise<Bi
         Authorization: `Bearer ${SERVICE_ROLE}`,
       },
       body: JSON.stringify({
-        task: "news_rewrite_bilingual",
+        task: "news_rewrite",
+        metadata: { json_mode: true },
         messages: [
           {
             role: "system",
             content:
-              "You are a senior bilingual BBC Bangla / Reuters news editor. Given ONE single source article, return ONLY valid JSON with keys: " +
-              '"title_bn" (crisp Bangla headline), "body_bn" (320-450 word factual neutral Bangla news report, no trailing raw URLs), ' +
-              '"title_en" (crisp English headline), "body_en" (concise factual English news report matching the Bangla facts), ' +
+              "You are a senior bilingual BBC Bangla / Reuters news editor. Given ONE single verified source article, return ONLY a single valid JSON object with keys: " +
+              '"title_bn" (crisp Bangla headline), ' +
+              '"body_bn" (strictly 340-440 Bangla words neutral factual news report grounded ONLY in the provided source text with context/background clearly attributed, NO trailing raw URLs), ' +
+              '"title_en" (crisp English headline), ' +
+              '"body_en" (concise 100-180 word English summary matching the exact Bangla facts), ' +
               'and "keywords" (array of 3-5 clean English visual search keywords for entities/locations/topics).',
           },
           {
@@ -341,27 +411,40 @@ async function generateBilingualCopyAndKeywords(item: CandidateItem): Promise<Bi
               source_name: item.sourceName,
               category: item.category,
               title: item.title,
-              summary: item.summaryText.slice(0, 3500),
+              source_text: sourceBody.slice(0, 4000),
             }),
           },
         ],
         temperature: 0.25,
-        max_tokens: 1800,
+        max_tokens: 2600,
       }),
-      signal: AbortSignal.timeout(18000),
+      signal: AbortSignal.timeout(26000),
     });
-    if (!gatewayRes.ok) return fallback;
+    aiStats.last_status = gatewayRes.status;
+    if (!gatewayRes.ok) {
+      const errText = (await gatewayRes.text().catch(() => "")).slice(0, 180);
+      aiStats.failed += 1;
+      aiStats.last_error = errText || `http_${gatewayRes.status}`;
+      return fallback;
+    }
     const json = (await gatewayRes.json()) as {
+      provider?: string;
       answer?: string;
       text?: string;
       output?: string;
+      error?: string;
+      final_error?: string;
     };
-    const raw = String(json.answer ?? json.text ?? json.output ?? "")
-      .trim()
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```$/i, "");
-    if (!raw.startsWith("{")) return fallback;
-    const parsed = JSON.parse(raw) as {
+    if (json.provider) aiStats.last_provider = json.provider;
+    const rawAnswer = String(json.answer ?? json.text ?? json.output ?? "").trim();
+    aiStats.last_output_chars = rawAnswer.length;
+    const jsonStr = extractJsonObject(rawAnswer);
+    if (!jsonStr) {
+      aiStats.failed += 1;
+      aiStats.last_error = json.final_error || json.error || "non_json_answer";
+      return fallback;
+    }
+    const parsed = JSON.parse(jsonStr) as {
       title_bn?: unknown;
       body_bn?: unknown;
       title_en?: unknown;
@@ -375,6 +458,8 @@ async function generateBilingualCopyAndKeywords(item: CandidateItem): Promise<Bi
     const keywords = Array.isArray(parsed.keywords)
       ? parsed.keywords.map((k) => String(k || "").trim()).filter((k) => k.length >= 2).slice(0, 5)
       : fallbackKeywords;
+    aiStats.ok += 1;
+    aiStats.last_word_count = countWords(bodyBn);
     return {
       titleBn,
       bodyBn,
@@ -382,7 +467,9 @@ async function generateBilingualCopyAndKeywords(item: CandidateItem): Promise<Bi
       bodyEn,
       keywords: keywords.length > 0 ? keywords : fallbackKeywords,
     };
-  } catch {
+  } catch (err) {
+    aiStats.failed += 1;
+    aiStats.last_error = err instanceof Error ? err.message.slice(0, 140) : "gateway_exception";
     return fallback;
   }
 }
@@ -430,24 +517,9 @@ async function verifyEditorialImage(
   }
 }
 
-async function fetchSourceOgImage(sourceUrl: string, sourceName: string): Promise<VerifiedImage | null> {
-  if (!isSafePublicHttpsUrl(sourceUrl)) return null;
-  try {
-    const res = await fetch(sourceUrl, {
-      headers: { "User-Agent": "BanglarVoiceIngest/2.1" },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const match =
-      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["'](https:\/\/[^"']+)["']/i) ||
-      html.match(/<meta[^>]+content=["'](https:\/\/[^"']+)["'][^>]+property=["']og:image["']/i) ||
-      html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["'](https:\/\/[^"']+)["']/i);
-    if (!match?.[1]) return null;
-    return await verifyEditorialImage(match[1].trim(), "source_og_image", sourceName);
-  } catch {
-    return null;
-  }
+async function resolveOgImage(ogImageUrl: string | null, sourceName: string): Promise<VerifiedImage | null> {
+  if (!ogImageUrl) return null;
+  return await verifyEditorialImage(ogImageUrl, "source_og_image", sourceName);
 }
 
 async function fetchWikimediaAndWikipedia(query: string): Promise<VerifiedImage | null> {
@@ -611,12 +683,13 @@ async function fetchNasaOrOpenverse(query: string): Promise<VerifiedImage | null
 async function resolveVisualWaterfall(
   item: CandidateItem,
   keywords: string[],
+  prefetchedOgUrl: string | null,
 ): Promise<VerifiedImage | null> {
   const query = keywords.slice(0, 3).join(" ").trim() || CATEGORY_KEYWORDS[item.category] || "global news";
   const categoryQuery = CATEGORY_KEYWORDS[item.category] || "global news photography";
 
   // Pass 1: Exact article og:image first (prevents unrelated RSS feed thumbnail bleed), then RSS enclosure
-  const ogVerified = await fetchSourceOgImage(item.sourceUrl, item.sourceName);
+  const ogVerified = await resolveOgImage(prefetchedOgUrl, item.sourceName);
   if (ogVerified) return ogVerified;
   const rssVerified = await verifyEditorialImage(item.imageUrl, "rss_enclosure", item.sourceName);
   if (rssVerified) return rssVerified;
@@ -737,25 +810,60 @@ Deno.serve(async (req: Request) => {
   const rejectReasons: Record<string, number> = {};
   const visualTiers: Record<string, number> = {};
   const sampleItems: Array<Record<string, unknown>> = [];
+  let lastDbError: { code: string | null; message: string } | null = null;
+  const aiStats: AiStats = {
+    calls: 0,
+    ok: 0,
+    failed: 0,
+    skipped_existing: 0,
+    last_status: null,
+    last_provider: null,
+    last_error: null,
+    last_output_chars: null,
+    last_word_count: null,
+  };
 
   const recordReject = (reason: string) => {
     rejected += 1;
     rejectReasons[reason] = (rejectReasons[reason] ?? 0) + 1;
   };
 
+  // Pre-filter URLs already stored in public.articles to conserve free-tier AI & stay within pg_net timeout
+  const uniqueUrls = [...new Set(candidates.map((c) => c.sourceUrl))];
+  const existingUrls = new Set<string>();
+  if (uniqueUrls.length > 0) {
+    const { data: existingRows } = await supabase
+      .from("articles")
+      .select("source_url")
+      .in("source_url", uniqueUrls);
+    for (const row of existingRows ?? []) {
+      if (row && typeof row.source_url === "string") {
+        existingUrls.add(row.source_url);
+      }
+    }
+  }
+
   const seenUrls = new Set<string>();
   for (const item of candidates) {
+    if (inserted >= MAX_INSERTS_PER_RUN) break;
     if (seenUrls.has(item.sourceUrl)) continue;
     seenUrls.add(item.sourceUrl);
 
-    const bilingual = await generateBilingualCopyAndKeywords(item);
+    if (existingUrls.has(item.sourceUrl)) {
+      duplicates += 1;
+      aiStats.skipped_existing += 1;
+      continue;
+    }
+
+    const pageData = await fetchSourcePageData(item.sourceUrl);
+    const bilingual = await generateBilingualCopyAndKeywords(item, pageData.extractedText, aiStats);
     const boundedBn = enforceWordBounds(bilingual.bodyBn);
     if (!boundedBn.ok) {
       recordReject("under_300_words");
       continue;
     }
 
-    const visual = await resolveVisualWaterfall(item, bilingual.keywords);
+    const visual = await resolveVisualWaterfall(item, bilingual.keywords, pageData.ogImageUrl);
     if (!visual) {
       recordReject("no_verified_image");
       continue;
@@ -782,11 +890,11 @@ Deno.serve(async (req: Request) => {
       continue;
     }
 
+    // Omit `id` so Postgres generates a valid UUID via DEFAULT gen_random_uuid()
     const { data, error } = await supabase
       .from("articles")
       .upsert(
         {
-          id: slug,
           slug,
           tenant_id: "banglarvoice-main",
           title_bn: bilingual.titleBn,
@@ -819,6 +927,10 @@ Deno.serve(async (req: Request) => {
       if (error.code === "23505") {
         duplicates += 1;
       } else {
+        lastDbError = {
+          code: error.code ?? null,
+          message: String(error.message ?? "db_error").slice(0, 180),
+        };
         recordReject("db_insert_error");
       }
       continue;
@@ -833,7 +945,7 @@ Deno.serve(async (req: Request) => {
   return jsonResponse({
     ok: true,
     dry_run: dryRun,
-    pipeline: "supabase-edge-ingest-14m-v2",
+    pipeline: "supabase-edge-ingest-14m-v2.1",
     render_dependency: false,
     duration_ms: Date.now() - startedAt,
     fetched: candidates.length,
@@ -842,6 +954,8 @@ Deno.serve(async (req: Request) => {
     rejected,
     reject_reasons: rejectReasons,
     visual_tiers: visualTiers,
+    ai_stats: aiStats,
+    ...(lastDbError ? { last_db_error: lastDbError } : {}),
     ...(dryRun ? { samples: sampleItems } : {}),
   });
 });
