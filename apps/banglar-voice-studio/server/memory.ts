@@ -1919,6 +1919,19 @@ function inferEditorialCategory(
   const isGenericNational = !cat || catLower === 'national' || cat === 'জাতীয়';
   const combinedSource = `${sourceName || ''}`;
   const isBanglaLocal = BANGLADESH_LOCAL_RE.test(headline || '');
+  const HEALTH_KEYWORD_RE =
+    /(হাসপাতাল|চিকিৎসা|রোগ|রোগী|ওষুধ|টিকা|স্বাস্থ্য|ভাইরাস|ফ্লু|ক্যান্সার|ডাক্তার|ডেঙ্গু|hospital|health|medical|vaccine|virus|flu|disease|doctor|nhs)/i;
+
+  // Prevent mislabeled "health" tags on non-medical stories (e.g., floods or infrastructure projects)
+  if ((catLower === 'health' || cat === 'স্বাস্থ্য') && !HEALTH_KEYWORD_RE.test(headline || '') && !/health/i.test(combinedSource)) {
+    if (!isBanglaLocal && (FOREIGN_SOURCE_RE.test(combinedSource) || FOREIGN_TOPIC_RE.test(headline || ''))) {
+      return 'আন্তর্জাতিক';
+    }
+    if (/(বন্যা|ঘূর্ণিঝড়|তাপপ্রবাহ|নদী|জলবায়ু|flood|storm|climate)/i.test(headline || '')) {
+      return 'জলবায়ু';
+    }
+    return isBanglaLocal ? 'বাংলাদেশ' : 'আন্তর্জাতিক';
+  }
 
   // Check explicit subject desks FIRST so "BBC Science" -> Science, "NPR Technology" -> Tech.
   if (isGenericNational) {
@@ -2042,8 +2055,31 @@ export function listPublicArticles(
     };
   };
 
+  const seenHeadlines: Set<string>[] = [];
+  const tokenizeHeadline = (h: string): Set<string> =>
+    new Set(
+      h
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 2),
+    );
+  const isDuplicateHeadline = (h: string): boolean => {
+    const tokens = tokenizeHeadline(h);
+    if (tokens.size < 3) return false;
+    for (const prev of seenHeadlines) {
+      let overlap = 0;
+      for (const t of tokens) if (prev.has(t)) overlap += 1;
+      const union = tokens.size + prev.size - overlap;
+      if (union > 0 && overlap / union >= 0.5) return true;
+    }
+    seenHeadlines.push(tokens);
+    return false;
+  };
+
   return rows
     .filter((r) => /[\u0980-\u09FF]/.test(String(r.headline_bn || '')))
+    .filter((r) => !isDuplicateHeadline(stripCreditLeak(r.headline_bn)))
     .map((r) => {
       const createdMs = Number(r.created_at_utc);
       const publishedAt =

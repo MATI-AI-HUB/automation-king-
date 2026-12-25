@@ -326,23 +326,37 @@ async function generateBilingualCopyAndKeywords(item: CandidateItem): Promise<Bi
       },
       body: JSON.stringify({
         task: "news_rewrite_bilingual",
-        system:
-          "You are a senior bilingual BBC Bangla / Reuters news editor. Given ONE single source article, return ONLY valid JSON with keys: " +
-          '"title_bn" (crisp Bangla headline), "body_bn" (320-450 word factual neutral Bangla news report, no trailing raw URLs), ' +
-          '"title_en" (crisp English headline), "body_en" (concise factual English news report matching the Bangla facts), ' +
-          'and "keywords" (array of 3-5 clean English visual search keywords for entities/locations/topics).',
-        prompt: JSON.stringify({
-          source_name: item.sourceName,
-          category: item.category,
-          title: item.title,
-          summary: item.summaryText.slice(0, 3500),
-        }),
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a senior bilingual BBC Bangla / Reuters news editor. Given ONE single source article, return ONLY valid JSON with keys: " +
+              '"title_bn" (crisp Bangla headline), "body_bn" (320-450 word factual neutral Bangla news report, no trailing raw URLs), ' +
+              '"title_en" (crisp English headline), "body_en" (concise factual English news report matching the Bangla facts), ' +
+              'and "keywords" (array of 3-5 clean English visual search keywords for entities/locations/topics).',
+          },
+          {
+            role: "user",
+            content: JSON.stringify({
+              source_name: item.sourceName,
+              category: item.category,
+              title: item.title,
+              summary: item.summaryText.slice(0, 3500),
+            }),
+          },
+        ],
+        temperature: 0.25,
+        max_tokens: 1800,
       }),
-      signal: AbortSignal.timeout(14000),
+      signal: AbortSignal.timeout(18000),
     });
     if (!gatewayRes.ok) return fallback;
-    const json = (await gatewayRes.json()) as { text?: string; output?: string };
-    const raw = String(json.text ?? json.output ?? "")
+    const json = (await gatewayRes.json()) as {
+      answer?: string;
+      text?: string;
+      output?: string;
+    };
+    const raw = String(json.answer ?? json.text ?? json.output ?? "")
       .trim()
       .replace(/^```(?:json)?\s*/i, "")
       .replace(/\s*```$/i, "");
@@ -601,11 +615,11 @@ async function resolveVisualWaterfall(
   const query = keywords.slice(0, 3).join(" ").trim() || CATEGORY_KEYWORDS[item.category] || "global news";
   const categoryQuery = CATEGORY_KEYWORDS[item.category] || "global news photography";
 
-  // Pass 1: RSS enclosure / source og:image
-  const rssVerified = await verifyEditorialImage(item.imageUrl, "rss_enclosure", item.sourceName);
-  if (rssVerified) return rssVerified;
+  // Pass 1: Exact article og:image first (prevents unrelated RSS feed thumbnail bleed), then RSS enclosure
   const ogVerified = await fetchSourceOgImage(item.sourceUrl, item.sourceName);
   if (ogVerified) return ogVerified;
+  const rssVerified = await verifyEditorialImage(item.imageUrl, "rss_enclosure", item.sourceName);
+  if (rssVerified) return rssVerified;
 
   // Pass 2: Wikimedia Commons & Wikipedia PageImages
   const wikiVerified = await fetchWikimediaAndWikipedia(query);

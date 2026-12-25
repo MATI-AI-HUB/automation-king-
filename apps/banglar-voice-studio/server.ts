@@ -4,9 +4,12 @@ import {
   type YouTubeLiveStreamInfo,
 } from './server/youtubeUploader.ts';
 import 'dotenv/config';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -1018,6 +1021,107 @@ async function startServer() {
       });
     } catch {
       return res.status(502).json({ ok: false, error: 'Translation failed. Showing original Bengali.' });
+    }
+  });
+
+  // Real neural TTS MP3 audio bulletin endpoint (edge-tts in Docker /opt/venv, cached in /tmp)
+  const execFileAsync = promisify(execFile);
+  const AUDIO_CACHE_DIR = path.join(os.tmpdir(), 'bv-audio-cache');
+  const AUDIO_CACHE_MAX_FILES = 80;
+
+  app.get('/api/public/articles/:slug/audio', async (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const slug = decodeURIComponent(String(req.params.slug || '')).trim();
+    const langParam = String(req.query.lang || 'bn').toLowerCase() === 'en' ? 'en' : 'bn';
+    const article = getPublicArticleBySlug(slug, tenantId);
+    if (!article) {
+      return res.status(404).json({ ok: false, error: 'Article not found' });
+    }
+
+    const spokenText =
+      langParam === 'en' && article.headlineEn
+        ? [article.headlineEn, article.deckEn || '', ...(article.bodyParagraphsEn || []).slice(0, 3)]
+            .join('. ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 1800)
+        : [
+            article.headline,
+            article.deck,
+            article.anchorScriptBn || (article.bodyParagraphs || []).slice(0, 2).join(' '),
+          ]
+            .filter(Boolean)
+            .join('। ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 1800);
+
+    if (!spokenText) {
+      return res.status(422).json({ ok: false, error: 'No narration text available for this article.' });
+    }
+
+    const voice =
+      langParam === 'en'
+        ? process.env.EDGE_TTS_VOICE_EN?.trim() || 'en-US-AndrewNeural'
+        : process.env.EDGE_TTS_VOICE?.trim() || 'bn-BD-NabanitaNeural';
+    const cacheHash = crypto
+      .createHash('sha256')
+      .update(`${article.id}:${langParam}:${voice}:${spokenText}`)
+      .digest('hex')
+      .slice(0, 24);
+    const mp3Path = path.join(AUDIO_CACHE_DIR, `${cacheHash}.mp3`);
+
+    if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 1024) {
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+      res.setHeader('Accept-Ranges', 'bytes');
+      return res.sendFile(mp3Path);
+    }
+
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const quota = checkAssistantRateLimit(`${tenantId}:audio:${clientIp}`, 20, 15 * 60 * 1000);
+    if (!quota.allowed) {
+      return res.status(429).json({ ok: false, error: 'Audio synthesis rate limit reached. Try again shortly.' });
+    }
+
+    fs.mkdirSync(AUDIO_CACHE_DIR, { recursive: true });
+    const edgeTtsBin = fs.existsSync('/opt/venv/bin/edge-tts') ? '/opt/venv/bin/edge-tts' : 'edge-tts';
+    const tmpTxt = path.join(AUDIO_CACHE_DIR, `${cacheHash}.${process.pid}.${Date.now()}.txt`);
+    const tmpMp3 = path.join(AUDIO_CACHE_DIR, `${cacheHash}.${process.pid}.${Date.now()}.mp3`);
+    try {
+      fs.writeFileSync(tmpTxt, spokenText, 'utf-8');
+      await execFileAsync(
+        edgeTtsBin,
+        ['--voice', voice, '--rate=+4%', '--file', tmpTxt, '--write-media', tmpMp3],
+        { timeout: 30_000 },
+      );
+      if (!fs.existsSync(tmpMp3) || fs.statSync(tmpMp3).size <= 1024) {
+        return res.status(503).json({ ok: false, error: 'TTS produced empty audio stream.' });
+      }
+      fs.renameSync(tmpMp3, mp3Path);
+      // Bound disk cache to prevent Render free-tier disk exhaustion
+      try {
+        const files = fs
+          .readdirSync(AUDIO_CACHE_DIR)
+          .filter((f) => f.endsWith('.mp3'))
+          .map((f) => ({ f, m: fs.statSync(path.join(AUDIO_CACHE_DIR, f)).mtimeMs }))
+          .sort((a, b) => a.m - b.m);
+        while (files.length > AUDIO_CACHE_MAX_FILES) {
+          const oldest = files.shift();
+          if (oldest) fs.unlinkSync(path.join(AUDIO_CACHE_DIR, oldest.f));
+        }
+      } catch {
+        // Non-fatal cleanup error
+      }
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+      res.setHeader('Accept-Ranges', 'bytes');
+      return res.sendFile(mp3Path);
+    } catch {
+      return res.status(503).json({ ok: false, error: 'Neural audio stream temporarily unavailable.' });
+    } finally {
+      try { if (fs.existsSync(tmpTxt)) fs.unlinkSync(tmpTxt); } catch { /* ignore */ }
+      try { if (fs.existsSync(tmpMp3)) fs.unlinkSync(tmpMp3); } catch { /* ignore */ }
     }
   });
 

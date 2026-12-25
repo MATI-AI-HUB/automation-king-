@@ -923,12 +923,12 @@ export function PortalView({
                   onClick={() => openArticle(leadArticle)}
                   className="text-left transition-colors hover:text-[var(--nyt-editorial-blue-ink)]"
                 >
-                  {leadArticle.headline}
+                  {lang === 'en' && leadArticle.headlineEn ? leadArticle.headlineEn : leadArticle.headline}
                 </button>
               </h1>
 
               <p className="font-bangla editorial-prose text-base leading-relaxed text-[var(--nyt-ink-primary)] sm:text-[17px]">
-                {leadArticle.deck}
+                {lang === 'en' && leadArticle.deckEn ? leadArticle.deckEn : leadArticle.deck}
               </p>
 
               <p className="font-bangla text-xs font-medium text-[var(--nyt-ink-secondary)]">
@@ -1048,7 +1048,7 @@ export function PortalView({
                           onClick={() => openArticle(item)}
                           className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
                         >
-                          {item.headline}
+                          {lang === 'en' && item.headlineEn ? item.headlineEn : item.headline}
                         </button>
                       </h3>
 
@@ -1173,12 +1173,12 @@ export function PortalView({
                           onClick={() => openArticle(article)}
                           className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
                         >
-                          {article.headline}
+                          {lang === 'en' && article.headlineEn ? article.headlineEn : article.headline}
                         </button>
                       </h3>
 
                       <p className="font-bangla editorial-prose line-clamp-3 text-sm leading-relaxed text-[var(--nyt-ink-secondary)]">
-                        {article.deck}
+                        {lang === 'en' && article.deckEn ? article.deckEn : article.deck}
                       </p>
                     </div>
                   </div>

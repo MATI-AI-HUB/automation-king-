@@ -442,20 +442,30 @@ export function PublicPortalExtras({
                     </span>
                   </button>
                 ) : (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0A0F1A] px-6 text-center text-white">
-                    <span className="font-bangla border border-white/25 bg-white/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-200">
-                      {lang === 'en' ? 'OFF AIR · STANDBY' : 'সম্প্রচার বিরতি · স্ট্যান্ডবাই'}
-                    </span>
-                    <p className="font-editorial max-w-sm text-base font-semibold leading-snug text-white">
-                      {lang === 'en'
-                        ? 'No live stream is broadcasting right now'
-                        : 'এই মুহূর্তে কোনো সরাসরি সম্প্রচার চলছে না'}
-                    </p>
-                    <p className="font-bangla text-xs text-slate-300">
-                      {lang === 'en'
-                        ? 'Next bulletins air at 10 daily slots (08:00–23:45 BST).'
-                        : 'প্রতিদিন ১০টি নির্ধারিত স্লটে (সকাল ০৮:০০–রাত ২৩:৪৫) বুলেটিন প্রচারিত হয়।'}
-                    </p>
+                  <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 overflow-hidden bg-[#0A0F1A] px-6 text-center text-white">
+                    {activeVideos[0]?.youtubeVideoId && (
+                      <img
+                        src={`https://i.ytimg.com/vi/${activeVideos[0].youtubeVideoId}/hqdefault.jpg`}
+                        alt={activeVideos[0].titleBn || 'Latest broadcast bulletin'}
+                        className="absolute inset-0 h-full w-full object-cover opacity-35"
+                        loading="lazy"
+                      />
+                    )}
+                    <div className="relative z-10 flex flex-col items-center gap-2.5">
+                      <span className="font-bangla border border-white/30 bg-black/55 px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-100">
+                        {lang === 'en' ? 'OFF AIR · STANDBY' : 'সম্প্রচার বিরতি · স্ট্যান্ডবাই'}
+                      </span>
+                      <p className="font-editorial max-w-sm text-base font-semibold leading-snug text-white">
+                        {lang === 'en'
+                          ? 'No live stream is broadcasting right now'
+                          : 'এই মুহূর্তে কোনো সরাসরি সম্প্রচার চলছে না'}
+                      </p>
+                      <p className="font-bangla text-xs text-slate-200">
+                        {lang === 'en'
+                          ? 'Next bulletins air at 10 daily slots (08:00–23:45 BST).'
+                          : 'প্রতিদিন ১০টি নির্ধারিত স্লটে (সকাল ০৮:০০–রাত ২৩:৪৫) বুলেটিন প্রচারিত হয়।'}
+                      </p>
+                    </div>
                   </div>
                 )}
               </div>
@@ -761,15 +771,29 @@ export function PublicPortalExtras({
           {selectedEdition && (
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-12">
               <figure className="sm:col-span-5">
-                <div className="aspect-[3/2] w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-                  <img
-                    src={selectedEdition.coverImageUrl || dhakaSkylineImg}
-                    alt={selectedEdition.editionLabelBn}
-                    width={1200}
-                    height={800}
-                    className="nyt-photojournalism h-full w-full object-cover"
-                  />
-                </div>
+                {selectedEdition.coverImageUrl ? (
+                  <div className="aspect-[3/2] w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
+                    <img
+                      src={selectedEdition.coverImageUrl}
+                      alt={selectedEdition.editionLabelBn}
+                      width={1200}
+                      height={800}
+                      className="nyt-photojournalism h-full w-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex aspect-[3/2] w-full flex-col justify-between border-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-well)] p-5">
+                    <span className="font-bangla text-[11px] font-bold tracking-wide text-[var(--nyt-signal-red-ink)]">
+                      {lang === 'en' ? 'DIGITAL BROADSHEET' : 'ডিজিটাল ব্রডশিট সংস্করণ'}
+                    </span>
+                    <p className="font-editorial text-lg font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                      বাংলার ভয়েস · দৈনিক ই-পেপার
+                    </p>
+                    <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
+                      {selectedEdition.editionLabelBn}
+                    </p>
+                  </div>
+                )}
                 <figcaption className="mt-2">
                   <span className="font-bangla nyt-credit-line block">
                     {selectedEdition.taslCredit}
@@ -1068,20 +1092,30 @@ export function PublicPortalExtras({
                         <p className="font-bangla editorial-prose text-sm leading-relaxed text-[var(--nyt-ink-primary)]">
                           {activeSec?.summaryBn ?? selectedEdition.leadSummaryBn}
                         </p>
-                        <figure className="border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-2">
-                          <img
-                            src={selectedEdition.coverImageUrl || dhakaSkylineImg}
-                            alt={selectedEdition.editionLabelBn}
-                            width={1200}
-                            height={800}
-                            className="nyt-photojournalism aspect-video w-full object-cover"
-                          />
-                          <figcaption className="mt-2">
-                            <span className="font-bangla nyt-credit-line block">
-                              {selectedEdition.taslCredit}
-                            </span>
-                          </figcaption>
-                        </figure>
+                        {selectedEdition.coverImageUrl ? (
+                          <figure className="border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-2">
+                            <img
+                              src={selectedEdition.coverImageUrl}
+                              alt={selectedEdition.editionLabelBn}
+                              width={1200}
+                              height={800}
+                              className="nyt-photojournalism aspect-video w-full object-cover"
+                            />
+                            <figcaption className="mt-2">
+                              <span className="font-bangla nyt-credit-line block">
+                                {selectedEdition.taslCredit}
+                              </span>
+                            </figcaption>
+                          </figure>
+                        ) : (
+                          <div className="border-y-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-well)] p-4">
+                            <p className="font-bangla text-xs font-semibold text-[var(--nyt-ink-secondary)]">
+                              {lang === 'en'
+                                ? 'Verified photo pending from newsroom archive — no unrelated stock photo shown.'
+                                : 'যাচাইকৃত মূল আলোকচিত্র সংযুক্ত হয়নি — অপ্রাসঙ্গিক ছবি প্রদর্শন করা হয়নি।'}
+                            </p>
+                          </div>
+                        )}
                       </div>
 
                       <div className="space-y-4 md:col-span-5">

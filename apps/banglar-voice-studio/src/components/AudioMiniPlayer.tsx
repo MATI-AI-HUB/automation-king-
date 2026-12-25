@@ -77,16 +77,36 @@ export function AudioMiniPlayer({
   onCloseLiveDock,
 }: AudioMiniPlayerProps) {
   const [elapsed, setElapsed] = useState(0);
+  const [durationSec, setDurationSec] = useState<number>(60);
   const [speed, setSpeed] = useState<1 | 1.25 | 1.5>(1);
   const [voiceActive, setVoiceActive] = useState(false);
+  const [audioStatus, setAudioStatus] = useState<'idle' | 'loading' | 'playing' | 'fallback' | 'error'>('idle');
+  const [streamFailedFor, setStreamFailedFor] = useState<string | null>(null);
   const prevArticleId = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const apiBase = (
+    typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL
+      ? String((import.meta as any).env.VITE_API_BASE_URL)
+      : 'https://banglar-voice-api.onrender.com'
+  ).replace(/\/+$/, '');
+
+  const streamKey = article ? `${article.id}:${lang}` : null;
+  const resolvedAudioUrl = article
+    ? article.audioUrl ||
+      (streamFailedFor !== streamKey && article.slug
+        ? `${apiBase}/api/public/articles/${encodeURIComponent(article.slug)}/audio?lang=${lang}`
+        : null)
+    : null;
 
   useEffect(() => {
     if (!article) return;
     if (prevArticleId.current !== article.id) {
       prevArticleId.current = article.id;
       setElapsed(0);
+      setDurationSec(Math.max(1, article.audioDurationSec || 60));
+      setStreamFailedFor(null);
+      setAudioStatus(isPlaying ? 'loading' : 'idle');
       if (isPlaying) {
         playBroadcastChime();
       }
@@ -96,44 +116,75 @@ export function AudioMiniPlayer({
   useEffect(() => {
     if (!article) return;
 
-    if (article.audioUrl) {
+    if (resolvedAudioUrl) {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
       const el = audioRef.current;
       if (el) {
         el.playbackRate = speed;
         if (isPlaying) {
-          el.play().then(() => setVoiceActive(true)).catch(() => setVoiceActive(false));
+          setAudioStatus('loading');
+          el.play()
+            .then(() => {
+              setVoiceActive(true);
+              setAudioStatus('playing');
+            })
+            .catch(() => {
+              setVoiceActive(false);
+              setAudioStatus('error');
+            });
         } else {
           el.pause();
           setVoiceActive(false);
+          setAudioStatus('idle');
         }
       }
       return;
     }
 
+    // Fallback: device speechSynthesis ONLY if a matching bn/en voice actually exists
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       if (isPlaying) {
-        const utterance = new SpeechSynthesisUtterance(article.anchorScriptBn);
         const voices = window.speechSynthesis.getVoices();
-        const bnVoice = voices.find((v) => v.lang.startsWith('bn'));
-        if (bnVoice) {
-          utterance.voice = bnVoice;
-          utterance.lang = bnVoice.lang;
-        } else {
-          utterance.lang = 'bn-BD';
+        const targetPrefix = lang === 'en' ? 'en' : 'bn';
+        const matchedVoice = voices.find((v) => v.lang.toLowerCase().startsWith(targetPrefix));
+        if (!matchedVoice) {
+          setVoiceActive(false);
+          setAudioStatus('error');
+          return;
         }
+        const spokenText =
+          lang === 'en' && article.headlineEn
+            ? `${article.headlineEn}. ${article.deckEn || ''}`
+            : article.anchorScriptBn || `${article.headline}। ${article.deck}`;
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        utterance.voice = matchedVoice;
+        utterance.lang = matchedVoice.lang;
         utterance.rate = speed;
-        utterance.onstart = () => setVoiceActive(true);
-        utterance.onend = () => setVoiceActive(false);
-        utterance.onerror = () => setVoiceActive(false);
+        utterance.onstart = () => {
+          setVoiceActive(true);
+          setAudioStatus('fallback');
+        };
+        utterance.onend = () => {
+          setVoiceActive(false);
+          setAudioStatus('idle');
+        };
+        utterance.onerror = () => {
+          setVoiceActive(false);
+          setAudioStatus('error');
+        };
         try {
           window.speechSynthesis.speak(utterance);
         } catch {
           setVoiceActive(false);
+          setAudioStatus('error');
         }
       } else {
         setVoiceActive(false);
+        setAudioStatus('idle');
       }
+    } else if (isPlaying) {
+      setAudioStatus('error');
     }
 
     return () => {
@@ -141,23 +192,7 @@ export function AudioMiniPlayer({
         window.speechSynthesis.cancel();
       }
     };
-  }, [article, isPlaying, speed]);
-
-  useEffect(() => {
-    if (!article || !isPlaying || article.audioUrl) return;
-    const interval = window.setInterval(() => {
-      setElapsed((prev) => prev + speed * 0.5);
-    }, 500);
-    return () => window.clearInterval(interval);
-  }, [article, isPlaying, speed]);
-
-  useEffect(() => {
-    if (!article || !isPlaying || article.audioUrl) return;
-    if (elapsed >= article.audioDurationSec) {
-      setElapsed(0);
-      onNext();
-    }
-  }, [article, isPlaying, elapsed, onNext]);
+  }, [article, isPlaying, speed, resolvedAudioUrl, lang]);
 
   useEffect(() => {
     if (!article || !('mediaSession' in navigator)) return;
@@ -219,23 +254,44 @@ export function AudioMiniPlayer({
 
   const progressPct = Math.min(
     100,
-    Math.round((elapsed / Math.max(1, article.audioDurationSec)) * 100),
+    Math.round((elapsed / Math.max(1, durationSec)) * 100),
   );
 
   const cycleSpeed = () => {
     setSpeed((prev) => (prev === 1 ? 1.25 : prev === 1.25 ? 1.5 : 1));
   };
 
+  const displayHeadline =
+    lang === 'en' && article.headlineEn ? article.headlineEn : article.headline;
+
   return (
     <aside
       aria-label={lang === 'en' ? 'Broadcast Audio Player' : 'এআই সংবাদ অডিও প্লেয়ার'}
       className="fixed inset-x-0 bottom-0 z-50 border-t-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-canvas)]"
     >
-      {article.audioUrl && (
+      {resolvedAudioUrl && (
         <audio
           ref={audioRef}
-          src={article.audioUrl}
+          src={resolvedAudioUrl}
+          preload="none"
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setDurationSec(d);
+          }}
+          onPlaying={() => {
+            setVoiceActive(true);
+            setAudioStatus('playing');
+          }}
+          onWaiting={() => setAudioStatus('loading')}
           onTimeUpdate={(e) => setElapsed(e.currentTarget.currentTime)}
+          onError={() => {
+            if (!article.audioUrl && streamKey) {
+              setStreamFailedFor(streamKey);
+            } else {
+              setVoiceActive(false);
+              setAudioStatus('error');
+            }
+          }}
           onEnded={onNext}
         />
       )}
@@ -254,19 +310,33 @@ export function AudioMiniPlayer({
           </div>
           <div className="min-w-0">
             <p className="font-bangla truncate text-sm font-semibold text-[var(--nyt-ink-primary)]">
-              {article.headline}
+              {displayHeadline}
             </p>
             <p className="font-bangla truncate text-xs text-[var(--nyt-ink-secondary)]">
               <span>{lang === 'en' ? 'Banglar Voice Audio Bulletin' : 'বাংলার ভয়েস অডিও বুলেটিন'}</span>
               <span className="mx-2" aria-hidden="true">·</span>
               <span className="font-mono-code tabular-nums">
-                {formatBanglaTime(elapsed)} / {article.audioDurationLabel}
+                {formatBanglaTime(elapsed)} / {formatBanglaTime(durationSec)}
               </span>
-              {voiceActive && (
+              {audioStatus === 'loading' && (
+                <>
+                  <span className="mx-2" aria-hidden="true">·</span>
+                  <span>{lang === 'en' ? 'Loading audio…' : 'অডিও লোড হচ্ছে…'}</span>
+                </>
+              )}
+              {(audioStatus === 'playing' || audioStatus === 'fallback' || voiceActive) && (
                 <>
                   <span className="mx-2" aria-hidden="true">·</span>
                   <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
                     {lang === 'en' ? 'On Air' : 'অডিও চালু'}
+                  </span>
+                </>
+              )}
+              {audioStatus === 'error' && (
+                <>
+                  <span className="mx-2" aria-hidden="true">·</span>
+                  <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
+                    {lang === 'en' ? 'Audio unavailable right now' : 'এই মুহূর্তে অডিও চালু করা যায়নি'}
                   </span>
                 </>
               )}
