@@ -25,6 +25,7 @@ const MAX_WORDS = 500;
 const MIN_IMAGE_BYTES = 8 * 1024;
 const MAX_ITEMS_PER_SOURCE = 4;
 const MAX_INSERTS_PER_RUN = 4;
+const MAX_AI_CALLS_PER_RUN = 6;
 
 const RSS_SOURCES = [
   { name: "প্রথম আলো", url: "https://www.prothomalo.com/feed", category: "national", lang: "bn" },
@@ -845,7 +846,7 @@ Deno.serve(async (req: Request) => {
 
   const seenUrls = new Set<string>();
   for (const item of candidates) {
-    if (inserted >= MAX_INSERTS_PER_RUN) break;
+    if (inserted >= MAX_INSERTS_PER_RUN || aiStats.calls >= MAX_AI_CALLS_PER_RUN) break;
     if (seenUrls.has(item.sourceUrl)) continue;
     seenUrls.add(item.sourceUrl);
 
@@ -855,8 +856,15 @@ Deno.serve(async (req: Request) => {
       continue;
     }
 
+    if (aiStats.calls > 0) {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+
     const pageData = await fetchSourcePageData(item.sourceUrl);
     const bilingual = await generateBilingualCopyAndKeywords(item, pageData.extractedText, aiStats);
+    if (aiStats.last_status === 503 && (aiStats.last_error ?? "").includes("no_healthy_provider")) {
+      break;
+    }
     const boundedBn = enforceWordBounds(bilingual.bodyBn);
     if (!boundedBn.ok) {
       recordReject("under_300_words");
