@@ -63,6 +63,7 @@ import {
   recordSocialPublishLog,
   saveArticleEnglishTranslation,
   saveAiProviderKey,
+  syncArticlesFromCloud,
   saveClaimedStaffPasscode,
   saveFieldSubmission,
   setAutopilotEnabled,
@@ -2166,6 +2167,23 @@ async function startServer() {
   // Self-healing retry backoff state (2m -> 4m -> 8m, capped at 14m) + daily 00:05 BDT e-Paper tracker
   const articleRetryByTenant = new Map<string, { attempts: number; nextRetryAtMs: number }>();
   const lastEpaperDateByTenant = new Map<string, string>();
+
+  // Periodically sync articles written by Supabase's 14m Edge Function into local SQLite
+  let isSyncingCloudArticles = false;
+  setInterval(async () => {
+    if (isSyncingCloudArticles) return;
+    isSyncingCloudArticles = true;
+    try {
+      const synced = await syncArticlesFromCloud(undefined, 40);
+      if (synced > 0) {
+        console.log(`[cloud-sync] Synced ${synced} articles from Supabase public.articles`);
+      }
+    } catch (syncErr) {
+      console.warn('[cloud-sync] Article sync warning:', syncErr instanceof Error ? syncErr.message : String(syncErr));
+    } finally {
+      isSyncingCloudArticles = false;
+    }
+  }, 5 * 60 * 1000);
 
   // Real autonomous scheduler loop (checks every 60s across autopilot-enabled tenants)
   setInterval(async () => {

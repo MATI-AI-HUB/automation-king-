@@ -870,6 +870,10 @@ Deno.serve(async (req: Request) => {
       recordReject("under_300_words");
       continue;
     }
+    if (!/[\u0980-\u09FF]/.test(boundedBn.text)) {
+      recordReject("non_bangla_body");
+      continue;
+    }
 
     const visual = await resolveVisualWaterfall(item, bilingual.keywords, pageData.ogImageUrl);
     if (!visual) {

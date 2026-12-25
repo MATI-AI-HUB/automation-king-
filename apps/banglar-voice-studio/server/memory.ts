@@ -3098,116 +3098,7 @@ export async function bootstrapDatabaseBridge(
       );
     }
   } else if (existingCloudArticles && existingCloudArticles.length > 0) {
-    const hydrateArticleStmt = db.prepare(
-      `INSERT OR REPLACE INTO articles (
-        id, tenant_id, slug, category, headline_bn, deck_bn, body_paragraphs_json,
-        title_en, deck_en, content_en,
-        image_url, image_alt, caption_bn, photo_credit, aspect_ratio,
-        image_width, image_height, published_label, read_minutes,
-        audio_duration_sec, audio_duration_label, anchor_script_bn,
-        source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const row of existingCloudArticles) {
-      let bodyParas = parseParagraphsField(
-        row.body_paragraphs_json ?? row.body_paragraphs ?? row.bodyParagraphs,
-      );
-      if (bodyParas.length === 0) {
-        const textFallback = String(
-          row.content_bn ||
-            row.body ||
-            row.content ||
-            row.content_text ||
-            row.anchor_script_bn ||
-            '',
-        ).trim();
-        if (textFallback) {
-          bodyParas = textFallback
-            .split(/\n+/)
-            .map((p) => p.trim())
-            .filter(Boolean);
-        }
-      }
-      const rawDeck = String(
-        row.deck_bn ||
-          row.deck ||
-          row.excerpt_bn ||
-          row.summary_bn ||
-          row.summary ||
-          row.excerpt ||
-          '',
-      ).trim();
-      const firstPara = bodyParas[0]?.trim() ?? '';
-      const resolvedDeck =
-        rawDeck ||
-        (firstPara.length > 220
-          ? `${firstPara.slice(0, 220).trimEnd()}…`
-          : firstPara);
-      if (bodyParas.length === 0 && resolvedDeck) {
-        bodyParas = [resolvedDeck];
-      }
-      const bodyJson = JSON.stringify(bodyParas);
-      const parsedTimestamp = (() => {
-        const numeric = Number(row.created_at_utc);
-        if (Number.isFinite(numeric) && numeric > 0) return numeric;
-        const iso = String(row.published_at || row.created_at || '');
-        const ms = iso ? Date.parse(iso) : NaN;
-        return Number.isFinite(ms) && ms > 0 ? ms : Date.now();
-      })();
-      const headlineText = String(
-        row.headline_bn || row.headline || row.title_bn || row.title || row.slug || 'বাংলার ভয়েস সংবাদ',
-      );
-      const rawImageCandidate = String(
-        row.image_url ||
-          row.cover_image_url ||
-          row.cover_image ||
-          row.featured_image ||
-          row.thumbnail_url ||
-          '',
-      ).trim();
-      const safeImageUrl = cleanPublicImageUrl(rawImageCandidate);
-      const sourceName = String(row.source_name ?? 'বাংলার ভয়েস ডেস্ক');
-      const normalizedCategory = inferEditorialCategory(
-        String(row.category ?? row.category_key ?? 'বাংলাদেশ'),
-        sourceName,
-        headlineText,
-      );
-      const hydratedPublishedLabel =
-        String(row.published_label ?? '').trim() || formatPublishedLabelBn(parsedTimestamp);
-      const hydratedTitleEn = String(row.title_en ?? '').trim() || null;
-      const hydratedDeckEn = String(row.deck_en ?? row.excerpt_en ?? '').trim() || null;
-      const hydratedContentEn = String(row.content_en ?? '').trim() || null;
-      hydrateArticleStmt.run(
-        String(row.id ?? ''),
-        safeTenantId,
-        String(row.slug ?? row.id ?? ''),
-        normalizedCategory,
-        headlineText,
-        resolvedDeck,
-        bodyJson,
-        hydratedTitleEn,
-        hydratedDeckEn,
-        hydratedContentEn,
-        safeImageUrl,
-        String(row.image_alt ?? row.image_alt_bn ?? headlineText),
-        String(row.caption_bn ?? ''),
-        String(row.photo_credit ?? row.image_credit ?? ''),
-        row.aspect_ratio === '3:2' ? '3:2' : '16:9',
-        Number(row.image_width) || 1280,
-        Number(row.image_height) || 720,
-        hydratedPublishedLabel,
-        String(row.read_minutes ?? '২ মিনিট পড়া'),
-        Number(row.audio_duration_sec) || 60,
-        String(row.audio_duration_label ?? '০১:০০'),
-        String(row.anchor_script_bn ?? ''),
-        sourceName,
-        String(row.source_url ?? 'https://banglar-voice-studio.vercel.app'),
-        row.is_breaking ? 1 : 0,
-        row.audio_url ? String(row.audio_url) : null,
-        row.screen_label_bn ? String(row.screen_label_bn) : null,
-        parsedTimestamp,
-      );
-    }
+    hydrateCloudArticleRows(existingCloudArticles, safeTenantId);
 
     const cloudVideos = await fetchTableRowsFromCloud<Record<string, unknown>>(
       'videos',
@@ -3466,3 +3357,139 @@ export async function bootstrapDatabaseBridge(
 
   return mode;
 }
+
+function hydrateCloudArticleRows(
+  rows: Array<Record<string, unknown>>,
+  safeTenantId: string,
+): number {
+  const hydrateArticleStmt = db.prepare(
+    `INSERT OR REPLACE INTO articles (
+      id, tenant_id, slug, category, headline_bn, deck_bn, body_paragraphs_json,
+      title_en, deck_en, content_en,
+      image_url, image_alt, caption_bn, photo_credit, aspect_ratio,
+      image_width, image_height, published_label, read_minutes,
+      audio_duration_sec, audio_duration_label, anchor_script_bn,
+      source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  let count = 0;
+  for (const row of rows) {
+    const id = String(row.id ?? '').trim();
+    if (!id) continue;
+    let bodyParas = parseParagraphsField(
+      row.body_paragraphs_json ?? row.body_paragraphs ?? row.bodyParagraphs,
+    );
+    if (bodyParas.length === 0) {
+      const textFallback = String(
+        row.content_bn ||
+          row.body ||
+          row.content ||
+          row.content_text ||
+          row.anchor_script_bn ||
+          '',
+      ).trim();
+      if (textFallback) {
+        bodyParas = textFallback
+          .split(/\n+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+      }
+    }
+    const rawDeck = String(
+      row.deck_bn ||
+        row.deck ||
+        row.excerpt_bn ||
+        row.summary_bn ||
+        row.summary ||
+        row.excerpt ||
+        '',
+    ).trim();
+    const firstPara = bodyParas[0]?.trim() ?? '';
+    const resolvedDeck =
+      rawDeck ||
+      (firstPara.length > 220
+        ? `${firstPara.slice(0, 220).trimEnd()}…`
+        : firstPara);
+    if (bodyParas.length === 0 && resolvedDeck) {
+      bodyParas = [resolvedDeck];
+    }
+    const bodyJson = JSON.stringify(bodyParas);
+    const parsedTimestamp = (() => {
+      const numeric = Number(row.created_at_utc);
+      if (Number.isFinite(numeric) && numeric > 0) return numeric;
+      const iso = String(row.published_at || row.created_at || '');
+      const ms = iso ? Date.parse(iso) : NaN;
+      return Number.isFinite(ms) && ms > 0 ? ms : Date.now();
+    })();
+    const headlineText = String(
+      row.headline_bn || row.headline || row.title_bn || row.title || row.slug || 'বাংলার ভয়েস সংবাদ',
+    );
+    const rawImageCandidate = String(
+      row.image_url ||
+        row.cover_image_url ||
+        row.cover_image ||
+        row.featured_image ||
+        row.thumbnail_url ||
+        '',
+    ).trim();
+    const safeImageUrl = cleanPublicImageUrl(rawImageCandidate);
+    const sourceName = String(row.source_name ?? 'বাংলার ভয়েস ডেস্ক');
+    const normalizedCategory = inferEditorialCategory(
+      String(row.category ?? row.category_key ?? 'বাংলাদেশ'),
+      sourceName,
+      headlineText,
+    );
+    const hydratedPublishedLabel =
+      String(row.published_label ?? '').trim() || formatPublishedLabelBn(parsedTimestamp);
+    const hydratedTitleEn = String(row.title_en ?? '').trim() || null;
+    const hydratedDeckEn = String(row.deck_en ?? row.excerpt_en ?? '').trim() || null;
+    const hydratedContentEn = String(row.content_en ?? '').trim() || null;
+    hydrateArticleStmt.run(
+      id,
+      safeTenantId,
+      String(row.slug ?? id),
+      normalizedCategory,
+      headlineText,
+      resolvedDeck,
+      bodyJson,
+      hydratedTitleEn,
+      hydratedDeckEn,
+      hydratedContentEn,
+      safeImageUrl,
+      String(row.image_alt ?? row.image_alt_bn ?? headlineText),
+      String(row.caption_bn ?? ''),
+      String(row.photo_credit ?? row.image_credit ?? ''),
+      row.aspect_ratio === '3:2' ? '3:2' : '16:9',
+      Number(row.image_width) || 1280,
+      Number(row.image_height) || 720,
+      hydratedPublishedLabel,
+      String(row.read_minutes ?? '২ মিনিট পড়া'),
+      Number(row.audio_duration_sec) || 60,
+      String(row.audio_duration_label ?? '০১:০০'),
+      String(row.anchor_script_bn ?? ''),
+      sourceName,
+      String(row.source_url ?? 'https://banglar-voice-studio.vercel.app'),
+      row.is_breaking ? 1 : 0,
+      row.audio_url ? String(row.audio_url) : null,
+      row.screen_label_bn ? String(row.screen_label_bn) : null,
+      parsedTimestamp,
+    );
+    count += 1;
+  }
+  return count;
+}
+
+export async function syncArticlesFromCloud(
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+  limit = 40,
+): Promise<number> {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const rows = await fetchTableRowsFromCloud<Record<string, unknown>>(
+    'articles',
+    Math.min(100, Math.max(1, limit)),
+    safeTenantId,
+  );
+  if (!rows || rows.length === 0) return 0;
+  return hydrateCloudArticleRows(rows, safeTenantId);
+}
+
