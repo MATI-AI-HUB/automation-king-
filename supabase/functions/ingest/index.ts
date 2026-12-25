@@ -26,7 +26,8 @@ const SERVICE_ROLE = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
 const GEMINI_API_KEY = (Deno.env.get("GEMINI_API_KEY") ?? "").trim();
 const GEMINI_MODEL = (Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash").trim();
 const GROQ_API_KEY = (Deno.env.get("GROQ_API_KEY") ?? "").trim();
-const GROQ_MODEL = (Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile").trim();
+const GROQ_MODEL = (Deno.env.get("GROQ_MODEL") ?? "openai/gpt-oss-120b").trim();
+const GROQ_FALLBACK_MODELS = [...new Set([GROQ_MODEL, "openai/gpt-oss-120b", "llama-3.3-70b-versatile"])];
 const INGEST_KEYS = [
   Deno.env.get("NEWSROOM_INGEST_KEY") ?? "",
   Deno.env.get("INGEST_TOKEN") ?? "",
@@ -676,7 +677,7 @@ async function callDirectGeminiFallback(
   systemPrompt: string,
   userPayload: string,
   timeoutMs: number,
-): Promise<{ text: string; status: number } | null> {
+): Promise<{ text: string; status: number; error?: string } | null> {
   if (!GEMINI_API_KEY) return null;
   try {
     const endpoint =
@@ -696,14 +697,17 @@ async function callDirectGeminiFallback(
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return { text: "", status: res.status };
+    if (!res.ok) {
+      const errText = (await res.text().catch(() => "")).slice(0, 140);
+      return { text: "", status: res.status, error: errText || `http_${res.status}` };
+    }
     const json = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join(" ").trim();
     return { text, status: res.status };
-  } catch {
-    return null;
+  } catch (err) {
+    return { text: "", status: 0, error: err instanceof Error ? err.message.slice(0, 120) : "gemini_exception" };
   }
 }
 
@@ -711,36 +715,70 @@ async function callDirectGroqFallback(
   systemPrompt: string,
   userPayload: string,
   timeoutMs: number,
-): Promise<{ text: string; status: number } | null> {
+): Promise<{ text: string; status: number; model?: string; error?: string } | null> {
   if (!GROQ_API_KEY) return null;
-  try {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        temperature: 0.25,
-        max_tokens: 2950,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPayload },
-        ],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return { text: "", status: res.status };
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const text = String(json.choices?.[0]?.message?.content ?? "").trim();
-    return { text, status: res.status };
-  } catch {
-    return null;
+  const deadline = Date.now() + timeoutMs;
+  let lastStatus = 0;
+  let lastError = "groq_no_response";
+
+  for (const model of GROQ_FALLBACK_MODELS) {
+    const sliceMs = Math.max(2500, deadline - Date.now());
+    if (sliceMs < 2500) break;
+
+    const isReasoningModel = /gpt-oss|deepseek-r1|qwq/i.test(model);
+    const attemptModes = [true, false]; // Try strict json_object first, then plain text JSON extraction
+    for (const useJsonMode of attemptModes) {
+      const innerMs = Math.max(2000, Math.min(sliceMs, deadline - Date.now()));
+      if (innerMs < 2000) break;
+      try {
+        const body: Record<string, unknown> = {
+          model,
+          temperature: 0.25,
+          max_tokens: isReasoningModel ? 3400 : 2950,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPayload },
+          ],
+        };
+        if (isReasoningModel) body.reasoning_effort = "low";
+        if (useJsonMode) body.response_format = { type: "json_object" };
+
+        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${GROQ_API_KEY}`,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(innerMs),
+        });
+        lastStatus = res.status;
+        if (!res.ok) {
+          const errText = (await res.text().catch(() => "")).slice(0, 140);
+          lastError = errText || `http_${res.status}`;
+          // Auth/billing errors won't recover on another model
+          if (res.status === 401 || res.status === 403) {
+            return { text: "", status: res.status, model, error: lastError };
+          }
+          // Only retry same model without json_object on HTTP 400
+          if (res.status === 400 && useJsonMode) continue;
+          break;
+        }
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const text = String(json.choices?.[0]?.message?.content ?? "").trim();
+        if (text) return { text, status: res.status, model };
+        lastError = "groq_empty_content";
+        if (useJsonMode) continue;
+        break;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message.slice(0, 120) : "groq_exception";
+        break;
+      }
+    }
   }
+  return { text: "", status: lastStatus, error: lastError };
 }
 
 async function generateBilingualCopyAndKeywords(
@@ -832,8 +870,34 @@ async function generateBilingualCopyAndKeywords(
     }
   }
 
-  // Tier 2: Direct Gemini REST failover (unlocked by setting GEMINI_API_KEY in Supabase Edge secrets)
-  if (GEMINI_API_KEY && remainingMs > 7000) {
+  // Tier 2: Direct Groq REST failover (proven ~0.44s live on openai/gpt-oss-120b)
+  if (GROQ_API_KEY && remainingMs > 6000) {
+    const groq = await callDirectGroqFallback(systemPrompt, userPayload, Math.min(9000, remainingMs - 4000));
+    if (groq?.text) {
+      const providerTag = `groq_direct:${groq.model ?? GROQ_MODEL}`;
+      aiStats.last_status = groq.status;
+      aiStats.last_provider = providerTag;
+      aiStats.last_output_chars = groq.text.length;
+      try {
+        const parsed = parseAiJson(groq.text, fallback, providerTag);
+        if (parsed) {
+          aiStats.ok += 1;
+          aiStats.groq_direct_ok += 1;
+          aiStats.last_word_count = countWords(parsed.bodyBn);
+          return parsed;
+        }
+        aiStats.last_error = "groq_direct_empty_body";
+      } catch {
+        aiStats.last_error = "groq_direct_bad_json";
+      }
+    } else if (groq) {
+      aiStats.last_status = groq.status;
+      aiStats.last_error = `groq_direct:${groq.error ?? `http_${groq.status}`}`;
+    }
+  }
+
+  // Tier 3: Direct Gemini REST failover (unlocked by valid GEMINI_API_KEY in Supabase Edge secrets)
+  if (GEMINI_API_KEY && remainingMs > 6500) {
     const direct = await callDirectGeminiFallback(systemPrompt, userPayload, Math.min(10000, remainingMs - 4500));
     if (direct?.text) {
       aiStats.last_status = direct.status;
@@ -847,36 +911,13 @@ async function generateBilingualCopyAndKeywords(
           aiStats.last_word_count = countWords(parsed.bodyBn);
           return parsed;
         }
+        aiStats.last_error = "gemini_direct_empty_body";
       } catch {
         aiStats.last_error = "gemini_direct_bad_json";
       }
     } else if (direct) {
       aiStats.last_status = direct.status;
-      aiStats.last_error = `gemini_direct_http_${direct.status}`;
-    }
-  }
-
-  // Tier 3: Direct Groq REST failover (unlocked by setting GROQ_API_KEY in Supabase Edge secrets)
-  if (GROQ_API_KEY && remainingMs > 7000) {
-    const groq = await callDirectGroqFallback(systemPrompt, userPayload, Math.min(9000, remainingMs - 4500));
-    if (groq?.text) {
-      aiStats.last_status = groq.status;
-      aiStats.last_provider = "groq_direct";
-      aiStats.last_output_chars = groq.text.length;
-      try {
-        const parsed = parseAiJson(groq.text, fallback, "groq_direct");
-        if (parsed) {
-          aiStats.ok += 1;
-          aiStats.groq_direct_ok += 1;
-          aiStats.last_word_count = countWords(parsed.bodyBn);
-          return parsed;
-        }
-      } catch {
-        aiStats.last_error = "groq_direct_bad_json";
-      }
-    } else if (groq) {
-      aiStats.last_status = groq.status;
-      aiStats.last_error = `groq_direct_http_${groq.status}`;
+      aiStats.last_error = `gemini_direct:${direct.error ?? `http_${direct.status}`}`;
     }
   }
 
@@ -1374,7 +1415,7 @@ Deno.serve(async (req: Request) => {
   return jsonResponse({
     ok: true,
     dry_run: dryRun,
-    pipeline: "supabase-edge-ingest-14m-v3.1",
+    pipeline: "supabase-edge-ingest-14m-v3.2",
     ram_profile: "edge-zero-local-search",
     render_dependency: false,
     discovery_mode: discoveryMode,
