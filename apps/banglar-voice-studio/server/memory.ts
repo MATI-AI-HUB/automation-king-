@@ -2385,11 +2385,22 @@ export function upsertEpaperEdition(
     now,
   );
 
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const cloudEpaperId = UUID_RE.test(edition.id)
+    ? edition.id
+    : (() => {
+        const hex = crypto
+          .createHash('sha256')
+          .update(`banglar-voice-epaper:${safeTenantId}:${edition.editionDate}:${edition.id}`)
+          .digest('hex');
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      })();
+
   void mirrorUpsertToCloud(
     'epaper_editions',
     'id',
     {
-      id: edition.id,
+      id: cloudEpaperId,
       tenant_id: safeTenantId,
       edition_date: edition.editionDate,
       edition_label_bn: edition.editionLabelBn,
