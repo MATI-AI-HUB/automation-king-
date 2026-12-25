@@ -246,5 +246,79 @@ export async function dispatchVerifiedPackageToSocial(
     );
   }
 
+  // 3. Telegram Channel Bot Dispatch (skips cleanly if secrets are unset; redacts token in logs)
+  const tgToken = readSecret(['TELEGRAM_BOT_TOKEN'], 'telegram_bot_token', env, vaultReader);
+  const tgChatId = readSecret(['TELEGRAM_CHANNEL_ID'], 'telegram_channel_id', env, vaultReader);
+  if (tgToken && tgChatId && /^\d+:[A-Za-z0-9_-]{20,}$/.test(tgToken)) {
+    const redact = (msg: string) => msg.replaceAll(tgToken, '[REDACTED]');
+    const caption = `${params.isBreaking ? '🔴 ব্রেকিং | ' : ''}${params.headlineBn}\n\n${params.summaryBn.slice(
+      0,
+      260,
+    )}\n\nবিস্তারিত: ${params.articleUrl}${
+      params.youtubeWatchUrl ? `\nভিডিও: ${params.youtubeWatchUrl}` : ''
+    }\n(${params.categoryBn} · বাংলার ভয়েস)`;
+    try {
+      let tgRes: Response;
+      if (params.cardImagePath && fs.existsSync(params.cardImagePath)) {
+        const tgForm = new FormData();
+        const imgBytes = fs.readFileSync(params.cardImagePath);
+        tgForm.append('chat_id', tgChatId);
+        tgForm.append('photo', new Blob([imgBytes], { type: 'image/png' }), `${params.packageId}.png`);
+        tgForm.append('caption', caption.slice(0, 1020));
+        tgRes = await fetchImpl(`https://api.telegram.org/bot${tgToken}/sendPhoto`, {
+          method: 'POST',
+          body: tgForm,
+          signal: AbortSignal.timeout(15_000),
+        });
+      } else {
+        tgRes = await fetchImpl(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: tgChatId,
+            text: caption.slice(0, 4000),
+            disable_web_page_preview: false,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        });
+      }
+      const tgData = (await tgRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        description?: string;
+        result?: { message_id?: number };
+      };
+      if (!tgRes.ok || !tgData.ok) {
+        throw new Error(tgData.description || `Telegram HTTP ${tgRes.status}`);
+      }
+      logs.push(
+        recordSocialPublishLog(
+          {
+            id: `soc_tg_${params.packageId}`,
+            packageId: params.packageId,
+            channel: 'x_wire',
+            status: 'published',
+            externalRef: params.articleUrl,
+            detail: `Published verified report to Telegram channel (msg ${tgData.result?.message_id ?? 'ok'}).`,
+          },
+          tenantId,
+        ),
+      );
+    } catch (err) {
+      logs.push(
+        recordSocialPublishLog(
+          {
+            id: `soc_tg_${params.packageId}`,
+            packageId: params.packageId,
+            channel: 'x_wire',
+            status: 'queued',
+            externalRef: params.articleUrl,
+            detail: `Telegram dispatch queued: ${redact(err instanceof Error ? err.message : 'Telegram API error')}`,
+          },
+          tenantId,
+        ),
+      );
+    }
+  }
+
   return logs;
 }

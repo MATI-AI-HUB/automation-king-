@@ -237,6 +237,9 @@ function createFreshMultiTenantSqliteSchema(): void {
       headline_bn TEXT NOT NULL,
       deck_bn TEXT NOT NULL,
       body_paragraphs_json TEXT NOT NULL,
+      title_en TEXT,
+      deck_en TEXT,
+      content_en TEXT,
       image_url TEXT NOT NULL,
       image_alt TEXT NOT NULL,
       caption_bn TEXT NOT NULL,
@@ -557,6 +560,17 @@ function migrateLegacySqliteTablesIfNeeded(): void {
       ]) {
         if (!tableHasColumn('field_submissions', col)) {
           db.exec(`ALTER TABLE field_submissions ADD COLUMN ${col} ${def};`);
+        }
+      }
+    }
+    if (tableExists('articles')) {
+      for (const [col, def] of [
+        ['title_en', 'TEXT'],
+        ['deck_en', 'TEXT'],
+        ['content_en', 'TEXT'],
+      ]) {
+        if (!tableHasColumn('articles', col)) {
+          db.exec(`ALTER TABLE articles ADD COLUMN ${col} ${def};`);
         }
       }
     }
@@ -1753,12 +1767,18 @@ export function upsertPublicArticle(
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const createdMs = article.createdAtUtcMs ?? Date.now();
   const bodyJson = JSON.stringify(article.bodyParagraphs);
+  const titleEn = article.headlineEn?.trim() || null;
+  const deckEn = article.deckEn?.trim() || null;
+  const contentEn =
+    article.bodyParagraphsEn && article.bodyParagraphsEn.length > 0
+      ? article.bodyParagraphsEn.join('\n\n')
+      : null;
   db.prepare(
     `INSERT OR REPLACE INTO articles
-     (id, tenant_id, slug, category, headline_bn, deck_bn, body_paragraphs_json, image_url, image_alt, caption_bn, photo_credit,
+     (id, tenant_id, slug, category, headline_bn, deck_bn, body_paragraphs_json, title_en, deck_en, content_en, image_url, image_alt, caption_bn, photo_credit,
       aspect_ratio, image_width, image_height, published_label, read_minutes, audio_duration_sec, audio_duration_label,
       anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     article.id,
     safeTenantId,
@@ -1767,6 +1787,9 @@ export function upsertPublicArticle(
     article.headline,
     article.deck,
     bodyJson,
+    titleEn,
+    deckEn,
+    contentEn,
     article.imageUrl,
     article.imageAlt,
     article.captionBn,
@@ -1944,7 +1967,7 @@ export function listPublicArticles(
     : '';
   const rows = db
     .prepare(
-      `SELECT id, slug, category, headline_bn, deck_bn, body_paragraphs_json, image_url, image_alt, caption_bn, photo_credit,
+      `SELECT id, slug, category, headline_bn, deck_bn, body_paragraphs_json, title_en, deck_en, content_en, image_url, image_alt, caption_bn, photo_credit,
               aspect_ratio, image_width, image_height, published_label, read_minutes, audio_duration_sec, audio_duration_label,
               anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc
        FROM articles
@@ -1964,6 +1987,9 @@ export function listPublicArticles(
     headline_bn: string;
     deck_bn: string;
     body_paragraphs_json: string;
+    title_en: string | null;
+    deck_en: string | null;
+    content_en: string | null;
     image_url: string;
     image_alt: string;
     caption_bn: string;
@@ -1992,6 +2018,30 @@ export function listPublicArticles(
       .replace(/\s{2,}/g, ' ')
       .trim();
 
+  const parseStoredEnglish = (
+    headlineBn: string,
+    titleEnRaw: string | null,
+    deckEnRaw: string | null,
+    contentEnRaw: string | null,
+  ) => {
+    const titleEn = String(titleEnRaw || '').trim();
+    const hasDistinctEnglish =
+      Boolean(titleEn) &&
+      titleEn !== headlineBn &&
+      !/[\u0980-\u09FF]{3,}/.test(titleEn);
+    if (!hasDistinctEnglish) return {};
+    const bodyParagraphsEn = String(contentEnRaw || '')
+      .split(/\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const deckEn = String(deckEnRaw || '').trim() || (bodyParagraphsEn[0]?.slice(0, 220) ?? '');
+    return {
+      headlineEn: titleEn,
+      ...(deckEn ? { deckEn } : {}),
+      ...(bodyParagraphsEn.length > 0 ? { bodyParagraphsEn } : {}),
+    };
+  };
+
   return rows
     .filter((r) => /[\u0980-\u09FF]/.test(String(r.headline_bn || '')))
     .map((r) => {
@@ -2010,6 +2060,7 @@ export function listPublicArticles(
         )
           .map(stripCreditLeak)
           .filter(Boolean),
+        ...parseStoredEnglish(cleanHeadline, r.title_en, r.deck_en, r.content_en),
         imageUrl: cleanPublicImageUrl(r.image_url),
         imageAlt: r.image_alt,
         captionBn: r.caption_bn,
@@ -2041,7 +2092,7 @@ export function getPublicArticleBySlug(
   if (!key) return null;
   const r = db
     .prepare(
-      `SELECT id, slug, category, headline_bn, deck_bn, body_paragraphs_json, image_url, image_alt, caption_bn, photo_credit,
+      `SELECT id, slug, category, headline_bn, deck_bn, body_paragraphs_json, title_en, deck_en, content_en, image_url, image_alt, caption_bn, photo_credit,
               aspect_ratio, image_width, image_height, published_label, read_minutes, audio_duration_sec, audio_duration_label,
               anchor_script_bn, source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc
        FROM articles
@@ -2058,6 +2109,9 @@ export function getPublicArticleBySlug(
         headline_bn: string;
         deck_bn: string;
         body_paragraphs_json: string;
+        title_en: string | null;
+        deck_en: string | null;
+        content_en: string | null;
         image_url: string;
         image_alt: string;
         caption_bn: string;
@@ -2079,27 +2133,45 @@ export function getPublicArticleBySlug(
       }
     | undefined;
   if (!r) return null;
+  const stripLeak = (p: string) =>
+    String(p || '')
+      .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
+      .replace(/^\s*সূত্র\s*:\s*.*https?:\/\/\S+.*$/gim, '')
+      .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   const createdMs = Number(r.created_at_utc);
   const publishedAt =
     Number.isFinite(createdMs) && createdMs > 0 ? new Date(createdMs).toISOString() : undefined;
+  const cleanHeadline = stripLeak(r.headline_bn);
+  const titleEn = String(r.title_en || '').trim();
+  const hasDistinctEnglish =
+    Boolean(titleEn) &&
+    titleEn !== cleanHeadline &&
+    !/[\u0980-\u09FF]{3,}/.test(titleEn);
+  const bodyParagraphsEn = hasDistinctEnglish
+    ? String(r.content_en || '')
+        .split(/\n+/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+  const deckEn = hasDistinctEnglish
+    ? String(r.deck_en || '').trim() || (bodyParagraphsEn[0]?.slice(0, 220) ?? '')
+    : '';
   return {
     id: r.id,
     slug: r.slug,
-    category: inferEditorialCategory(r.category, r.source_name, r.headline_bn),
-    headline: r.headline_bn,
-    deck: r.deck_bn,
+    category: inferEditorialCategory(r.category, r.source_name, cleanHeadline),
+    headline: cleanHeadline,
+    deck: stripLeak(r.deck_bn),
     bodyParagraphs: parseParagraphsField(
       (r as any).body_paragraphs_json ?? (r as any).body_paragraphs ?? (r as any).bodyParagraphs,
     )
-      .map((p) =>
-        String(p || '')
-          .replace(/\(\s*Image\s+credit:[^)]*\)?/gi, '')
-          .replace(/^\s*সূত্র\s*:\s*.*https?:\/\/\S+.*$/gim, '')
-          .replace(/সূত্র\s*:\s*[^\n]*?https?:\/\/\S+/gi, '')
-          .replace(/\s{2,}/g, ' ')
-          .trim(),
-      )
+      .map(stripLeak)
       .filter(Boolean),
+    ...(hasDistinctEnglish ? { headlineEn: titleEn } : {}),
+    ...(deckEn ? { deckEn } : {}),
+    ...(bodyParagraphsEn.length > 0 ? { bodyParagraphsEn } : {}),
     imageUrl: cleanPublicImageUrl(r.image_url),
     imageAlt: r.image_alt,
     captionBn: r.caption_bn,
@@ -2119,6 +2191,26 @@ export function getPublicArticleBySlug(
     audioUrl: r.audio_url,
     screenLabelBn: r.screen_label_bn,
   };
+}
+
+export function saveArticleEnglishTranslation(
+  articleId: string,
+  headlineEn: string,
+  deckEn: string,
+  bodyParagraphsEn: string[],
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): void {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const cleanTitle = headlineEn.trim();
+  if (!cleanTitle) return;
+  const cleanDeck = deckEn.trim();
+  const cleanContent = bodyParagraphsEn
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join('\n\n');
+  db.prepare(
+    `UPDATE articles SET title_en = ?, deck_en = ?, content_en = ? WHERE tenant_id = ? AND id = ?`,
+  ).run(cleanTitle, cleanDeck || null, cleanContent || null, safeTenantId, articleId);
 }
 
 export function upsertYouTubeVideo(
@@ -2961,11 +3053,12 @@ export async function bootstrapDatabaseBridge(
     const hydrateArticleStmt = db.prepare(
       `INSERT OR REPLACE INTO articles (
         id, tenant_id, slug, category, headline_bn, deck_bn, body_paragraphs_json,
+        title_en, deck_en, content_en,
         image_url, image_alt, caption_bn, photo_credit, aspect_ratio,
         image_width, image_height, published_label, read_minutes,
         audio_duration_sec, audio_duration_label, anchor_script_bn,
         source_name, source_url, is_breaking, audio_url, screen_label_bn, created_at_utc
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const row of existingCloudArticles) {
       let bodyParas = parseParagraphsField(
@@ -3033,6 +3126,9 @@ export async function bootstrapDatabaseBridge(
       );
       const hydratedPublishedLabel =
         String(row.published_label ?? '').trim() || formatPublishedLabelBn(parsedTimestamp);
+      const hydratedTitleEn = String(row.title_en ?? '').trim() || null;
+      const hydratedDeckEn = String(row.deck_en ?? row.excerpt_en ?? '').trim() || null;
+      const hydratedContentEn = String(row.content_en ?? '').trim() || null;
       hydrateArticleStmt.run(
         String(row.id ?? ''),
         safeTenantId,
@@ -3041,6 +3137,9 @@ export async function bootstrapDatabaseBridge(
         headlineText,
         resolvedDeck,
         bodyJson,
+        hydratedTitleEn,
+        hydratedDeckEn,
+        hydratedContentEn,
         safeImageUrl,
         String(row.image_alt ?? row.image_alt_bn ?? headlineText),
         String(row.caption_bn ?? ''),

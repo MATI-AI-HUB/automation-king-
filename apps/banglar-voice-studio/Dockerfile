@@ -22,6 +22,7 @@ COPY package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; else npm install --omit=dev --no-audit --no-fund; fi && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
+COPY --from=builder /app/video-worker ./video-worker
 COPY --from=builder /app/supabase ./supabase
 COPY --from=builder /app/src/assets/images ./src/assets/images
 RUN mkdir -p data/media && chown -R node:node /app

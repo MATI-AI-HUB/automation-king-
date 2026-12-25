@@ -237,6 +237,43 @@ export async function uploadBroadcastMp4ToYouTube(
   }
 }
 
+export async function uploadYouTubeThumbnail(
+  youtubeVideoId: string,
+  imagePath: string,
+  tenantId?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidYoutubeVideoId(youtubeVideoId) || !imagePath || !fs.existsSync(imagePath)) {
+    return { ok: false, error: 'Invalid video ID or missing thumbnail file' };
+  }
+  const cfg = resolveYouTubeUploadConfig({ tenantId });
+  if (!cfg) return { ok: false, error: 'YouTube OAuth not configured' };
+  try {
+    const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetch);
+    const bytes = fs.readFileSync(imagePath);
+    const contentType = imagePath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+    const res = await fetch(
+      `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(youtubeVideoId)}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': contentType,
+          'Content-Length': String(bytes.byteLength),
+        },
+        body: bytes,
+        signal: AbortSignal.timeout(30_000),
+      },
+    );
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      return { ok: false, error: `HTTP ${res.status}: ${txt.slice(0, 140)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'thumbnail upload error' };
+  }
+}
+
 
 export async function fetchChannelVideosFromYouTube(
   limit = 12,
@@ -438,9 +475,7 @@ export async function fetchLiveStreamInfo(
     channelId,
     liveVideoId: null,
     title: null,
-    embedUrl: channelId
-      ? `https://www.youtube-nocookie.com/embed/live_stream?channel=${encodeURIComponent(channelId)}`
-      : null,
+    embedUrl: null,
     channelUrl,
     checkedAtUtc,
   };

@@ -58,6 +58,7 @@ import {
   listYouTubeVideos,
   MEDIA_DIR,
   recordSocialPublishLog,
+  saveArticleEnglishTranslation,
   saveAiProviderKey,
   saveClaimedStaffPasscode,
   saveFieldSubmission,
@@ -481,9 +482,7 @@ async function startServer() {
       channelId,
       liveVideoId: null,
       title: null,
-      embedUrl: channelId
-        ? `https://www.youtube-nocookie.com/embed/live_stream?channel=${encodeURIComponent(channelId)}`
-        : null,
+      embedUrl: null,
       channelUrl,
       checkedAtUtc: new Date().toISOString(),
     };
@@ -694,6 +693,15 @@ async function startServer() {
             : a.imageUrl,
         ...(tsMap[a.slug] ? { date_published: tsMap[a.slug] } : {}),
         ...(a.publishedLabel ? { _published_label: a.publishedLabel } : {}),
+        ...(a.headlineEn
+          ? {
+              _en: {
+                headline: a.headlineEn,
+                ...(a.deckEn ? { deck: a.deckEn } : {}),
+                ...(a.bodyParagraphsEn?.length ? { bodyParagraphs: a.bodyParagraphsEn } : {}),
+              },
+            }
+          : {}),
         authors: [{ name: a.sourceName }],
       };
     });
@@ -891,6 +899,22 @@ async function startServer() {
       return res.status(404).json({ error: 'Article not found' });
     }
 
+    if (article.headlineEn && article.headlineEn !== article.headline) {
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+      return res.json({
+        ok: true,
+        cached: true,
+        lang: 'en',
+        headline: article.headlineEn,
+        deck: article.deckEn || '',
+        bodyParagraphs:
+          article.bodyParagraphsEn && article.bodyParagraphsEn.length > 0
+            ? article.bodyParagraphsEn
+            : article.bodyParagraphs,
+        provider: 'stored_bilingual',
+      });
+    }
+
     const cacheKey = `${tenantId}:${article.id}:en`;
     const cached = translationCache.get(cacheKey);
     if (cached && Date.now() - cached.cachedAtMs < TRANSLATION_CACHE_TTL_MS) {
@@ -935,7 +959,7 @@ async function startServer() {
       const result = await executeAiWithFailover({
         task: 'text',
         tenantId,
-        timeoutMs: 9_000,
+        timeoutMs: 20_000,
         systemInstruction:
           'You are a senior bilingual BBC/NYT newsroom editor. Translate the Bengali news JSON accurately into clear, neutral, publication-grade English. Preserve facts, names, dates, and quotes. Return ONLY valid JSON with keys "headline" (string), "deck" (string), and "bodyParagraphs" (array of strings). No markdown fences.',
         prompt: payload,
@@ -960,13 +984,20 @@ async function startServer() {
         const oldestKey = translationCache.keys().next().value;
         if (oldestKey) translationCache.delete(oldestKey);
       }
+      const finalBodyParagraphs =
+        bodyParagraphs.length > 0 ? bodyParagraphs : article.bodyParagraphs;
       translationCache.set(cacheKey, {
         headline,
         deck,
-        bodyParagraphs: bodyParagraphs.length > 0 ? bodyParagraphs : article.bodyParagraphs,
+        bodyParagraphs: finalBodyParagraphs,
         provider: result.providerUsed,
         cachedAtMs: Date.now(),
       });
+      try {
+        saveArticleEnglishTranslation(article.id, headline, deck, finalBodyParagraphs, tenantId);
+      } catch {
+        // Non-fatal: cache still serves the translated payload
+      }
 
       res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
       return res.json({
@@ -975,7 +1006,7 @@ async function startServer() {
         lang: 'en',
         headline,
         deck,
-        bodyParagraphs: bodyParagraphs.length > 0 ? bodyParagraphs : article.bodyParagraphs,
+        bodyParagraphs: finalBodyParagraphs,
         provider: result.providerUsed,
       });
     } catch {

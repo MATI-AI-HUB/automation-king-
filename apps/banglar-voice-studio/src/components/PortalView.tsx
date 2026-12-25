@@ -403,7 +403,10 @@ export function PortalView({
       return;
     }
     const slug = activeArticleForTranslation.slug;
-    if (!slug || translatedMap[slug]) {
+    const hasStoredEn =
+      Boolean(activeArticleForTranslation.headlineEn?.trim()) &&
+      activeArticleForTranslation.headlineEn?.trim() !== activeArticleForTranslation.headline;
+    if (!slug || hasStoredEn || translatedMap[slug]) {
       setTranslationState('idle');
       return;
     }
@@ -513,7 +516,20 @@ export function PortalView({
     const relatedStories = combinedArticles
       .filter((a) => a.id !== permalinkArticle.id)
       .slice(0, 3);
-    const translated = lang === 'en' && !showOriginalBn ? translatedMap[permalinkArticle.slug] : undefined;
+    const storedEn =
+      permalinkArticle.headlineEn?.trim() &&
+      permalinkArticle.headlineEn.trim() !== permalinkArticle.headline
+        ? {
+            headline: permalinkArticle.headlineEn.trim(),
+            deck: permalinkArticle.deckEn?.trim() || '',
+            bodyParagraphs: permalinkArticle.bodyParagraphsEn || [],
+            provider: 'stored_bilingual',
+          }
+        : undefined;
+    const translated =
+      lang === 'en' && !showOriginalBn
+        ? storedEn ?? translatedMap[permalinkArticle.slug]
+        : undefined;
     const shownHeadline = translated?.headline || permalinkArticle.headline;
     const shownDeck = translated?.deck || permalinkArticle.deck;
     const shownParagraphs =
@@ -558,7 +574,9 @@ export function PortalView({
                   {translationState === 'loading'
                     ? 'Translating full report to English...'
                     : translated
-                      ? 'English edition · Translated from Bengali original'
+                      ? translated.provider === 'stored_bilingual'
+                        ? 'English edition · Bilingual newsroom report'
+                        : 'English edition · Translated from Bengali original'
                       : showOriginalBn
                         ? 'Showing original Bengali edition'
                         : 'English translation unavailable right now · Showing original Bengali'}
@@ -1187,8 +1205,20 @@ export function PortalView({
 
       {/* Article Reader Modal (Zero shadow, 2px structural rule, 65ch AAA prose) */}
       {readingArticle && (() => {
+        const modalStoredEn =
+          readingArticle.headlineEn?.trim() &&
+          readingArticle.headlineEn.trim() !== readingArticle.headline
+            ? {
+                headline: readingArticle.headlineEn.trim(),
+                deck: readingArticle.deckEn?.trim() || '',
+                bodyParagraphs: readingArticle.bodyParagraphsEn || [],
+                provider: 'stored_bilingual',
+              }
+            : undefined;
         const modalTranslated =
-          lang === 'en' && !showOriginalBn ? translatedMap[readingArticle.slug] : undefined;
+          lang === 'en' && !showOriginalBn
+            ? modalStoredEn ?? translatedMap[readingArticle.slug]
+            : undefined;
         const modalHeadline = modalTranslated?.headline || readingArticle.headline;
         const modalDeck = modalTranslated?.deck || readingArticle.deck;
         const modalParagraphs =
@@ -1234,7 +1264,9 @@ export function PortalView({
                     {translationState === 'loading'
                       ? 'Translating full report to English...'
                       : modalTranslated
-                        ? 'English edition · Translated from Bengali original'
+                        ? modalTranslated.provider === 'stored_bilingual'
+                          ? 'English edition · Bilingual newsroom report'
+                          : 'English edition · Translated from Bengali original'
                         : showOriginalBn
                           ? 'Showing original Bengali edition'
                           : 'English translation unavailable right now · Showing original Bengali'}

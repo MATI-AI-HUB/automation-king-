@@ -909,26 +909,45 @@ def render_mp4(
     """
     width, height = resolution if resolution else resolve_video_resolution()
     bar_h = 6 if height <= 720 else 8
-    ticker_h = 44 if height <= 720 else 60
+    ticker_h = 46 if height <= 720 else 64
+    bug_w = 196 if height <= 720 else 260
+    bug_h = 34 if height <= 720 else 44
+    accent_w = 160 if height <= 720 else 210
     vf_parts = [
         f"scale={width}:{height}:force_original_aspect_ratio=increase",
         f"crop={width}:{height}",
         "eq=contrast=1.05:saturation=0.92:brightness=-0.02",
         "vignette=PI/6",
-        # Navy LED top/bottom hairline accents & lower-third broadcast ticker band
+        # Navy LED top hairline & Jamuna/Somoy-style red/navy broadcast lower-third band
         f"drawbox=x=0:y=0:w=iw:h={bar_h}:color=0xD4AF37@0.92:t=fill",
-        f"drawbox=x=0:y=ih-{ticker_h}:w=iw:h={ticker_h}:color=0x0A0F1A@0.86:t=fill",
+        f"drawbox=x=0:y=ih-{ticker_h}:w=iw:h={ticker_h}:color=0x0A0F1A@0.90:t=fill",
+        f"drawbox=x=0:y=ih-{ticker_h}:w={accent_w}:h={ticker_h}:color=0xD9232E@0.95:t=fill",
         f"drawbox=x=0:y=ih-{ticker_h}:w=iw:h=3:color=0xD4AF37@0.95:t=fill",
+        # Top-right channel bug container
+        f"drawbox=x=iw-{bug_w + 24}:y=22:w={bug_w}:h={bug_h}:color=0x0A0F1A@0.82:t=fill",
+        f"drawbox=x=iw-{bug_w + 24}:y=22:w=5:h={bug_h}:color=0xD9232E@0.98:t=fill",
     ]
     font_path = find_bengali_font()
+    if font_path:
+        esc_font = font_path.replace(":", r"\:")
+        vf_parts.append(
+            f"drawtext=fontfile='{esc_font}':text='বাংলার ভয়েস ২৪':"
+            f"fontcolor=0xF8FAFC:fontsize={17 if height <= 720 else 22}:"
+            f"x=w-{bug_w + 8}:y=30"
+        )
+        vf_parts.append(
+            f"drawtext=fontfile='{esc_font}':text='সংবাদ আপডেট':"
+            f"fontcolor=0xFFFFFF:fontsize={17 if height <= 720 else 22}:"
+            f"x=18:y=h-{ticker_h - 14}"
+        )
     if illustrative and font_path:
         esc_font = font_path.replace(":", r"\:")
         vf_parts.append(
-            f"drawbox=x=28:y=24:w=220:h=34:color=0x0A0F1A@0.72:t=fill"
+            f"drawbox=x=28:y=22:w=220:h=34:color=0x0A0F1A@0.72:t=fill"
         )
         vf_parts.append(
             f"drawtext=fontfile='{esc_font}':text='{ILLUSTRATIVE_BADGE_BN}':"
-            "fontcolor=0xF8FAFC:fontsize=18:x=42:y=32"
+            "fontcolor=0xF8FAFC:fontsize=18:x=42:y=30"
         )
     if ass_path and ass_path.is_file():
         esc_ass = str(ass_path).replace("\\", "/").replace(":", r"\:")
@@ -948,10 +967,12 @@ def render_mp4(
 
     cmd.extend(
         [
+            "-threads",
+            "2",
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            "ultrafast",
             "-tune",
             "stillimage",
             "-c:a",

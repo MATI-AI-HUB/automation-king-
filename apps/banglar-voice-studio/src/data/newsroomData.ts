@@ -24,6 +24,9 @@ export interface NewsArticle {
   headline: string;
   deck: string;
   bodyParagraphs: string[];
+  headlineEn?: string;
+  deckEn?: string;
+  bodyParagraphsEn?: string[];
   imageUrl: string;
   imageAlt: string;
   captionBn: string;
