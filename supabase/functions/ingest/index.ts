@@ -43,8 +43,9 @@ const OPENVERSE_TOKEN = (Deno.env.get("OPENVERSE_ACCESS_TOKEN") ?? "").trim();
 const TARGET_INSERTS_PER_RUN = 1; // Nonstop 1 verified article every 14 minutes
 const MAX_AI_CALLS_PER_RUN = 4;   // Protects free-tier TPM/RPM quotas
 const RUN_TIME_BUDGET_MS = 22_000; // Finishes cleanly inside pg_net's 30s timeout
-const MIN_WORDS = 300;
-const MAX_WORDS = 500;
+const MIN_WORDS = 180; // Bengali words are denser (~10–12 chars/word); 180–520 covers crisp BBC Bangla reports
+const MAX_WORDS = 520;
+const MIN_BODY_CHARS = 900; // Extra density floor so thin stubs never publish
 const MIN_IMAGE_BYTES = 10 * 1024; // Rejects tiny trackers & low-res thumbnails
 const MAX_ITEMS_PER_SOURCE = 4;
 
@@ -131,6 +132,9 @@ type AiStats = {
   last_status: number | null;
   last_provider: string | null;
   last_error: string | null;
+  gateway_error: string | null;
+  groq_error: string | null;
+  gemini_error: string | null;
   last_output_chars: number | null;
   last_word_count: number | null;
 };
@@ -248,8 +252,22 @@ function stripBoilerplate(raw: string): string {
       " ",
     )
     .replace(/(?:^|\s)ছবি\s*:\s*[^\n।]{0,50}/g, " ")
+    .replace(/(?:^|[।\s])(?:বাঁ|ডান|বাম)\s+থেকে\s+[^\n।]{2,80}/g, " ")
+    .replace(/\s*(?:ফাইল\s+ছবি|সংগৃহীত(?:\s+প্রথম)?)\s*/g, " ")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
+}
+
+/** Removes an exact/near-exact headline prefix echoed at the start of an RSS deck/excerpt. */
+function stripEchoedHeadline(excerpt: string, headline: string): string {
+  const cleanEx = excerpt.trim();
+  const cleanHl = headline.trim();
+  if (!cleanEx || !cleanHl) return cleanEx;
+  if (cleanEx.startsWith(cleanHl)) {
+    const rest = cleanEx.slice(cleanHl.length).replace(/^[\s:：—–\-।,]+/, "").trim();
+    if (rest.length >= 25) return rest;
+  }
+  return cleanEx;
 }
 
 function canonicalSourceUrl(raw: string): string {
@@ -328,13 +346,13 @@ function enforceWordBounds(body: string): {
     .filter((p) => p.length >= 20);
   const joined = rawParas.length > 0 ? rawParas.join("\n\n") : body.replace(/\s+/g, " ").trim();
   const initialCount = countWords(joined);
-  if (initialCount < MIN_WORDS) {
+  if (initialCount < MIN_WORDS || joined.length < MIN_BODY_CHARS) {
     return {
       ok: false,
       text: joined,
       paragraphs: rawParas.length > 0 ? rawParas : [joined].filter(Boolean),
       wordCount: initialCount,
-      reason: `word_count_below_${MIN_WORDS} (${initialCount})`,
+      reason: `word_count_below_${MIN_WORDS} (${initialCount}w/${joined.length}c)`,
     };
   }
   if (initialCount <= MAX_WORDS) {
@@ -851,22 +869,31 @@ async function generateBilingualCopyAndKeywords(
         const rawAnswer = String(json.answer ?? json.text ?? json.output ?? "").trim();
         aiStats.last_output_chars = rawAnswer.length;
         if (json.provider) aiStats.last_provider = json.provider;
-        const parsed = parseAiJson(rawAnswer, fallback, json.provider ?? "ai-gateway");
-        if (parsed) {
-          aiStats.ok += 1;
-          aiStats.last_word_count = countWords(parsed.bodyBn);
-          return parsed;
+        try {
+          const parsed = parseAiJson(rawAnswer, fallback, json.provider ?? "ai-gateway");
+          if (parsed) {
+            aiStats.ok += 1;
+            aiStats.last_word_count = countWords(parsed.bodyBn);
+            return parsed;
+          }
+          aiStats.last_error = "non_json_answer";
+          aiStats.gateway_error = `non_json_answer(len=${rawAnswer.length})`;
+        } catch {
+          aiStats.last_error = "gateway_bad_json";
+          aiStats.gateway_error = `bad_json(len=${rawAnswer.length})`;
         }
-        aiStats.last_error = "non_json_answer";
       } else {
         const errBody = (await gatewayRes.text().catch(() => "")).slice(0, 180);
         aiStats.last_error = errBody || `http_${gatewayRes.status}`;
+        aiStats.gateway_error = `http_${gatewayRes.status}:${errBody.slice(0, 100)}`;
         if (gatewayRes.status === 503 && errBody.includes("no_healthy_provider")) {
           aiStats.gateway_short_circuited = true;
         }
       }
     } catch (err) {
-      aiStats.last_error = err instanceof Error ? err.message.slice(0, 140) : "gateway_exception";
+      const msg = err instanceof Error ? err.message.slice(0, 140) : "gateway_exception";
+      aiStats.last_error = msg;
+      aiStats.gateway_error = msg;
     }
   }
 
@@ -887,12 +914,16 @@ async function generateBilingualCopyAndKeywords(
           return parsed;
         }
         aiStats.last_error = "groq_direct_empty_body";
+        aiStats.groq_error = "empty_body";
       } catch {
         aiStats.last_error = "groq_direct_bad_json";
+        aiStats.groq_error = "bad_json";
       }
     } else if (groq) {
       aiStats.last_status = groq.status;
-      aiStats.last_error = `groq_direct:${groq.error ?? `http_${groq.status}`}`;
+      const gErr = `${groq.error ?? `http_${groq.status}`}`;
+      aiStats.last_error = `groq_direct:${gErr}`;
+      aiStats.groq_error = gErr.slice(0, 140);
     }
   }
 
@@ -912,12 +943,16 @@ async function generateBilingualCopyAndKeywords(
           return parsed;
         }
         aiStats.last_error = "gemini_direct_empty_body";
+        aiStats.gemini_error = "empty_body";
       } catch {
         aiStats.last_error = "gemini_direct_bad_json";
+        aiStats.gemini_error = "bad_json";
       }
     } else if (direct) {
       aiStats.last_status = direct.status;
-      aiStats.last_error = `gemini_direct:${direct.error ?? `http_${direct.status}`}`;
+      const mErr = `${direct.error ?? `http_${direct.status}`}`;
+      aiStats.last_error = `gemini_direct:${mErr}`;
+      aiStats.gemini_error = mErr.slice(0, 140);
     }
   }
 
@@ -1245,6 +1280,9 @@ Deno.serve(async (req: Request) => {
     last_status: null,
     last_provider: null,
     last_error: null,
+    gateway_error: null,
+    groq_error: null,
+    gemini_error: null,
     last_output_chars: null,
     last_word_count: null,
   };
@@ -1301,10 +1339,10 @@ Deno.serve(async (req: Request) => {
       remainingMs(),
     );
 
-    // Quality Gate 1: Strict 300–500 word count + real paragraph structure
+    // Quality Gate 1: Strict 180–520 Bangla word count (>=900 chars) + real paragraph structure
     const boundedBn = enforceWordBounds(bilingual.bodyBn);
     if (!boundedBn.ok) {
-      recordReject("under_300_words");
+      recordReject("under_180_words");
       continue;
     }
     // Quality Gate 2: Genuine Bangla script (no raw English fallback in Bangla slots)
@@ -1332,7 +1370,8 @@ Deno.serve(async (req: Request) => {
 
     const publishedAtBdt = formatBdtTimestamp(item.publishedAtUtc);
     const slug = makeSlug(bilingual.titleEn || bilingual.titleBn, item.sourceUrl);
-    const excerptBn = boundedBn.paragraphs[0]?.slice(0, 220) ?? boundedBn.text.slice(0, 220);
+    const rawExcerpt = boundedBn.paragraphs[0]?.slice(0, 220) ?? boundedBn.text.slice(0, 220);
+    const excerptBn = stripEchoedHeadline(rawExcerpt, bilingual.titleBn).slice(0, 220);
     const audioMeta = estimateAudioDuration(boundedBn.wordCount);
 
     if (dryRun) {
@@ -1415,7 +1454,7 @@ Deno.serve(async (req: Request) => {
   return jsonResponse({
     ok: true,
     dry_run: dryRun,
-    pipeline: "supabase-edge-ingest-14m-v3.2",
+    pipeline: "supabase-edge-ingest-14m-v3.3",
     ram_profile: "edge-zero-local-search",
     render_dependency: false,
     discovery_mode: discoveryMode,

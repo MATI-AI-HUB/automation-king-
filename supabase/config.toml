@@ -24,3 +24,8 @@ verify_jwt = false
 # NEWSLETTER_WORKER_SECRET; it is not scheduled until provider secrets exist.
 [functions.send-newsletter]
 verify_jwt = true
+
+# 14-minute article ingest verifies service_role, NEWSROOM_INGEST_KEY,
+# INGEST_TOKEN, or CRON_SECRET inside the handler via constantTimeEqual().
+[functions.ingest]
+verify_jwt = false

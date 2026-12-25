@@ -2034,6 +2034,8 @@ export function listPublicArticles(
       .replace(/\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g, ' ')
       .replace(/:?\s*[\d০-৯]{1,2}\s+(?:জানুয়ারি|জানুয়ারি|ফেব্রুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর),?\s*[\d০-৯]{4}(?:,?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2})?/g, ' ')
       .replace(/(?:^|\s)ছবি\s*:\s*[^\n।]{0,50}/g, ' ')
+      .replace(/(?:^|[।\s])(?:বাঁ|ডান|বাম)\s+থেকে\s+[^\n।]{2,80}/g, ' ')
+      .replace(/\s*(?:ফাইল\s+ছবি|সংগৃহীত(?:\s+প্রথম)?)\s*/g, ' ')
       .replace(/\s{2,}/g, ' ')
       .trim();
 
@@ -2122,11 +2124,15 @@ export function listPublicArticles(
       )
         .map(stripCreditLeak)
         .filter(Boolean);
-      const cleanDeckRaw = stripCreditLeak(r.deck_bn);
+      const cleanDeckCandidate = stripCreditLeak(r.deck_bn);
+      const cleanDeckRaw =
+        cleanHeadline && cleanDeckCandidate.startsWith(cleanHeadline)
+          ? cleanDeckCandidate.slice(cleanHeadline.length).replace(/^[\s:：—–\-।,]+/, '').trim()
+          : cleanDeckCandidate;
       const cleanDeck =
         cleanDeckRaw.length >= 25
           ? cleanDeckRaw
-          : (cleanBody[0]?.slice(0, 220) ?? cleanDeckRaw);
+          : (cleanBody[0]?.slice(0, 220) ?? cleanDeckCandidate);
       const audioMeta = deriveAudioDuration(
         Number(r.audio_duration_sec),
         r.audio_duration_label,
@@ -2222,6 +2228,8 @@ export function getPublicArticleBySlug(
       .replace(/\bপ্রকাশ\s*:\s*[\d০-৯]{1,2}\s+[\u0980-\u09FF]+\s+[\d০-৯]{4},?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*আপডেট\s*:?\s*[^\n।]+)?/g, ' ')
       .replace(/:?\s*[\d০-৯]{1,2}\s+(?:জানুয়ারি|জানুয়ারি|ফেব্রুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর),?\s*[\d০-৯]{4}(?:,?\s*[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2})?/g, ' ')
       .replace(/(?:^|\s)ছবি\s*:\s*[^\n।]{0,50}/g, ' ')
+      .replace(/(?:^|[।\s])(?:বাঁ|ডান|বাম)\s+থেকে\s+[^\n।]{2,80}/g, ' ')
+      .replace(/\s*(?:ফাইল\s+ছবি|সংগৃহীত(?:\s+প্রথম)?)\s*/g, ' ')
       .replace(/\s{2,}/g, ' ')
       .trim();
   const createdMs = Number(r.created_at_utc);

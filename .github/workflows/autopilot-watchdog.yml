@@ -18,18 +18,29 @@ jobs:
         env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+          NEWSROOM_INGEST_KEY: ${{ secrets.NEWSROOM_INGEST_KEY }}
         run: |
+          echo "secrets_present: service_role=$([ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && echo true || echo false) cron_secret=$([ -n "$CRON_SECRET" ] && echo true || echo false) ingest_token=$([ -n "$INGEST_TOKEN" ] && echo true || echo false) newsroom_ingest_key=$([ -n "$NEWSROOM_INGEST_KEY" ] && echo true || echo false)"
+          AUTH_ARGS=()
+          [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && AUTH_ARGS+=(-H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}")
+          [ -n "$CRON_SECRET" ] && AUTH_ARGS+=(-H "x-cron-secret: ${CRON_SECRET}")
+          if [ -n "$INGEST_TOKEN" ]; then
+            AUTH_ARGS+=(-H "x-ingest-key: ${INGEST_TOKEN}")
+          elif [ -n "$NEWSROOM_INGEST_KEY" ]; then
+            AUTH_ARGS+=(-H "x-ingest-key: ${NEWSROOM_INGEST_KEY}")
+          fi
           HTTP_CODE=$(curl -sS -o /tmp/ingest.out -w "%{http_code}" --max-time 55 -X POST "https://fqqdpngmftoddffvdukn.supabase.co/functions/v1/ingest" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "x-cron-secret: ${CRON_SECRET}" \
+            "${AUTH_ARGS[@]}" \
             -H "Content-Type: application/json" \
             -d '{"source":"github-actions-14m"}')
           echo "Supabase ingest HTTP $HTTP_CODE"
           cat /tmp/ingest.out
+          echo ""
           test "$HTTP_CODE" -ge 200 -a "$HTTP_CODE" -lt 300
 
       - name: Trigger Render YouTube Video Sync
+        if: always()
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |

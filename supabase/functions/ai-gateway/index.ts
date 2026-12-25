@@ -112,7 +112,12 @@ async function markFailure(row: KeyRow, code: string): Promise<void> {
 }
 async function markSuccess(row: KeyRow): Promise<void> {
   await admin.from("ai_gateway_key_state").update({
-    state: "healthy", failure_count: 0, cooldown_until: null, last_success_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    state: "healthy",
+    failure_count: 0,
+    cooldown_until: null,
+    last_failure_code: null,
+    last_success_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
   }).eq("api_vault_id", row.api_vault_id);
 }
 async function audit(input: Record<string, unknown>): Promise<void> {
@@ -129,34 +134,56 @@ function validateJson(text: string, schema: unknown): void {
     }
   }
 }
-async function callProvider(row: KeyRow, key: string, model: string, messages: ChatMessage[], temperature: number, maxTokens: number, jsonMode: boolean, schema: unknown): Promise<ProviderResult> {
+async function callProvider(row: KeyRow, key: string, model: string, messages: ChatMessage[], temperature: number, maxTokens: number, jsonMode: boolean, schema: unknown, maxRetries = 1): Promise<ProviderResult> {
   let lastError: Error & { status?: number } = Object.assign(new Error("provider_error"), { status: 0 });
-  for (let retryCount = 0; retryCount <= 1; retryCount++) {
+  let effectiveJsonMode = jsonMode;
+  let jsonFallbackUsed = false;
+  for (let retryCount = 0; retryCount <= maxRetries; retryCount++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), row.provider === "meta" ? 20_000 : 12_000);
+    const timer = setTimeout(() => controller.abort(), row.provider === "meta" ? 14_000 : 9_000);
     try {
       let response: Response;
       const base = (row.base_url?.trim() || defaultBaseUrlFor(row.provider)).replace(/\/+$/, "");
       if (row.provider === "gemini") {
         const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
         const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
-        const body = { ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents, generationConfig: { temperature, maxOutputTokens: maxTokens, ...(jsonMode ? { responseMimeType: "application/json" } : {}) } };
-        response = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify(body) });
+        const body = { ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents, generationConfig: { temperature, maxOutputTokens: maxTokens, ...(effectiveJsonMode ? { responseMimeType: "application/json" } : {}) } };
+        response = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": key },
+          signal: controller.signal,
+          body: JSON.stringify(body),
+        });
       } else {
         const headers: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${key}` };
         if (row.provider === "openrouter") {
-          headers["HTTP-Referer"] = "http://localhost:10000";
+          headers["HTTP-Referer"] = "https://banglar-voice-studio.vercel.app";
           headers["X-Title"] = "Banglar Voice AI Gateway";
         }
         const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+        const isGptOss = row.provider === "groq" && model.startsWith("openai/gpt-oss");
         response = await fetch(endpoint, {
           method: "POST", headers, signal: controller.signal,
-          body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens, ...(row.provider === "groq" && model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}), ...(jsonMode ? { response_format: { type: "json_object" } } : {}) }),
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature,
+            max_tokens: maxTokens,
+            ...(isGptOss ? { reasoning_effort: "low" } : {}),
+            ...(effectiveJsonMode ? { response_format: { type: "json_object" } } : {}),
+          }),
         });
       }
       const body = await response.text();
       if (!response.ok) {
         console.error("provider_http_error", row.provider, model, response.status, body.slice(0, 200));
+        // Some models reject strict json_object mode with HTTP 400; retry once immediately without it
+        if (response.status === 400 && effectiveJsonMode && !jsonFallbackUsed) {
+          effectiveJsonMode = false;
+          jsonFallbackUsed = true;
+          retryCount -= 1;
+          continue;
+        }
         throw Object.assign(new Error(classifyStatus(response.status)), { status: response.status });
       }
       let parsed: Record<string, unknown>;
@@ -170,10 +197,10 @@ async function callProvider(row: KeyRow, key: string, model: string, messages: C
     } catch (error) {
       const code = (error as { name?: string })?.name === "AbortError" ? "provider_timeout" : error instanceof Error ? error.message : "provider_error";
       lastError = Object.assign(new Error(code), { status: typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 0 });
-      if (retryCount === 1 || code === "provider_timeout" || !transient(code, lastError.status ?? 0)) throw Object.assign(lastError, { retryCount });
+      if (retryCount >= maxRetries || code === "provider_timeout" || !transient(code, lastError.status ?? 0)) throw Object.assign(lastError, { retryCount });
     } finally { clearTimeout(timer); }
   }
-  throw Object.assign(lastError, { retryCount: 1 });
+  throw Object.assign(lastError, { retryCount: maxRetries });
 }
 
 Deno.serve(async (req: Request) => {
@@ -196,16 +223,18 @@ Deno.serve(async (req: Request) => {
     const metadata = typeof body.metadata === "object" && body.metadata ? (body.metadata as Record<string, unknown>) : {};
     const jsonMode = metadata.json_mode === true;
     const schema = metadata.json_schema;
-    const keys = (await loadKeys()).sort((a, b) => PROVIDER_ORDER.indexOf(a.provider) - PROVIDER_ORDER.indexOf(b.provider) || a.priority - b.priority);
+    // Honor explicit DB priority first, using PROVIDER_ORDER only as tie-breaker
+    const keys = (await loadKeys()).sort((a, b) => a.priority - b.priority || PROVIDER_ORDER.indexOf(a.provider) - PROVIDER_ORDER.indexOf(b.provider));
     if (!keys.length) return json({ ok: false, error: "no_healthy_provider", request_id: id }, 503);
     const inputChars = messages.reduce((sum, m) => sum + m.content.length, 0);
     let finalError = "all_providers_failed", totalRetryCount = 0;
+    const maxRetriesPerKey = keys.length > 1 ? 0 : 1; // Fast failover when multiple healthy providers exist
     for (const row of keys) {
       const key = await decrypt(row.key_encrypted!);
       if (!key) { finalError = "vault_decrypt_failed"; await markFailure(row, finalError); continue; }
       const model = requestedModel || row.model || defaultModelFor(row.provider);
       try {
-        const result = await callProvider(row, key, model, messages, temperature, maxTokens, jsonMode, schema);
+        const result = await callProvider(row, key, model, messages, temperature, maxTokens, jsonMode, schema, maxRetriesPerKey);
         totalRetryCount += result.retryCount;
         await markSuccess(row);
         await audit({ request_id: id, task, provider: row.provider, api_vault_id: row.api_vault_id, account_label: row.account_label, model, status_code: result.status, outcome: "success", latency_ms: Date.now() - started, input_chars: inputChars, output_chars: result.outputChars, retry_count: result.retryCount, final_error_code: null, tenant_id: typeof body.tenant_id === "string" ? body.tenant_id : null, metadata });
