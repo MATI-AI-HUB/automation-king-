@@ -207,7 +207,7 @@ export async function synthesizeBroadcastVoice(params: {
       if (fs.existsSync(tmpMp3Path) && fs.statSync(tmpMp3Path).size > 512) {
         await execFileAsync(
           '/usr/bin/ffmpeg',
-          ['-y', '-threads', '1', '-i', tmpMp3Path, '-af', 'highpass=f=80,equalizer=f=3000:t=q:w=1.5:g=2.5,loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '24000', '-ac', '1', audioOutPath],
+          ['-y', '-threads', '1', '-i', tmpMp3Path, '-af', 'highpass=f=80,equalizer=f=3000:t=q:w=1.5:g=2.5,loudnorm=I=-14:TP=-1.5:LRA=11', '-ar', '24000', '-ac', '1', audioOutPath],
           { timeout: 30_000 },
         );
         const durationSec = await probeAudioDurationSec(audioOutPath);
@@ -357,7 +357,7 @@ export async function renderBroadcastMp4(params: {
     '-map',
     '2:a',
     '-af',
-    'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11',
+    'highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=11',
     '-c:v',
     'libx264',
     '-threads',

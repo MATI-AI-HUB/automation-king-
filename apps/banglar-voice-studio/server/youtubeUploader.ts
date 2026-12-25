@@ -312,7 +312,7 @@ export async function fetchChannelVideosFromYouTube(
                     snippet.thumbnails?.high?.url ??
                     snippet.thumbnails?.medium?.url ??
                     snippet.thumbnails?.default?.url ??
-                    `https://i.ytimg.com/vi/${youtubeVideoId}/hqdefault.jpg`,
+                    `https://i.ytimg.com/vi/${youtubeVideoId}/mqdefault.jpg`,
                   watchUrl: `https://www.youtube.com/watch?v=${youtubeVideoId}`,
                   status: "published",
                 };
@@ -355,7 +355,7 @@ export async function fetchChannelVideosFromYouTube(
           title,
           description,
           publishedAt,
-          thumbnailUrl: `https://i.ytimg.com/vi/${youtubeVideoId}/hqdefault.jpg`,
+          thumbnailUrl: `https://i.ytimg.com/vi/${youtubeVideoId}/mqdefault.jpg`,
           watchUrl: `https://www.youtube.com/watch?v=${youtubeVideoId}`,
           status: "published",
         };
@@ -364,4 +364,84 @@ export async function fetchChannelVideosFromYouTube(
   } catch {
     return [];
   }
+}
+
+export interface YouTubeLiveStreamInfo {
+  isLive: boolean;
+  channelId: string | null;
+  liveVideoId: string | null;
+  title: string | null;
+  embedUrl: string | null;
+  channelUrl: string;
+  checkedAtUtc: string;
+}
+
+const DEFAULT_YOUTUBE_CHANNEL_URL = 'https://www.youtube.com/@banglarvoice-d6d6g';
+
+/**
+ * Checks whether the configured YouTube channel has an active live broadcast.
+ * Uses authenticated YouTube Data API v3 liveBroadcasts when OAuth credentials exist,
+ * and otherwise provides the verified channel-ID live embed URL ONLY when
+ * YOUTUBE_CHANNEL_ID is explicitly configured in environment variables.
+ */
+export async function fetchLiveStreamInfo(
+  tenantId?: string,
+): Promise<YouTubeLiveStreamInfo> {
+  const checkedAtUtc = new Date().toISOString();
+  const channelId = (
+    process.env.YOUTUBE_CHANNEL_ID ||
+    process.env.NEXT_PUBLIC_YOUTUBE_CHANNEL_ID ||
+    ''
+  ).trim() || null;
+  const channelUrl = (process.env.YOUTUBE_CHANNEL_URL || DEFAULT_YOUTUBE_CHANNEL_URL).trim();
+
+  try {
+    const cfg = resolveYouTubeUploadConfig({ tenantId });
+    if (cfg) {
+      const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetch);
+      const liveRes = await fetch(
+        'https://www.googleapis.com/youtube/v3/liveBroadcasts?part=snippet,status&broadcastStatus=active&mine=true&maxResults=1',
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (liveRes.ok) {
+        const liveJson = (await liveRes.json()) as {
+          items?: Array<{
+            id?: string;
+            snippet?: { title?: string; channelId?: string };
+          }>;
+        };
+        const active = liveJson.items?.[0];
+        const liveVideoId = active?.id?.trim() || null;
+        if (liveVideoId && isValidYoutubeVideoId(liveVideoId)) {
+          const resolvedChannelId = active?.snippet?.channelId?.trim() || channelId;
+          return {
+            isLive: true,
+            channelId: resolvedChannelId,
+            liveVideoId,
+            title: active?.snippet?.title?.trim() || 'বাংলার ভয়েস লাইভ সম্প্রচার',
+            embedUrl: `https://www.youtube-nocookie.com/embed/${liveVideoId}?rel=0`,
+            channelUrl,
+            checkedAtUtc,
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: fall through to passive channel live stream reference
+  }
+
+  return {
+    isLive: false,
+    channelId,
+    liveVideoId: null,
+    title: null,
+    embedUrl: channelId
+      ? `https://www.youtube-nocookie.com/embed/live_stream?channel=${encodeURIComponent(channelId)}`
+      : null,
+    channelUrl,
+    checkedAtUtc,
+  };
 }

@@ -118,17 +118,74 @@ function resolveCategoryBn(rawCategory: string, sourceName = '', headline = ''):
   const cleaned = String(rawCategory || '').trim();
   const lower = cleaned.toLowerCase();
   const isGenericNational = !cleaned || lower === 'national' || cleaned === 'জাতীয়';
-  if (isGenericNational && !BANGLADESH_LOCAL_RE.test(headline)) {
-    if (FOREIGN_SOURCE_RE.test(sourceName) || FOREIGN_TOPIC_RE.test(headline)) {
+  if (isGenericNational) {
+    if (/science/i.test(sourceName)) return 'বিজ্ঞান';
+    if (/\btech|technology/i.test(sourceName)) return 'প্রযুক্তি';
+    if (/health/i.test(sourceName)) return 'স্বাস্থ্য';
+    if (/sport/i.test(sourceName)) return 'খেলাধুলা';
+    if (/business|econom/i.test(sourceName)) return 'বাণিজ্য';
+    if (/climate|environment/i.test(sourceName)) return 'জলবায়ু';
+    if (!BANGLADESH_LOCAL_RE.test(headline) && (FOREIGN_SOURCE_RE.test(sourceName) || FOREIGN_TOPIC_RE.test(headline))) {
       return 'আন্তর্জাতিক';
     }
   }
-  if (/science/i.test(sourceName) && isGenericNational) return 'বিজ্ঞান';
-  if (/tech/i.test(sourceName) && isGenericNational) return 'প্রযুক্তি';
-  if (/health/i.test(sourceName) && isGenericNational) return 'স্বাস্থ্য';
   if (!cleaned) return 'বাংলাদেশ';
   if (BENGALI_CHAR_RE.test(cleaned)) return cleaned;
   return CATEGORY_LABEL_BN[lower] ?? 'আন্তর্জাতিক';
+}
+
+const BN_TO_ASCII_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function toAsciiDigits(raw: string): string {
+  return String(raw || '').replace(/[০-৯]/g, (d) => BN_TO_ASCII_MAP[d] ?? d);
+}
+
+function toBnDigits(raw: string | number): string {
+  const map = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+  return String(raw).replace(/\d/g, (d) => map[Number(d)] ?? d);
+}
+
+function formatReadMinutes(rawReadMinutes: string, lang: 'bn' | 'en'): string {
+  const digits = toAsciiDigits(rawReadMinutes).match(/\d+/);
+  const mins = digits ? Math.max(1, Number(digits[0])) : 2;
+  if (lang === 'en') return `${mins} min read`;
+  return `${toBnDigits(mins)} মিনিট পড়া`;
+}
+
+function formatDurationLabel(rawLabel: string, lang: 'bn' | 'en'): string {
+  const cleaned = String(rawLabel || '').trim() || '01:00';
+  return lang === 'en' ? toAsciiDigits(cleaned) : toBnDigits(toAsciiDigits(cleaned));
+}
+
+function formatFreshnessAge(article: NewsArticle | undefined, lang: 'bn' | 'en'): { label: string; isStale: boolean } | null {
+  if (!article?.publishedAt) return null;
+  const ms = Date.parse(article.publishedAt);
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const diffMin = Math.floor((Date.now() - ms) / 60000);
+  if (diffMin < 0) return null;
+  const isStale = diffMin >= 120;
+  if (diffMin < 60) {
+    return {
+      isStale: false,
+      label: lang === 'en' ? `Updated ${Math.max(1, diffMin)}m ago` : `আপডেট ${toBnDigits(Math.max(1, diffMin))} মিনিট আগে`,
+    };
+  }
+  const hrs = Math.floor(diffMin / 60);
+  return {
+    isStale,
+    label: lang === 'en' ? `Latest report ${hrs}h ago` : `সর্বশেষ প্রতিবেদন ${toBnDigits(hrs)} ঘণ্টা আগে`,
+  };
 }
 
 function displayCategory(categoryBn: string, lang: 'bn' | 'en'): string {
@@ -200,50 +257,6 @@ function isBrokenImageUrl(url: string): boolean {
   return false;
 }
 
-function EditorialFallbackCard({
-  category,
-  headline,
-  sourceName,
-  compact = false,
-}: {
-  category: string;
-  headline: string;
-  sourceName: string;
-  compact?: boolean;
-}) {
-  if (compact) {
-    return (
-      <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-[#0A1628] via-[#10203A] to-[#08111F] p-2">
-        <span className="h-0.5 w-6 bg-[#D4AF37]" aria-hidden="true" />
-        <span className="font-bangla text-[11px] font-semibold leading-tight text-slate-100">
-          {category}
-        </span>
-      </div>
-    );
-  }
-  return (
-    <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-[#0A1628] via-[#10203A] to-[#08111F] p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-2 border-b border-white/15 pb-2">
-        <span className="font-bangla text-[11px] font-bold tracking-wide text-[#D4AF37]">
-          {category}
-        </span>
-        <span className="font-bangla text-[10px] font-medium text-slate-300">
-          বাংলার ভয়েস ডেস্ক
-        </span>
-      </div>
-      <p className="font-editorial line-clamp-3 text-sm font-bold leading-snug text-white sm:text-base">
-        {headline}
-      </p>
-      <div className="flex items-center justify-between border-t border-white/10 pt-2">
-        <span className="font-bangla truncate text-[10px] text-slate-300">
-          সূত্র: {sourceName || 'বাংলার ভয়েস'}
-        </span>
-        <span className="h-0.5 w-8 shrink-0 bg-[#D4AF37]" aria-hidden="true" />
-      </div>
-    </div>
-  );
-}
-
 function packageToPortalArticle(pkg: BroadcastPackageRecord): NewsArticle {
   const bodyParas = pkg.contract.editorial_article.rewritten_body_bn
     .split(/\n+/)
@@ -311,6 +324,21 @@ export function PortalView({
   const [readingArticle, setReadingArticle] = useState<NewsArticle | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [translatedMap, setTranslatedMap] = useState<
+    Record<string, { headline: string; deck: string; bodyParagraphs: string[]; provider: string }>
+  >({});
+  const [translationState, setTranslationState] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [showOriginalBn, setShowOriginalBn] = useState(false);
+
+  const apiBase = (
+    typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL
+      ? String((import.meta as any).env.VITE_API_BASE_URL)
+      : 'https://banglar-voice-api.onrender.com'
+  ).replace(/\/+$/, '');
+
+  useEffect(() => {
+    setShowOriginalBn(false);
+  }, [activeArticleSlug, readingArticle?.id, lang]);
 
   useEffect(() => {
     if (!readingArticle) return;
@@ -366,6 +394,47 @@ export function PortalView({
       ) ?? null
     );
   }, [activeArticleSlug, combinedArticles]);
+
+  const activeArticleForTranslation = permalinkArticle ?? readingArticle;
+
+  useEffect(() => {
+    if (lang !== 'en' || showOriginalBn || !activeArticleForTranslation) {
+      setTranslationState('idle');
+      return;
+    }
+    const slug = activeArticleForTranslation.slug;
+    if (!slug || translatedMap[slug]) {
+      setTranslationState('idle');
+      return;
+    }
+    let alive = true;
+    setTranslationState('loading');
+    fetch(`${apiBase}/api/public/articles/${encodeURIComponent(slug)}/translate?lang=en`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!alive) return;
+        if (data?.ok && data.headline) {
+          setTranslatedMap((prev) => ({
+            ...prev,
+            [slug]: {
+              headline: data.headline,
+              deck: data.deck || '',
+              bodyParagraphs: Array.isArray(data.bodyParagraphs) ? data.bodyParagraphs : [],
+              provider: String(data.provider || 'ai'),
+            },
+          }));
+          setTranslationState('idle');
+        } else {
+          setTranslationState('error');
+        }
+      })
+      .catch(() => {
+        if (alive) setTranslationState('error');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [lang, showOriginalBn, activeArticleForTranslation, apiBase, translatedMap]);
 
   const openArticle = (article: NewsArticle) => {
     if (onNavigateArticle) {
@@ -444,6 +513,13 @@ export function PortalView({
     const relatedStories = combinedArticles
       .filter((a) => a.id !== permalinkArticle.id)
       .slice(0, 3);
+    const translated = lang === 'en' && !showOriginalBn ? translatedMap[permalinkArticle.slug] : undefined;
+    const shownHeadline = translated?.headline || permalinkArticle.headline;
+    const shownDeck = translated?.deck || permalinkArticle.deck;
+    const shownParagraphs =
+      translated?.bodyParagraphs && translated.bodyParagraphs.length > 0
+        ? translated.bodyParagraphs
+        : permalinkArticle.bodyParagraphs;
 
     return (
       <div data-surface="reader" className="space-y-8">
@@ -473,15 +549,38 @@ export function PortalView({
               <span aria-hidden="true">·</span>
               <span>{formatPublishTimestamp(permalinkArticle, lang)}</span>
               <span aria-hidden="true">·</span>
-              <span>{permalinkArticle.readMinutes}</span>
+              <span>{formatReadMinutes(permalinkArticle.readMinutes, lang)}</span>
             </div>
 
+            {lang === 'en' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--nyt-editorial-blue)] bg-[var(--nyt-well)] px-3 py-2 text-xs text-[var(--nyt-ink-secondary)]">
+                <span>
+                  {translationState === 'loading'
+                    ? 'Translating full report to English...'
+                    : translated
+                      ? 'English edition · Translated from Bengali original'
+                      : showOriginalBn
+                        ? 'Showing original Bengali edition'
+                        : 'English translation unavailable right now · Showing original Bengali'}
+                </span>
+                {(translated || showOriginalBn) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOriginalBn((v) => !v)}
+                    className="font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
+                  >
+                    {showOriginalBn ? 'Show English' : 'View original বাংলা'}
+                  </button>
+                )}
+              </div>
+            )}
+
             <h1 className="font-editorial text-3xl font-bold leading-[1.25] text-[var(--nyt-ink-primary)] sm:text-4xl">
-              {permalinkArticle.headline}
+              {shownHeadline}
             </h1>
 
             <p className="font-bangla editorial-prose text-base text-[var(--nyt-ink-primary)] sm:text-lg">
-              {permalinkArticle.deck}
+              {shownDeck}
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -493,8 +592,8 @@ export function PortalView({
                 <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
                   {lang === 'en'
-                    ? `Listen Audio (${permalinkArticle.audioDurationLabel})`
-                    : `অডিও বুলেটিন শুনুন (${permalinkArticle.audioDurationLabel})`}
+                    ? `Listen Audio (${formatDurationLabel(permalinkArticle.audioDurationLabel, lang)})`
+                    : `অডিও বুলেটিন শুনুন (${formatDurationLabel(permalinkArticle.audioDurationLabel, lang)})`}
                 </span>
               </button>
 
@@ -555,8 +654,8 @@ export function PortalView({
           )}
 
           <div className="font-bangla editorial-prose space-y-5 text-base leading-relaxed text-[var(--nyt-ink-primary)] sm:text-[17px]">
-            {permalinkArticle.bodyParagraphs.length > 0 ? (
-              permalinkArticle.bodyParagraphs.map((para, idx) => (
+            {shownParagraphs.length > 0 ? (
+              shownParagraphs.map((para, idx) => (
                 <p key={idx}>{para}</p>
               ))
             ) : (
@@ -595,7 +694,7 @@ export function PortalView({
               {relatedStories.map((rel) => (
                 <article
                   key={rel.id}
-                  className="border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-4"
+                  className="border-t-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-surface)] p-4"
                 >
                   <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
                     <span className="font-semibold text-[var(--nyt-editorial-blue-ink)]">
@@ -653,11 +752,22 @@ export function PortalView({
         </div>
 
         {publicMode ? (
-          <span className="font-bangla text-xs font-medium text-[var(--nyt-ink-secondary)]">
-            {lang === 'en'
-              ? `${combinedArticles.length} Verified Reports`
-              : `${new Intl.NumberFormat('bn-BD').format(combinedArticles.length)}টি যাচাইকৃত প্রতিবেদন`}
-          </span>
+          <div className="font-bangla flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--nyt-ink-secondary)]">
+            {(() => {
+              const freshness = formatFreshnessAge(combinedArticles[0], lang);
+              return freshness ? (
+                <span className={freshness.isStale ? 'font-semibold text-[#B45309] dark:text-[#FBBF24]' : ''}>
+                  {freshness.label}
+                </span>
+              ) : null;
+            })()}
+            <span aria-hidden="true">·</span>
+            <span>
+              {lang === 'en'
+                ? `${combinedArticles.length} Verified Reports`
+                : `${new Intl.NumberFormat('bn-BD').format(combinedArticles.length)}টি যাচাইকৃত প্রতিবেদন`}
+            </span>
+          </div>
         ) : (
           <div
             role="group"
@@ -737,11 +847,11 @@ export function PortalView({
           </button>
         </div>
 
-        {/* Asymmetric Editorial Lead Grid (1px column divider + 2px top rules) */}
+        {/* Asymmetric Editorial Lead Grid (NYT / BBC Bangla / Prothom Alo typographic rhythm) */}
         <section
-          aria-label="প্রধান সংবাদ"
+          aria-label={lang === 'en' ? 'Lead Story' : 'প্রধান সংবাদ'}
           className={
-            isMobilePreview
+            isMobilePreview && !publicMode
               ? 'space-y-6'
               : 'grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start'
           }
@@ -749,14 +859,14 @@ export function PortalView({
           {/* Dominant Lead Story (Cols 1-7 on Desktop) */}
           <article
             className={
-              isMobilePreview
+              isMobilePreview && !publicMode
                 ? 'space-y-4 border-b border-[var(--nyt-border)] pb-6'
-                : 'border-t-2 border-[var(--nyt-border-strong)] pt-4 lg:col-span-7 lg:border-r lg:border-r-[var(--nyt-border)] lg:pr-8'
+                : 'border-t-[3px] border-[var(--nyt-border-strong)] pt-5 lg:col-span-7 lg:border-r lg:border-r-[var(--nyt-border)] lg:pr-8'
             }
           >
-            <figure className="w-full">
-              <div className="relative aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-                {leadArticle.imageUrl && !failedImages[leadArticle.id] ? (
+            {leadArticle.imageUrl && !failedImages[leadArticle.id] && (
+              <figure className="mb-5 w-full">
+                <div className="relative aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
                   <img
                     src={leadArticle.imageUrl}
                     alt={leadArticle.imageAlt}
@@ -766,36 +876,30 @@ export function PortalView({
                     onError={() => markImageFailed(leadArticle.id)}
                     className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 hover:scale-[1.02]"
                   />
-                ) : (
-                  <EditorialFallbackCard
-                    category={leadArticle.category}
-                    headline={leadArticle.headline}
-                    sourceName={leadArticle.sourceName}
-                  />
-                )}
-              </div>
-              <figcaption className="mt-2 space-y-1">
-                <p className="font-bangla text-xs leading-snug text-[var(--nyt-ink-secondary)]">
-                  {leadArticle.captionBn}
-                </p>
-                <span className="font-bangla nyt-credit-line block">
-                  {leadArticle.photoCredit}
-                </span>
-              </figcaption>
-            </figure>
+                </div>
+                <figcaption className="mt-2 space-y-1">
+                  <p className="font-bangla text-xs leading-snug text-[var(--nyt-ink-secondary)]">
+                    {leadArticle.captionBn}
+                  </p>
+                  <span className="font-bangla nyt-credit-line block">
+                    {leadArticle.photoCredit}
+                  </span>
+                </figcaption>
+              </figure>
+            )}
 
-            <div className="mt-4 space-y-4">
+            <div className="space-y-4">
               <div className="font-bangla flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--nyt-ink-secondary)]">
-                <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
+                <span className="font-bold tracking-wide text-[var(--nyt-signal-red-ink)] uppercase">
                   {displayCategory(leadArticle.category, lang)}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{formatPublishTimestamp(leadArticle, lang)}</span>
                 <span aria-hidden="true">·</span>
-                <span>{leadArticle.readMinutes}</span>
+                <span>{formatReadMinutes(leadArticle.readMinutes, lang)}</span>
               </div>
 
-              <h1 className="font-editorial text-2xl font-bold leading-[1.28] text-[var(--nyt-ink-primary)] sm:text-3xl">
+              <h1 className="font-editorial text-3xl font-bold leading-[1.22] text-[var(--nyt-ink-primary)] sm:text-4xl">
                 <button
                   type="button"
                   onClick={() => openArticle(leadArticle)}
@@ -805,11 +909,23 @@ export function PortalView({
                 </button>
               </h1>
 
-              <p className="font-bangla editorial-prose text-[15px] text-[var(--nyt-ink-primary)]">
+              <p className="font-bangla editorial-prose text-base leading-relaxed text-[var(--nyt-ink-primary)] sm:text-[17px]">
                 {leadArticle.deck}
               </p>
 
-              <div className="flex flex-wrap items-center gap-4 border-t border-[var(--nyt-border)] pt-4">
+              <p className="font-bangla text-xs font-medium text-[var(--nyt-ink-secondary)]">
+                {lang === 'en' ? 'Verified Desk Source:' : 'যাচাইকৃত সূত্র:'} {leadArticle.sourceName}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 border-t border-[var(--nyt-border)] pt-4">
+                <button
+                  type="button"
+                  onClick={() => openArticle(leadArticle)}
+                  className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm bg-[var(--nyt-ink-primary)] px-4 py-2 text-xs font-semibold text-[var(--nyt-canvas)] whitespace-nowrap shrink-0 transition-opacity hover:opacity-90"
+                >
+                  <span>{lang === 'en' ? 'Read Full Report' : 'পূর্ণাঙ্গ প্রতিবেদন পড়ুন'}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => onPlayArticle(leadArticle)}
@@ -818,8 +934,12 @@ export function PortalView({
                   <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>
                     {activeAudioId === leadArticle.id && isAudioPlaying
-                      ? 'বুলেটিন চলছে'
-                      : `অডিও বুলেটিন শুনুন (${leadArticle.audioDurationLabel})`}
+                      ? lang === 'en'
+                        ? 'Playing Bulletin'
+                        : 'বুলেটিন চলছে'
+                      : lang === 'en'
+                        ? `Listen Audio (${formatDurationLabel(leadArticle.audioDurationLabel, lang)})`
+                        : `অডিও বুলেটিন শুনুন (${formatDurationLabel(leadArticle.audioDurationLabel, lang)})`}
                   </span>
                 </button>
 
@@ -837,13 +957,13 @@ export function PortalView({
             </div>
           </article>
 
-          {/* Top Briefing Rail (Cols 8-12 on Desktop) */}
+          {/* Top Briefing Rail (Cols 8-12 on Desktop — Numbered editorial index when no photo) */}
           <aside
-            aria-label="শীর্ষ সংবাদ ব্রিফিং"
+            aria-label={lang === 'en' ? 'Top News Briefing' : 'শীর্ষ সংবাদ ব্রিফিং'}
             className={
-              isMobilePreview
+              isMobilePreview && !publicMode
                 ? 'space-y-4'
-                : 'border-t-2 border-[var(--nyt-border-strong)] pt-4 lg:col-span-5'
+                : 'border-t-[3px] border-[var(--nyt-border-strong)] pt-4 lg:col-span-5'
             }
           >
             <div className="flex items-baseline justify-between border-b border-[var(--nyt-border)] pb-2">
@@ -856,87 +976,101 @@ export function PortalView({
             </div>
 
             <div>
-              {briefingRail.map((item) => (
-                <article
-                  key={item.id}
-                  className="nyt-rule-dotted group flex items-start gap-4 py-4 last:border-b-0"
-                >
-                  <figure className="w-24 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openArticle(item)}
-                      aria-label={item.headline}
-                      className="block aspect-[3/2] w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] text-left"
-                    >
-                      {item.imageUrl && !failedImages[item.id] ? (
-                        <img
-                          src={item.imageUrl}
-                          alt={item.imageAlt}
-                          width={1200}
-                          height={800}
-                          referrerPolicy="no-referrer"
-                          onError={() => markImageFailed(item.id)}
-                          className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
-                      ) : (
-                        <EditorialFallbackCard
-                          category={item.category}
-                          headline={item.headline}
-                          sourceName={item.sourceName}
-                          compact
-                        />
-                      )}
-                    </button>
-                  </figure>
-
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
-                      <span className="font-semibold text-[var(--nyt-editorial-blue-ink)]">
-                        {displayCategory(item.category, lang)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatPublishTimestamp(item, lang)}</span>
-                    </div>
-
-                    <h3 className="font-editorial text-[15px] font-semibold leading-snug text-[var(--nyt-ink-primary)]">
-                      <button
-                        type="button"
-                        onClick={() => openArticle(item)}
-                        className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
-                      >
-                        {item.headline}
-                      </button>
-                    </h3>
-
-                    <div className="flex flex-wrap items-center gap-4">
-                      <button
-                        type="button"
-                        onClick={() => onPlayArticle(item)}
-                        className="font-bangla inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-[var(--nyt-ink-secondary)] transition-colors hover:text-[var(--nyt-editorial-blue-ink)]"
-                      >
-                        <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>শুনুন ({item.audioDurationLabel})</span>
-                      </button>
-                      {!publicMode && (
+              {briefingRail.map((item, idx) => {
+                const hasRealPhoto = Boolean(item.imageUrl && !failedImages[item.id]);
+                const numLabel =
+                  lang === 'en'
+                    ? String(idx + 1).padStart(2, '0')
+                    : toBnDigits(String(idx + 1).padStart(2, '0'));
+                return (
+                  <article
+                    key={item.id}
+                    className="nyt-rule-dotted group flex items-start gap-4 py-4 last:border-b-0"
+                  >
+                    {hasRealPhoto ? (
+                      <figure className="w-24 shrink-0">
                         <button
                           type="button"
-                          onClick={() => onOpenInStudio(item)}
-                          className="font-bangla inline-flex min-h-[36px] items-center text-xs font-medium text-[var(--nyt-ink-secondary)] transition-colors hover:text-[var(--nyt-ink-primary)]"
+                          onClick={() => openArticle(item)}
+                          aria-label={item.headline}
+                          className="block aspect-[3/2] w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] text-left"
                         >
-                          কার্ড দেখুন
+                          <img
+                            src={item.imageUrl}
+                            alt={item.imageAlt}
+                            width={1200}
+                            height={800}
+                            referrerPolicy="no-referrer"
+                            onError={() => markImageFailed(item.id)}
+                            className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
                         </button>
-                      )}
+                      </figure>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="font-editorial w-8 shrink-0 pt-0.5 text-2xl font-bold leading-none tabular-nums text-[var(--nyt-border-strong)] opacity-45"
+                      >
+                        {numLabel}
+                      </span>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
+                        <span className="font-semibold text-[var(--nyt-editorial-blue-ink)]">
+                          {displayCategory(item.category, lang)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatPublishTimestamp(item, lang)}</span>
+                      </div>
+
+                      <h3 className="font-editorial text-[16px] font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                        <button
+                          type="button"
+                          onClick={() => openArticle(item)}
+                          className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
+                        >
+                          {item.headline}
+                        </button>
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-4">
+                        <span className="font-bangla text-[11px] text-[var(--nyt-ink-secondary)]">
+                          {item.sourceName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onPlayArticle(item)}
+                          className="font-bangla inline-flex min-h-[32px] items-center gap-1.5 text-xs font-medium text-[var(--nyt-ink-secondary)] transition-colors hover:text-[var(--nyt-editorial-blue-ink)]"
+                        >
+                          <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {lang === 'en'
+                              ? `Listen (${formatDurationLabel(item.audioDurationLabel, lang)})`
+                              : `শুনুন (${formatDurationLabel(item.audioDurationLabel, lang)})`}
+                          </span>
+                        </button>
+                        {!publicMode && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenInStudio(item)}
+                            className="font-bangla inline-flex min-h-[32px] items-center text-xs font-medium text-[var(--nyt-ink-secondary)] transition-colors hover:text-[var(--nyt-ink-primary)]"
+                          >
+                            কার্ড দেখুন
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           </aside>
         </section>
 
-        {/* Category Segmented Filter & Archive Grid (48px section rhythm) */}
+        {/* Category Segmented Filter & Archive Grid (NYT/BBC clean typographic cards) */}
         <section
-          aria-label="বিভাগ অনুযায়ী সংবাদ"
+          aria-label={lang === 'en' ? 'News by section' : 'বিভাগ অনুযায়ী সংবাদ'}
           className="mt-12 space-y-6 border-t-2 border-[var(--nyt-border-strong)] pt-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--nyt-border)] pb-4">
@@ -970,222 +1104,271 @@ export function PortalView({
                 : 'grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3'
             }
           >
-            {filteredArchive.map((article) => (
-              <article
-                key={article.id}
-                className="group flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)]"
-              >
-                <div>
-                  <figure className="w-full">
+            {filteredArchive.map((article) => {
+              const hasRealPhoto = Boolean(article.imageUrl && !failedImages[article.id]);
+              return (
+                <article
+                  key={article.id}
+                  className={`group flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)] ${
+                    hasRealPhoto ? '' : 'border-t-2 border-t-[var(--nyt-border-strong)]'
+                  }`}
+                >
+                  <div>
+                    {hasRealPhoto && (
+                      <figure className="w-full">
+                        <button
+                          type="button"
+                          onClick={() => openArticle(article)}
+                          aria-label={article.headline}
+                          className="relative block aspect-[3/2] w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)] text-left"
+                        >
+                          <img
+                            src={article.imageUrl}
+                            alt={article.imageAlt}
+                            width={1200}
+                            height={800}
+                            referrerPolicy="no-referrer"
+                            onError={() => markImageFailed(article.id)}
+                            className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                          />
+                        </button>
+                        <figcaption className="mt-2 px-4">
+                          <span className="font-bangla nyt-credit-line block">
+                            {article.photoCredit}
+                          </span>
+                        </figcaption>
+                      </figure>
+                    )}
+
+                    <div className="space-y-2.5 p-5">
+                      <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
+                        <span className="font-bold text-[var(--nyt-editorial-blue-ink)]">
+                          {displayCategory(article.category, lang)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatPublishTimestamp(article, lang)}</span>
+                      </div>
+
+                      <h3 className="font-editorial text-lg font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                        <button
+                          type="button"
+                          onClick={() => openArticle(article)}
+                          className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
+                        >
+                          {article.headline}
+                        </button>
+                      </h3>
+
+                      <p className="font-bangla editorial-prose line-clamp-3 text-sm leading-relaxed text-[var(--nyt-ink-secondary)]">
+                        {article.deck}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-[var(--nyt-border)] px-5 py-2.5 text-xs text-[var(--nyt-ink-secondary)]">
+                    <span className="truncate font-medium text-[var(--nyt-ink-secondary)]">
+                      {lang === 'en' ? 'Source:' : 'সূত্র:'} {article.sourceName}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => openArticle(article)}
-                      aria-label={article.headline}
-                      className="relative block aspect-[3/2] w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)] text-left"
+                      onClick={() => onPlayArticle(article)}
+                      className="font-bangla inline-flex min-h-[32px] items-center gap-1.5 font-semibold text-[var(--nyt-editorial-blue-ink)] whitespace-nowrap shrink-0 hover:underline"
                     >
-                      {article.imageUrl && !failedImages[article.id] ? (
-                        <img
-                          src={article.imageUrl}
-                          alt={article.imageAlt}
-                          width={1200}
-                          height={800}
-                          referrerPolicy="no-referrer"
-                          onError={() => markImageFailed(article.id)}
-                          className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                        />
-                      ) : (
-                        <EditorialFallbackCard
-                          category={article.category}
-                          headline={article.headline}
-                          sourceName={article.sourceName}
-                        />
-                      )}
+                      <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{formatDurationLabel(article.audioDurationLabel, lang)}</span>
                     </button>
-                    <figcaption className="mt-2 px-4">
-                      <span className="font-bangla nyt-credit-line block">
-                        {article.photoCredit}
-                      </span>
-                    </figcaption>
-                  </figure>
-
-                  <div className="space-y-2 p-4">
-                    <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
-                      <span className="font-semibold text-[var(--nyt-editorial-blue-ink)]">
-                        {displayCategory(article.category, lang)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatPublishTimestamp(article, lang)}</span>
-                    </div>
-
-                    <h3 className="font-editorial text-lg font-bold leading-snug text-[var(--nyt-ink-primary)]">
-                      <button
-                        type="button"
-                        onClick={() => openArticle(article)}
-                        className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
-                      >
-                        {article.headline}
-                      </button>
-                    </h3>
-
-                    <p className="font-bangla editorial-prose text-sm text-[var(--nyt-ink-primary)]">
-                      {article.deck}
-                    </p>
                   </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-[var(--nyt-border)] px-4 py-2 text-xs text-[var(--nyt-ink-secondary)]">
-                  <span className="truncate font-medium text-[var(--nyt-ink-secondary)]">
-                    {lang === 'en' ? 'Source:' : 'সূত্র:'} {article.sourceName}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onPlayArticle(article)}
-                    className="font-bangla inline-flex min-h-[36px] items-center gap-1.5 font-semibold text-[var(--nyt-editorial-blue-ink)] whitespace-nowrap shrink-0 hover:underline"
-                  >
-                    <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{article.audioDurationLabel}</span>
-                  </button>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         </section>
       </div>
 
       {/* Article Reader Modal (Zero shadow, 2px structural rule, 65ch AAA prose) */}
-      {readingArticle && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={readingArticle.headline}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          onClick={() => setReadingArticle(null)}
-        >
+      {readingArticle && (() => {
+        const modalTranslated =
+          lang === 'en' && !showOriginalBn ? translatedMap[readingArticle.slug] : undefined;
+        const modalHeadline = modalTranslated?.headline || readingArticle.headline;
+        const modalDeck = modalTranslated?.deck || readingArticle.deck;
+        const modalParagraphs =
+          modalTranslated?.bodyParagraphs && modalTranslated.bodyParagraphs.length > 0
+            ? modalTranslated.bodyParagraphs
+            : readingArticle.bodyParagraphs;
+
+        return (
           <div
-            className="max-h-[88vh] w-full max-w-2xl overflow-y-auto border-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-canvas)] p-6 sm:p-8"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={modalHeadline}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+            onClick={() => setReadingArticle(null)}
           >
-            <div className="flex items-start justify-between gap-4 border-b border-[var(--nyt-border)] pb-4">
-              <div className="font-bangla flex flex-wrap items-center gap-2 text-xs text-[var(--nyt-ink-secondary)]">
-                <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
-                  {displayCategory(readingArticle.category, lang)}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>{formatPublishTimestamp(readingArticle, lang)}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReadingArticle(null)}
-                aria-label={lang === 'en' ? 'Close' : 'বন্ধ করুন'}
-                className="inline-flex h-10 w-10 items-center justify-center border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <h2 className="font-editorial mt-6 text-2xl font-bold leading-snug text-[var(--nyt-ink-primary)]">
-              {readingArticle.headline}
-            </h2>
-
-            <p className="font-bangla editorial-prose mt-4 text-base text-[var(--nyt-ink-primary)]">
-              {readingArticle.deck}
-            </p>
-
-            {readingArticle.imageUrl && !failedImages[readingArticle.id] ? (
-              <figure className="mt-6 w-full">
-                <div className="aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-                  <img
-                    src={readingArticle.imageUrl}
-                    alt={readingArticle.imageAlt}
-                    width={readingArticle.imageWidth}
-                    height={readingArticle.imageHeight}
-                    referrerPolicy="no-referrer"
-                    onError={() => markImageFailed(readingArticle.id)}
-                    className="nyt-photojournalism h-full w-full object-cover"
-                  />
+            <div
+              className="max-h-[88vh] w-full max-w-2xl overflow-y-auto border-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-canvas)] p-6 sm:p-8"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-[var(--nyt-border)] pb-4">
+                <div className="font-bangla flex flex-wrap items-center gap-2 text-xs text-[var(--nyt-ink-secondary)]">
+                  <span className="font-semibold text-[var(--nyt-signal-red-ink)]">
+                    {displayCategory(readingArticle.category, lang)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatPublishTimestamp(readingArticle, lang)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatReadMinutes(readingArticle.readMinutes, lang)}</span>
                 </div>
-                <figcaption className="mt-2 space-y-1">
-                  <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
-                    {readingArticle.captionBn}
-                  </p>
-                  <span className="font-bangla nyt-credit-line block">
-                    {readingArticle.photoCredit}
-                  </span>
-                </figcaption>
-              </figure>
-            ) : (
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-l-2 border-[#D4AF37] bg-[var(--nyt-well)] px-4 py-2.5 text-xs text-[var(--nyt-ink-secondary)]">
-                <span className="font-bangla font-semibold text-[var(--nyt-ink-primary)]">
-                  {lang === 'en' ? 'Banglar Voice Desk' : 'বাংলার ভয়েস ডেস্ক'}
-                </span>
-                <span className="font-bangla">
-                  {lang === 'en' ? 'Source:' : 'সূত্র:'} {readingArticle.sourceName}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setReadingArticle(null)}
+                  aria-label={lang === 'en' ? 'Close' : 'বন্ধ করুন'}
+                  className="inline-flex h-10 w-10 items-center justify-center border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
               </div>
-            )}
 
-            <div className="font-bangla editorial-prose mt-6 space-y-4 text-[16px] text-[var(--nyt-ink-primary)]">
-              {readingArticle.bodyParagraphs.length > 0 ? (
-                readingArticle.bodyParagraphs.map((para, index) => (
-                  <p key={index}>{para}</p>
-                ))
-              ) : (
-                <p className="text-sm text-[var(--nyt-ink-secondary)]">
-                  এই প্রতিবেদনের পূর্ণাঙ্গ বিবরণ এখনো প্রক্রিয়াধীন রয়েছে। মূল উৎস লিংকে গিয়ে বিস্তারিত পড়তে পারেন।
-                </p>
-              )}
-            </div>
-
-            <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--nyt-border)] pt-4 text-xs">
-              <a
-                href={readingArticle.sourceUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-[40px] items-center gap-1.5 font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
-              >
-                <span>যাচাইকৃত সূত্র: {readingArticle.sourceName}</span>
-                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleCopyPermalink(readingArticle)}
-                  className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-surface)] px-3 py-2 font-semibold text-[var(--nyt-ink-primary)] hover:border-[var(--nyt-border-strong)]"
-                >
-                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {lang === 'en' && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--nyt-editorial-blue)] bg-[var(--nyt-well)] px-3 py-2 text-xs text-[var(--nyt-ink-secondary)]">
                   <span>
-                    {copiedSlug === readingArticle.slug ? 'লিংক কপি হয়েছে' : 'শেয়ার লিংক'}
+                    {translationState === 'loading'
+                      ? 'Translating full report to English...'
+                      : modalTranslated
+                        ? 'English edition · Translated from Bengali original'
+                        : showOriginalBn
+                          ? 'Showing original Bengali edition'
+                          : 'English translation unavailable right now · Showing original Bengali'}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPlayArticle(readingArticle);
-                    setReadingArticle(null);
-                  }}
-                  className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm bg-[var(--nyt-editorial-blue)] px-4 py-2 font-semibold text-[var(--nyt-accent-ink)] hover:opacity-90"
+                  {(modalTranslated || showOriginalBn) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOriginalBn((v) => !v)}
+                      className="font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
+                    >
+                      {showOriginalBn ? 'Show English' : 'View original বাংলা'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <h2 className="font-editorial mt-6 text-2xl font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                {modalHeadline}
+              </h2>
+
+              <p className="font-bangla editorial-prose mt-4 text-base text-[var(--nyt-ink-primary)]">
+                {modalDeck}
+              </p>
+
+              {readingArticle.imageUrl && !failedImages[readingArticle.id] ? (
+                <figure className="mt-6 w-full">
+                  <div className="aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
+                    <img
+                      src={readingArticle.imageUrl}
+                      alt={readingArticle.imageAlt}
+                      width={readingArticle.imageWidth}
+                      height={readingArticle.imageHeight}
+                      referrerPolicy="no-referrer"
+                      onError={() => markImageFailed(readingArticle.id)}
+                      className="nyt-photojournalism h-full w-full object-cover"
+                    />
+                  </div>
+                  <figcaption className="mt-2 space-y-1">
+                    <p className="font-bangla text-xs text-[var(--nyt-ink-secondary)]">
+                      {readingArticle.captionBn}
+                    </p>
+                    <span className="font-bangla nyt-credit-line block">
+                      {readingArticle.photoCredit}
+                    </span>
+                  </figcaption>
+                </figure>
+              ) : (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-l-2 border-[#D4AF37] bg-[var(--nyt-well)] px-4 py-2.5 text-xs text-[var(--nyt-ink-secondary)]">
+                  <span className="font-bangla font-semibold text-[var(--nyt-ink-primary)]">
+                    {lang === 'en' ? 'Banglar Voice Desk' : 'বাংলার ভয়েস ডেস্ক'}
+                  </span>
+                  <span className="font-bangla">
+                    {lang === 'en' ? 'Source:' : 'সূত্র:'} {readingArticle.sourceName}
+                  </span>
+                </div>
+              )}
+
+              <div className="font-bangla editorial-prose mt-6 space-y-4 text-[16px] text-[var(--nyt-ink-primary)]">
+                {modalParagraphs.length > 0 ? (
+                  modalParagraphs.map((para, index) => (
+                    <p key={index}>{para}</p>
+                  ))
+                ) : (
+                  <p className="text-sm text-[var(--nyt-ink-secondary)]">
+                    {lang === 'en'
+                      ? 'Full report details are being finalized. Visit the verified source link below.'
+                      : 'এই প্রতিবেদনের পূর্ণাঙ্গ বিবরণ এখনো প্রক্রিয়াধীন রয়েছে। মূল উৎস লিংকে গিয়ে বিস্তারিত পড়তে পারেন।'}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--nyt-border)] pt-4 text-xs">
+                <a
+                  href={readingArticle.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
                 >
-                  <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>অডিও শুনুন</span>
-                </button>
-                {!publicMode && (
+                  <span>
+                    {lang === 'en' ? 'Verified source:' : 'যাচাইকৃত সূত্র:'} {readingArticle.sourceName}
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPermalink(readingArticle)}
+                    className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-surface)] px-3 py-2 font-semibold text-[var(--nyt-ink-primary)] hover:border-[var(--nyt-border-strong)]"
+                  >
+                    <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {copiedSlug === readingArticle.slug
+                        ? lang === 'en'
+                          ? 'Link copied'
+                          : 'লিংক কপি হয়েছে'
+                        : lang === 'en'
+                          ? 'Share link'
+                          : 'শেয়ার লিংক'}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenInStudio(readingArticle);
+                      onPlayArticle(readingArticle);
                       setReadingArticle(null);
                     }}
-                    className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border-strong)] bg-[var(--nyt-canvas)] px-4 py-2 font-semibold text-[var(--nyt-ink-primary)] hover:bg-[var(--nyt-well)]"
+                    className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm bg-[var(--nyt-editorial-blue)] px-4 py-2 font-semibold text-[var(--nyt-accent-ink)] hover:opacity-90"
                   >
-                    <span>সোশ্যাল কার্ড তৈরি করুন</span>
+                    <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {lang === 'en'
+                        ? `Listen (${formatDurationLabel(readingArticle.audioDurationLabel, lang)})`
+                        : `অডিও শুনুন (${formatDurationLabel(readingArticle.audioDurationLabel, lang)})`}
+                    </span>
                   </button>
-                )}
+                  {!publicMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenInStudio(readingArticle);
+                        setReadingArticle(null);
+                      }}
+                      className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border-strong)] bg-[var(--nyt-canvas)] px-4 py-2 font-semibold text-[var(--nyt-ink-primary)] hover:bg-[var(--nyt-well)]"
+                    >
+                      <span>{lang === 'en' ? 'Create social card' : 'সোশ্যাল কার্ড তৈরি করুন'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

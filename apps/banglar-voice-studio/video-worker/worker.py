@@ -852,6 +852,42 @@ def upload_to_youtube(
     return str(video_id)
 
 
+def resolve_video_resolution(env_value: Optional[str] = None) -> tuple[int, int]:
+    """Defaults to 1280x720 for free-tier container speed; supports VIDEO_RESOLUTION=1080p."""
+    raw = (env_value if env_value is not None else os.environ.get("VIDEO_RESOLUTION", "720p")).strip().lower()
+    if raw in ("1080", "1080p", "fhd", "1920x1080"):
+        return (1920, 1080)
+    return (1280, 720)
+
+
+def export_story_thumbnail(
+    ffmpeg_bin: str,
+    video_path: Path,
+    thumb_path: Path,
+    width: int = 1280,
+    height: int = 720,
+    timeout_sec: int = 30,
+) -> Path:
+    """Exports a unique per-story 16:9 JPEG thumbnail directly from the rendered bulletin."""
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-ss",
+        "0.5",
+        "-i",
+        str(video_path),
+        "-frames:v",
+        "1",
+        "-vf",
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}",
+        "-q:v",
+        "3",
+        str(thumb_path),
+    ]
+    subprocess.run(cmd, check=True, timeout=timeout_sec, capture_output=True, text=True)
+    return thumb_path
+
+
 def render_mp4(
     ffmpeg_bin: str,
     image_path: Path,
@@ -861,23 +897,28 @@ def render_mp4(
     ass_path: Optional[Path] = None,
     illustrative: bool = True,
     music_bed_path: Optional[Path] = None,
+    resolution: Optional[tuple[int, int]] = None,
 ) -> None:
     """
-    Renders 1280x720 H.264 yuv420p + AAC +faststart MP4 with:
-      - Navy LED-style color grade & vignette
+    Renders 1280x720 (or 1920x1080 when VIDEO_RESOLUTION=1080p) H.264 yuv420p + AAC +faststart MP4 with:
+      - Navy LED-style color grade, vignette & lower-third gold accent ticker bar
       - Optional subtle "প্রতীকী ভিজ্যুয়াল" badge when Bengali font is available
       - Optional script-aligned ASS subtitles
       - 4% faster voice-clarity EQ before -14 LUFS loudnorm
       - Dormant music bed unless a licensed file exists
     """
+    width, height = resolution if resolution else resolve_video_resolution()
+    bar_h = 6 if height <= 720 else 8
+    ticker_h = 44 if height <= 720 else 60
     vf_parts = [
-        "scale=1280:720:force_original_aspect_ratio=increase",
-        "crop=1280:720",
+        f"scale={width}:{height}:force_original_aspect_ratio=increase",
+        f"crop={width}:{height}",
         "eq=contrast=1.05:saturation=0.92:brightness=-0.02",
         "vignette=PI/6",
-        # Navy LED top/bottom hairline accents
-        "drawbox=x=0:y=0:w=iw:h=4:color=0xD4AF37@0.9:t=fill",
-        "drawbox=x=0:y=ih-6:w=iw:h=6:color=0x0A0F1A@0.95:t=fill",
+        # Navy LED top/bottom hairline accents & lower-third broadcast ticker band
+        f"drawbox=x=0:y=0:w=iw:h={bar_h}:color=0xD4AF37@0.92:t=fill",
+        f"drawbox=x=0:y=ih-{ticker_h}:w=iw:h={ticker_h}:color=0x0A0F1A@0.86:t=fill",
+        f"drawbox=x=0:y=ih-{ticker_h}:w=iw:h=3:color=0xD4AF37@0.95:t=fill",
     ]
     font_path = find_bengali_font()
     if illustrative and font_path:
@@ -987,6 +1028,7 @@ def process_job(
         start_ts = time.monotonic()
         ffprobe_bin = shutil.which("ffprobe") or ""
         audio_duration = probe_duration_sec(ffprobe_bin, proc_audio) if ffprobe_bin else 0.0
+        target_res = resolve_video_resolution()
         if script_bn.strip() and audio_duration > 0:
             plan = build_script_aligned_captions(
                 script_bn,
@@ -996,7 +1038,12 @@ def process_job(
             if plan.rescued and plan.rescue_reason:
                 logger.info("Caption rescue for '%s': %s", stem, plan.rescue_reason)
             if plan.cues:
-                ass_path = write_ass_subtitles(plan.cues, dirs["processing"] / f"{stem}.ass")
+                ass_path = write_ass_subtitles(
+                    plan.cues,
+                    dirs["processing"] / f"{stem}.ass",
+                    play_res_x=target_res[0],
+                    play_res_y=target_res[1],
+                )
 
         music_env = os.environ.get("VIDEO_MUSIC_BED_PATH", "").strip()
         music_bed_path = Path(music_env) if music_env else None
@@ -1009,14 +1056,21 @@ def process_job(
             ass_path=ass_path,
             illustrative=illustrative,
             music_bed_path=music_bed_path,
+            resolution=target_res,
         )
         if not temp_output.is_file() or temp_output.stat().st_size <= 0:
             raise RuntimeError("FFmpeg finished without creating a valid non-empty MP4.")
 
         shutil.move(str(temp_output), str(final_output))
+        thumb_output = dirs["output"] / f"{stem}_thumb.jpg"
+        try:
+            export_story_thumbnail(ffmpeg_bin, final_output, thumb_output, width=1280, height=720)
+            logger.info("Exported unique thumbnail %s", thumb_output.name)
+        except Exception as thumb_exc:
+            logger.warning("Thumbnail export skipped for '%s': %s", stem, thumb_exc)
         elapsed = time.monotonic() - start_ts
         size_mb = final_output.stat().st_size / (1024 * 1024)
-        logger.info("Rendered %s (%.2f MB in %.1fs).", final_output.name, size_mb, elapsed)
+        logger.info("Rendered %s (%.2f MB in %.1fs at %dx%d).", final_output.name, size_mb, elapsed, target_res[0], target_res[1])
 
         for p in moved_inputs:
             p.unlink(missing_ok=True)

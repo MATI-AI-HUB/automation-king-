@@ -85,6 +85,7 @@ export interface RetrievedWireItem {
   publishedAt: string;
   relevanceScore: number;
   isApprovedSource: boolean;
+  imageUrl?: string;
 }
 
 export function isApprovedNewsHost(rawUrl: string): boolean {
@@ -100,19 +101,141 @@ export function isApprovedNewsHost(rawUrl: string): boolean {
   }
 }
 
+const JUNK_RSS_IMAGE_PATTERN =
+  /(\.pdf(\?|$)|\/assets\/|favicon|avatar|placeholder|sprite|tracking|pixel|1x1|logo|icon|badge|button|banner-ad|doubleclick|googlesyndication)/i;
+
+function isCandidateRssImageUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:') return false;
+    if (JUNK_RSS_IMAGE_PATTERN.test(parsed.href)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractRssImageUrl(itemXml: string): string | undefined {
+  const candidates: string[] = [];
+
+  const mediaContent = itemXml.match(/<media:content\b[^>]*>/gi) ?? [];
+  for (const tag of mediaContent) {
+    const urlMatch = tag.match(/\burl=["']([^"']+)["']/i);
+    const typeMatch = tag.match(/\btype=["']([^"']+)["']/i);
+    const mediumMatch = tag.match(/\bmedium=["']([^"']+)["']/i);
+    const candidate = urlMatch?.[1]?.replace(/&amp;/g, '&').trim();
+    if (!candidate) continue;
+    const isImage =
+      !typeMatch ||
+      typeMatch[1].toLowerCase().startsWith('image/') ||
+      mediumMatch?.[1]?.toLowerCase() === 'image';
+    if (isImage) candidates.push(candidate);
+  }
+
+  const mediaThumbs = itemXml.match(/<media:thumbnail\b[^>]*>/gi) ?? [];
+  for (const tag of mediaThumbs) {
+    const urlMatch = tag.match(/\burl=["']([^"']+)["']/i);
+    const candidate = urlMatch?.[1]?.replace(/&amp;/g, '&').trim();
+    if (candidate) candidates.push(candidate);
+  }
+
+  const enclosures = itemXml.match(/<enclosure\b[^>]*>/gi) ?? [];
+  for (const tag of enclosures) {
+    const typeMatch = tag.match(/\btype=["']([^"']+)["']/i);
+    const urlMatch = tag.match(/\burl=["']([^"']+)["']/i);
+    const candidate = urlMatch?.[1]?.replace(/&amp;/g, '&').trim();
+    if (candidate && (!typeMatch || typeMatch[1].toLowerCase().startsWith('image/'))) {
+      candidates.push(candidate);
+    }
+  }
+
+  const imgMatch = itemXml.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i);
+  if (imgMatch?.[1]) {
+    candidates.push(imgMatch[1].replace(/&amp;/g, '&').trim());
+  }
+
+  return candidates.find((url) => isCandidateRssImageUrl(url));
+}
+
 export function stripHtmlToCleanText(html: string): string {
   return html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<(script|style|noscript|aside|nav|footer|header|form)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(
+      /<(div|section|ul|ol|p)[^>]*class=["'][^"']*(related|recommended|read-?more|sidebar|newsletter|promo|most-read|trending)[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi,
+      ' ',
+    )
+    .replace(/(read\s+more|related\s+stories|recommended\s+for\s+you|আরও\s+পড়ুন|আরও\s+পড়ুন|সম্পর্কিত\s+খবর)\s*:[\s\S]*$/i, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+const GEO_BLEED_GROUPS: Array<{ key: string; pattern: RegExp }> = [
+  { key: 'russia_moscow', pattern: /\b(russia|russian|moscow|kremlin|putin)\b|(রাশিয়া|রাশিয়া|মস্কো|ক্রেমলিন|পুতিন)/i },
+  { key: 'ukraine_kyiv', pattern: /\b(ukraine|ukrainian|kyiv|zelensky)\b|(ইউক্রেন|কিয়েভ|কিয়েভ|জেলেনস্কি)/i },
+  { key: 'israel_gaza', pattern: /\b(israel|israeli|gaza|hamas|tel aviv|khan younis)\b|(ইসরায়েল|ইসরায়েল|গাজা|হামাস|খান ইউনিস)/i },
+  { key: 'iran_tehran', pattern: /\b(iran|iranian|tehran)\b|(ইরান|তেহরান)/i },
+  { key: 'china_beijing', pattern: /\b(china|chinese|beijing)\b|(চীন|বেইজিং)/i },
+  { key: 'india_delhi', pattern: /\b(india|indian|new delhi|modi)\b|(ভারত|নয়াদিল্লি|নয়াদিল্লি|মোদি)/i },
+  { key: 'pakistan_islamabad', pattern: /\b(pakistan|pakistani|islamabad)\b|(পাকিস্তান|ইসলামাবাদ)/i },
+  { key: 'uk_london', pattern: /\b(united kingdom|britain|british|london|westminster|\buk\b)\b|(যুক্তরাজ্য|ব্রিটেন|লন্ডন|ওয়েস্টমিনস্টার|ওয়েস্টমিনস্টার)/i },
+  { key: 'us_washington', pattern: /\b(united states|american|washington|white house|pentagon|\busa?\b)\b|(যুক্তরাষ্ট্র|আমেরিকা|ওয়াশিংটন|ওয়াশিংটন|হোয়াইট হাউস|পেন্টাগন)/i },
+  { key: 'japan_tokyo', pattern: /\b(japan|japanese|tokyo)\b|(জাপান|টোকিও)/i },
+  { key: 'france_paris', pattern: /\b(france|french|paris|macron)\b|(ফ্রান্স|প্যারিস|ম্যাক্রোঁ)/i },
+  { key: 'germany_berlin', pattern: /\b(germany|german|berlin)\b|(জার্মানি|বার্লিন)/i },
+  { key: 'myanmar_rohingya', pattern: /\b(myanmar|burma|rohingya|naypyidaw)\b|(মিয়ানমার|মিয়ানমার|রোহিঙ্গা)/i },
+];
+
+export interface SingleSourceConsistencyResult {
+  passed: boolean;
+  bleedFlags: string[];
+}
+
+/**
+ * Checks whether a rewritten Bangla draft introduces unrelated geopolitical entities
+ * (e.g., stitching a Moscow court or Gaza report into a UK policy story) that do NOT
+ * appear anywhere in the single primary source brief.
+ */
+export function checkSingleSourceConsistency(
+  sourceText: string,
+  draftText: string,
+): SingleSourceConsistencyResult {
+  const cleanSource = String(sourceText ?? '').trim();
+  const cleanDraft = String(draftText ?? '').trim();
+  if (!cleanSource || !cleanDraft) return { passed: true, bleedFlags: [] };
+
+  const bleedFlags: string[] = [];
+  for (const group of GEO_BLEED_GROUPS) {
+    if (group.pattern.test(cleanDraft) && !group.pattern.test(cleanSource)) {
+      bleedFlags.push(`ungrounded_geo:${group.key}`);
+    }
+  }
+  return {
+    passed: bleedFlags.length === 0,
+    bleedFlags,
+  };
+}
+
+/**
+ * Picks strictly ONE verified primary wire item to prevent multi-story bleed.
+ * Rejects weak lexical matches so unrelated feeds never contaminate a story.
+ */
+export function selectPrimaryWireItem(
+  items: RetrievedWireItem[],
+  minRelevance = 0.35,
+): RetrievedWireItem | null {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const approved = items
+    .filter((item) => item.isApprovedSource && item.relevanceScore >= minRelevance)
+    .sort((a, b) => b.relevanceScore - a.relevanceScore);
+  return approved[0] ?? null;
 }
 
 function parseRssItems(xml: string, sourceName: string, query: string): RetrievedWireItem[] {
@@ -122,12 +245,15 @@ function parseRssItems(xml: string, sourceName: string, query: string): Retrieve
     const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
     const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
     const descMatch = block.match(/<description>([\s\S]*?)<\/description>/i);
+    const contentMatch = block.match(/<content:encoded>([\s\S]*?)<\/content:encoded>/i);
     const dateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
 
     const title = stripHtmlToCleanText(titleMatch?.[1] ?? '');
     const url = stripHtmlToCleanText(linkMatch?.[1] ?? '');
-    const summaryText = stripHtmlToCleanText(descMatch?.[1] ?? '').slice(0, 360);
+    const rawBody = (descMatch?.[1] ?? '') || (contentMatch?.[1] ?? '');
+    const summaryText = stripHtmlToCleanText(rawBody).slice(0, 1200);
     const publishedAt = stripHtmlToCleanText(dateMatch?.[1] ?? '');
+    const imageUrl = extractRssImageUrl(block);
     if (!title || !url.startsWith('https://')) continue;
 
     const overlap = computeJaccardOverlap(query, `${title} ${summaryText}`);
@@ -141,6 +267,7 @@ function parseRssItems(xml: string, sourceName: string, query: string): Retrieve
       publishedAt,
       relevanceScore: score,
       isApprovedSource: approved,
+      imageUrl,
     });
   }
   return items;

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import type {
   EpaperEditionRecord,
@@ -8,7 +8,7 @@ import type {
 import type { NewsArticle } from './data/newsroomData';
 import { AudioMiniPlayer } from './components/AudioMiniPlayer';
 import { PortalView } from './components/PortalView';
-import { PublicPortalExtras } from './components/PublicPortalExtras';
+import { PublicPortalExtras, type LiveStreamInfo } from './components/PublicPortalExtras';
 
 const EditorialDeskShell = lazy(() => import('./components/EditorialDeskShell'));
 
@@ -67,6 +67,10 @@ export default function App() {
   const [activeAudioArticle, setActiveAudioArticle] = useState<NewsArticle | null>(null);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [audioPlaySignal, setAudioPlaySignal] = useState(0);
+  const [liveStream, setLiveStream] = useState<LiveStreamInfo | null>(null);
+  const [isLiveDockOpen, setIsLiveDockOpen] = useState(false);
+  const lastHomeScrollY = useRef<number>(0);
+  const pendingSectionId = useRef<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -148,6 +152,9 @@ export default function App() {
         if (Array.isArray(data.epaperEditions)) {
           setEpaperEditions(data.epaperEditions);
         }
+        if (data.liveStream && typeof data.liveStream === 'object') {
+          setLiveStream(data.liveStream as LiveStreamInfo);
+        }
         if (data.killSwitches) {
           setKillSwitches(data.killSwitches);
         }
@@ -157,6 +164,38 @@ export default function App() {
       });
     return () => {
       active = false;
+    };
+  }, [isEditorialDesk]);
+
+  // Lightweight 30s breaking-news / kill-switch live ticker refresh
+  useEffect(() => {
+    if (isEditorialDesk) return;
+    let active = true;
+    const pollLive = () => {
+      fetch(`${API_BASE}/api/public/live.json`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!active || !data) return;
+          if (typeof data.bannerOverride === 'boolean' || typeof data.emergencyFreeze === 'boolean') {
+            setKillSwitches((prev) => ({
+              ...prev,
+              ...(typeof data.bannerOverride === 'boolean'
+                ? { tv_breaking_banner_override: data.bannerOverride }
+                : {}),
+              ...(typeof data.emergencyFreeze === 'boolean'
+                ? { emergency_broadcast_freeze: data.emergencyFreeze }
+                : {}),
+            }));
+          }
+        })
+        .catch(() => {
+          // Silent transient poll retry next tick
+        });
+    };
+    const timer = window.setInterval(pollLive, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
     };
   }, [isEditorialDesk]);
 
@@ -193,22 +232,65 @@ export default function App() {
     };
   }, [isEditorialDesk, routeSlug, publicArticles]);
 
-  const handleNavigateArticle = useCallback((article: NewsArticle | null) => {
+  const handleNavigateArticle = useCallback((article: NewsArticle | null, sectionId?: string) => {
     if (article) {
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/news/')) {
+        lastHomeScrollY.current = window.scrollY || 0;
+      }
       const targetUrl = `/news/${encodeURIComponent(article.slug)}`;
       window.history.pushState({ slug: article.slug }, '', targetUrl);
       setRouteSlug(article.slug);
       document.title = `${article.headline} — বাংলার ভয়েস (Banglar Voice)`;
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const hashTarget = sectionId || pendingSectionId.current;
+    pendingSectionId.current = null;
+    window.history.pushState({}, '', hashTarget ? `/#${hashTarget}` : '/');
+    setRouteSlug(null);
+    document.title =
+      lang === 'en'
+        ? 'Banglar Voice | Automated Bangla & English Newsroom'
+        : 'বাংলার ভয়েস (Banglar Voice) | AI Automated Bangla Newsroom';
+
+    if (hashTarget) {
+      window.setTimeout(() => {
+        const el = document.getElementById(hashTarget);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 60);
+    } else if (lastHomeScrollY.current > 0) {
+      const restoreY = lastHomeScrollY.current;
+      lastHomeScrollY.current = 0;
+      window.setTimeout(() => {
+        window.scrollTo({ top: restoreY, behavior: 'instant' as ScrollBehavior });
+      }, 40);
     } else {
-      window.history.pushState({}, '', '/');
-      setRouteSlug(null);
-      document.title = 'বাংলার ভয়েস (Banglar Voice) | AI Automated Bangla Newsroom';
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, []);
+  }, [lang]);
+
+  const handleSectionLinkClick = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, sectionId: string) => {
+      if (routeSlug) {
+        e.preventDefault();
+        handleNavigateArticle(null, sectionId);
+      } else {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          e.preventDefault();
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          window.history.replaceState({}, '', `/#${sectionId}`);
+        }
+      }
+    },
+    [routeSlug, handleNavigateArticle],
+  );
 
   const handlePlayArticle = useCallback((article: NewsArticle) => {
+    setIsLiveDockOpen(false);
     setActiveAudioArticle(article);
     setIsAudioPlaying(true);
     setAudioPlaySignal((n) => n + 1);
@@ -298,27 +380,21 @@ export default function App() {
             </a>
             <a
               href="#unified-archive-search"
-              onClick={() => {
-                if (routeSlug) handleNavigateArticle(null);
-              }}
+              onClick={(e) => handleSectionLinkClick(e, 'unified-archive-search')}
               className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
             >
               {lang === 'en' ? 'Archive Search' : 'আর্কাইভ অনুসন্ধান'}
             </a>
             <a
               href="#youtube-video-hub"
-              onClick={() => {
-                if (routeSlug) handleNavigateArticle(null);
-              }}
+              onClick={(e) => handleSectionLinkClick(e, 'youtube-video-hub')}
               className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
             >
               {lang === 'en' ? 'Video Hub' : 'ভিডিও হাব'}
             </a>
             <a
               href="#epaper-and-assistant"
-              onClick={() => {
-                if (routeSlug) handleNavigateArticle(null);
-              }}
+              onClick={(e) => handleSectionLinkClick(e, 'epaper-and-assistant')}
               className="min-h-[44px] py-2.5 text-[var(--nyt-ink-secondary)] hover:text-[var(--nyt-ink-primary)]"
             >
               {lang === 'en' ? 'e-Paper' : 'ই-পেপার'}
@@ -403,6 +479,7 @@ export default function App() {
             href="/"
             onClick={(e) => {
               e.preventDefault();
+              lastHomeScrollY.current = 0;
               handleNavigateArticle(null);
             }}
             className="flex min-h-[40px] items-center justify-center border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] px-1 font-semibold text-[var(--nyt-ink-primary)] whitespace-nowrap"
@@ -411,27 +488,21 @@ export default function App() {
           </a>
           <a
             href="#unified-archive-search"
-            onClick={() => {
-              if (routeSlug) handleNavigateArticle(null);
-            }}
+            onClick={(e) => handleSectionLinkClick(e, 'unified-archive-search')}
             className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
           >
             {lang === 'en' ? 'Search' : 'অনুসন্ধান'}
           </a>
           <a
             href="#youtube-video-hub"
-            onClick={() => {
-              if (routeSlug) handleNavigateArticle(null);
-            }}
+            onClick={(e) => handleSectionLinkClick(e, 'youtube-video-hub')}
             className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
           >
             {lang === 'en' ? 'Video' : 'ভিডিও হাব'}
           </a>
           <a
             href="#epaper-and-assistant"
-            onClick={() => {
-              if (routeSlug) handleNavigateArticle(null);
-            }}
+            onClick={(e) => handleSectionLinkClick(e, 'epaper-and-assistant')}
             className="flex min-h-[40px] items-center justify-center px-1 text-[var(--nyt-ink-secondary)] whitespace-nowrap"
           >
             {lang === 'en' ? 'e-Paper' : 'ই-পেপার'}
@@ -466,10 +537,19 @@ export default function App() {
           articles={publicArticles}
           videos={videos}
           epaperEditions={epaperEditions}
+          liveStream={liveStream}
           lang={lang}
           onPlayArticle={handlePlayArticle}
           audioPlaySignal={audioPlaySignal}
-          onVideoPlay={handleVideoPlay}
+          onVideoPlay={() => {
+            setIsLiveDockOpen(false);
+            handleVideoPlay();
+          }}
+          onOpenLiveDock={() => {
+            setIsAudioPlaying(false);
+            setActiveAudioArticle(null);
+            setIsLiveDockOpen(true);
+          }}
         />
       </main>
 
@@ -505,10 +585,12 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Persistent Bottom Broadcast Audio Player */}
+      {/* Persistent Bottom Broadcast Audio / Live TV Mini Player */}
       <AudioMiniPlayer
         article={activeAudioArticle}
         isPlaying={isAudioPlaying}
+        liveStream={liveStream}
+        isLiveDockOpen={isLiveDockOpen}
         lang={lang}
         onTogglePlay={() =>
           setIsAudioPlaying((prev) => {
@@ -522,6 +604,12 @@ export default function App() {
           setIsAudioPlaying(false);
           setActiveAudioArticle(null);
         }}
+        onOpenLiveDock={() => {
+          setIsAudioPlaying(false);
+          setActiveAudioArticle(null);
+          setIsLiveDockOpen(true);
+        }}
+        onCloseLiveDock={() => setIsLiveDockOpen(false)}
       />
     </div>
   );

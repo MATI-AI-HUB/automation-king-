@@ -1,4 +1,8 @@
-import { fetchChannelVideosFromYouTube } from './server/youtubeUploader.ts';
+import {
+  fetchChannelVideosFromYouTube,
+  fetchLiveStreamInfo,
+  type YouTubeLiveStreamInfo,
+} from './server/youtubeUploader.ts';
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +33,7 @@ import {
   appendComplianceAuditLog,
   BANGLADESH_PEAK_SLOTS_BDT,
   bootstrapDatabaseBridge,
+  compileDailyEpaperEdition,
   deleteSemanticEntity,
   getClaimedStaffPasscode,
   getDecryptedAiProviderKey,
@@ -427,6 +432,7 @@ async function startServer() {
 
   const lastYoutubeRefreshByTenant = new Map<string, number>();
   const activeYoutubeRefreshTenants = new Set<string>();
+  const liveStreamCacheByTenant = new Map<string, YouTubeLiveStreamInfo>();
   const YOUTUBE_REFRESH_TTL_MS = 10 * 60 * 1000;
 
   async function syncChannelVideosToStore(tenantId: string): Promise<{ fetched: number; synced: number }> {
@@ -441,8 +447,8 @@ async function startServer() {
             youtubeVideoId: v.youtubeVideoId,
             titleBn: v.title || 'বাংলার ভয়েস সংবাদ বুলেটিন',
             category: 'বাংলাদেশ',
-            durationLabel: '০১:০০',
-            screenLabelBn: 'প্রতীকী ছবি',
+            durationLabel: 'YouTube',
+            screenLabelBn: 'আর্কাইভ ফুটেজ',
             taslCredit: 'বাংলার ভয়েস ইউটিউব চ্যানেল',
             publishedAtLabel: v.publishedAt || new Date().toISOString(),
             sortOrder: i,
@@ -458,6 +464,30 @@ async function startServer() {
     return { fetched: channelVideos.length, synced };
   }
 
+  function getCachedLiveStreamInfo(tenantId: string): YouTubeLiveStreamInfo {
+    const cached = liveStreamCacheByTenant.get(tenantId);
+    if (cached) return cached;
+    const channelId = (
+      process.env.YOUTUBE_CHANNEL_ID ||
+      process.env.NEXT_PUBLIC_YOUTUBE_CHANNEL_ID ||
+      ''
+    ).trim() || null;
+    const channelUrl = (
+      process.env.YOUTUBE_CHANNEL_URL || 'https://www.youtube.com/@banglarvoice-d6d6g'
+    ).trim();
+    return {
+      isLive: false,
+      channelId,
+      liveVideoId: null,
+      title: null,
+      embedUrl: channelId
+        ? `https://www.youtube-nocookie.com/embed/live_stream?channel=${encodeURIComponent(channelId)}`
+        : null,
+      channelUrl,
+      checkedAtUtc: new Date().toISOString(),
+    };
+  }
+
   function triggerBackgroundYoutubeRefresh(tenantId: string): void {
     const now = Date.now();
     const lastRun = lastYoutubeRefreshByTenant.get(tenantId) ?? 0;
@@ -466,13 +496,16 @@ async function startServer() {
     }
     activeYoutubeRefreshTenants.add(tenantId);
     lastYoutubeRefreshByTenant.set(tenantId, now);
-    void syncChannelVideosToStore(tenantId)
-      .catch(() => {
-        // Non-fatal: DB cache continues serving instant responses
-      })
-      .finally(() => {
-        activeYoutubeRefreshTenants.delete(tenantId);
-      });
+    void Promise.all([
+      syncChannelVideosToStore(tenantId).catch(() => null),
+      fetchLiveStreamInfo(tenantId)
+        .then((info) => {
+          liveStreamCacheByTenant.set(tenantId, info);
+        })
+        .catch(() => null),
+    ]).finally(() => {
+      activeYoutubeRefreshTenants.delete(tenantId);
+    });
   }
 
   app.get('/api/public/feed', (req, res) => {
@@ -487,6 +520,7 @@ async function startServer() {
       articles: listPublicArticles(30, tenantId, 0, true),
       videos: listYouTubeVideos(12, tenantId),
       epaperEditions: listEpaperEditions(6, tenantId),
+      liveStream: getCachedLiveStreamInfo(tenantId),
       killSwitches: {
         tv_breaking_banner_override: switches.tv_breaking_banner_override,
         emergency_broadcast_freeze: switches.emergency_broadcast_freeze,
@@ -830,6 +864,124 @@ async function startServer() {
     }
   });
 
+  // Bounded edge-cached EN translation endpoint (powers genuine BN <-> EN article reading)
+  const translationCache = new Map<
+    string,
+    {
+      headline: string;
+      deck: string;
+      bodyParagraphs: string[];
+      provider: string;
+      cachedAtMs: number;
+    }
+  >();
+  const TRANSLATION_CACHE_MAX = 250;
+  const TRANSLATION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+  app.get('/api/public/articles/:slug/translate', async (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const slug = decodeURIComponent(String(req.params.slug || '')).trim();
+    const targetLang = String(req.query.lang || 'en').toLowerCase();
+    if (targetLang !== 'en') {
+      return res.status(400).json({ error: 'Only lang=en translation is supported.' });
+    }
+    const article = getPublicArticleBySlug(slug, tenantId);
+    if (!article) {
+      return res.status(404).json({ error: 'Article not found' });
+    }
+
+    const cacheKey = `${tenantId}:${article.id}:en`;
+    const cached = translationCache.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAtMs < TRANSLATION_CACHE_TTL_MS) {
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+      return res.json({
+        ok: true,
+        cached: true,
+        lang: 'en',
+        headline: cached.headline,
+        deck: cached.deck,
+        bodyParagraphs: cached.bodyParagraphs,
+        provider: cached.provider,
+      });
+    }
+
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const quota = checkAssistantRateLimit(
+      `${tenantId}:translate:${clientIp}`,
+      20,
+      15 * 60 * 1000,
+    );
+    if (!quota.allowed) {
+      return res.status(429).json({
+        ok: false,
+        error: 'Translation rate limit reached. Showing original Bengali.',
+      });
+    }
+
+    if (!hasAnyConfiguredAiProvider(process.env, tenantId)) {
+      return res.status(503).json({
+        ok: false,
+        error: 'Translation service is not configured on this server.',
+      });
+    }
+
+    try {
+      const payload = JSON.stringify({
+        headline: article.headline,
+        deck: article.deck,
+        bodyParagraphs: (article.bodyParagraphs || []).slice(0, 8),
+      });
+      const result = await executeAiWithFailover({
+        task: 'text',
+        tenantId,
+        timeoutMs: 9_000,
+        systemInstruction:
+          'You are a senior bilingual BBC/NYT newsroom editor. Translate the Bengali news JSON accurately into clear, neutral, publication-grade English. Preserve facts, names, dates, and quotes. Return ONLY valid JSON with keys "headline" (string), "deck" (string), and "bodyParagraphs" (array of strings). No markdown fences.',
+        prompt: payload,
+      });
+
+      const raw = (result.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+      const parsed = JSON.parse(raw) as {
+        headline?: unknown;
+        deck?: unknown;
+        bodyParagraphs?: unknown;
+      };
+      const headline = typeof parsed.headline === 'string' && parsed.headline.trim() ? parsed.headline.trim() : '';
+      const deck = typeof parsed.deck === 'string' ? parsed.deck.trim() : '';
+      const bodyParagraphs = Array.isArray(parsed.bodyParagraphs)
+        ? parsed.bodyParagraphs.map((p) => String(p || '').trim()).filter(Boolean)
+        : [];
+      if (!headline) {
+        return res.status(502).json({ ok: false, error: 'Incomplete translation output.' });
+      }
+
+      if (translationCache.size >= TRANSLATION_CACHE_MAX) {
+        const oldestKey = translationCache.keys().next().value;
+        if (oldestKey) translationCache.delete(oldestKey);
+      }
+      translationCache.set(cacheKey, {
+        headline,
+        deck,
+        bodyParagraphs: bodyParagraphs.length > 0 ? bodyParagraphs : article.bodyParagraphs,
+        provider: result.providerUsed,
+        cachedAtMs: Date.now(),
+      });
+
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+      return res.json({
+        ok: true,
+        cached: false,
+        lang: 'en',
+        headline,
+        deck,
+        bodyParagraphs: bodyParagraphs.length > 0 ? bodyParagraphs : article.bodyParagraphs,
+        provider: result.providerUsed,
+      });
+    } catch {
+      return res.status(502).json({ ok: false, error: 'Translation failed. Showing original Bengali.' });
+    }
+  });
+
   app.get('/api/public/articles/:slug', (req, res) => {
     const tenantId = getRequestTenantId(req);
     const slug = decodeURIComponent(String(req.params.slug || '')).trim();
@@ -958,11 +1110,7 @@ async function startServer() {
     }
     const resolvedPath = path.resolve(MEDIA_DIR, safeName);
     if (!resolvedPath.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
-      if (/\.(png|jpe?g|webp)$/i.test(safeName)) {
-      const seed = encodeURIComponent(safeName.replace(/\.[^.]+$/, ''));
-      return res.redirect(302, `https://picsum.photos/seed/${seed}/1280/720`);
-    }
-    return res.status(404).json({ error: 'Media asset not found' });
+      return res.status(404).json({ error: 'Media asset not found' });
     }
     return res.sendFile(resolvedPath);
   });
@@ -1947,10 +2095,41 @@ async function startServer() {
     });
   }
 
+  // Self-healing retry backoff state (2m -> 4m -> 8m, capped at 14m) + daily 00:05 BDT e-Paper tracker
+  const articleRetryByTenant = new Map<string, { attempts: number; nextRetryAtMs: number }>();
+  const lastEpaperDateByTenant = new Map<string, string>();
+
   // Real autonomous scheduler loop (checks every 60s across autopilot-enabled tenants)
   setInterval(async () => {
     const enabledTenants = listAutopilotEnabledTenants();
     for (const tenantId of enabledTenants) {
+      const now = Date.now();
+      const bdtNow = new Date(now + 6 * 60 * 60 * 1000);
+      const bdtHour = bdtNow.getUTCHours();
+      const bdtMinute = bdtNow.getUTCMinutes();
+      const bdtDate = bdtNow.toISOString().slice(0, 10);
+
+      // Daily automated e-Paper edition generator (runs at 00:05 Asia/Dhaka or if today's edition is absent)
+      const isAfterMidnightRelease = bdtHour > 0 || bdtMinute >= 5;
+      if (isAfterMidnightRelease && lastEpaperDateByTenant.get(tenantId) !== bdtDate) {
+        try {
+          const existingToday = listEpaperEditions(3, tenantId).some(
+            (e) => e.editionDate === bdtDate,
+          );
+          if (!existingToday) {
+            const compiled = compileDailyEpaperEdition(bdtDate, tenantId);
+            if (compiled) {
+              console.log(`[epaper-cron] Compiled daily edition ${compiled.editionDate} (${compiled.sections.length} pages) for ${tenantId}`);
+            }
+          }
+          lastEpaperDateByTenant.set(tenantId, bdtDate);
+        } catch (epaperErr) {
+          console.warn(
+            `[epaper-cron] Daily compile skipped for ${tenantId}: ${epaperErr instanceof Error ? epaperErr.message : 'error'}`,
+          );
+        }
+      }
+
       if (activePipelineTenants.has(tenantId)) continue;
       const switches = getKillSwitchMap(tenantId);
       if (switches.emergency_broadcast_freeze || switches.autopilot_master_pause) continue;
@@ -1958,22 +2137,24 @@ async function startServer() {
       if (!status.autopilotEnabled) continue;
       if (!hasAnyConfiguredAiProvider(process.env, tenantId)) continue;
 
-      const now = Date.now();
-      const bdtNow = new Date(now + 6 * 60 * 60 * 1000);
-      const bdtHour = bdtNow.getUTCHours();
       const requiredIntervalMs = bdtHour < 6 ? 60 * 60 * 1000 : 14 * 60 * 1000;
-      const bdtDate = bdtNow.toISOString().slice(0, 10);
-      const bdtMinutes = bdtHour * 60 + bdtNow.getUTCMinutes();
+      const bdtMinutes = bdtHour * 60 + bdtMinute;
       const matchedSlot = BANGLADESH_PEAK_SLOTS_BDT.find((s) => {
         const [h, m] = s.split(':').map(Number);
         return bdtMinutes >= h * 60 + m && bdtMinutes < h * 60 + m + 10;
       });
       const bdtSlotKey = matchedSlot ? `${bdtDate}T${matchedSlot}` : '';
       const isPeakSlot = Boolean(bdtHour >= 6 && matchedSlot && status.lastVideoSlotBdt !== bdtSlotKey);
+
+      const retryState = articleRetryByTenant.get(tenantId);
+      const isRetryReady = Boolean(retryState && now >= retryState.nextRetryAtMs);
       const isArticleDue =
-        status.lastArticleRunUtc === 0 || now - status.lastArticleRunUtc >= requiredIntervalMs;
+        isRetryReady ||
+        status.lastArticleRunUtc === 0 ||
+        now - status.lastArticleRunUtc >= requiredIntervalMs;
 
       if (!isPeakSlot && !isArticleDue) continue;
+      if (retryState && !isRetryReady && !isPeakSlot) continue;
 
       const cadenceType: CadenceType = isPeakSlot ? 'peak_hour_video' : '14_min_article';
       let topic = AUTOPILOT_TOPICS[Math.floor(now / 60000) % AUTOPILOT_TOPICS.length];
@@ -2021,6 +2202,7 @@ async function startServer() {
           ...(isPeakSlot ? { videoSlotKey: bdtSlotKey } : {}),
           tenantId,
         });
+        articleRetryByTenant.delete(tenantId);
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : String(err ?? 'Autopilot cycle error');
         const safeMsg = rawMsg
@@ -2028,7 +2210,15 @@ async function startServer() {
           .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[REDACTED_KEY]')
           .replace(/(sk-|gsk_|or-)[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
           .slice(0, 400);
-        console.error(`[autopilot] ${tenantId} ${cadenceType} failed: ${safeMsg}`);
+        const nextAttempts = (articleRetryByTenant.get(tenantId)?.attempts ?? 0) + 1;
+        const backoffMs = Math.min(14 * 60 * 1000, 2 * 60 * 1000 * Math.pow(2, nextAttempts - 1));
+        articleRetryByTenant.set(tenantId, {
+          attempts: nextAttempts,
+          nextRetryAtMs: Date.now() + backoffMs,
+        });
+        console.error(
+          `[autopilot] ${tenantId} ${cadenceType} failed (retry #${nextAttempts} in ${Math.round(backoffMs / 60000)}m): ${safeMsg}`,
+        );
         updateSchedulerRun(cadenceType, 'AUTOPILOT_FALLBACK_NOTE', safeMsg, tenantId, isPeakSlot ? bdtSlotKey : undefined);
       } finally {
         activePipelineTenants.delete(tenantId);

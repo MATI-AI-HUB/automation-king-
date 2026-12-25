@@ -107,6 +107,29 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+const GEO_BLEED_GROUPS: Array<{ key: string; pattern: RegExp }> = [
+  { key: "russia_moscow", pattern: /\b(russia|russian|moscow|kremlin|putin)\b|(রাশিয়া|রাশিয়া|মস্কো|ক্রেমলিন|পুতিন)/i },
+  { key: "ukraine_kyiv", pattern: /\b(ukraine|ukrainian|kyiv|zelensky)\b|(ইউক্রেন|কিয়েভ|কিয়েভ|জেলেনস্কি)/i },
+  { key: "israel_gaza", pattern: /\b(israel|israeli|gaza|hamas|tel aviv|khan younis)\b|(ইসরায়েল|ইসরায়েল|গাজা|হামাস|খান ইউনিস)/i },
+  { key: "iran_tehran", pattern: /\b(iran|iranian|tehran)\b|(ইরান|তেহরান)/i },
+  { key: "china_beijing", pattern: /\b(china|chinese|beijing)\b|(চীন|বেইজিং)/i },
+  { key: "india_delhi", pattern: /\b(india|indian|new delhi|modi)\b|(ভারত|নয়াদিল্লি|নয়াদিল্লি|মোদি)/i },
+  { key: "pakistan_islamabad", pattern: /\b(pakistan|pakistani|islamabad)\b|(পাকিস্তান|ইসলামাবাদ)/i },
+  { key: "uk_london", pattern: /\b(united kingdom|britain|british|london|westminster|\buk\b)\b|(যুক্তরাজ্য|ব্রিটেন|লন্ডন|ওয়েস্টমিনস্টার|ওয়েস্টমিনস্টার)/i },
+  { key: "us_washington", pattern: /\b(united states|american|washington|white house|pentagon|\busa?\b)\b|(যুক্তরাষ্ট্র|আমেরিকা|ওয়াশিংটন|ওয়াশিংটন|হোয়াইট হাউস|পেন্টাগন)/i },
+  { key: "japan_tokyo", pattern: /\b(japan|japanese|tokyo)\b|(জাপান|টোকিও)/i },
+];
+
+function detectSingleSourceBleed(sourceText: string, draftText: string): string[] {
+  const flagged: string[] = [];
+  for (const group of GEO_BLEED_GROUPS) {
+    if (group.pattern.test(draftText) && !group.pattern.test(sourceText)) {
+      flagged.push(group.key);
+    }
+  }
+  return flagged;
+}
+
 function decision(title: string, content: string, category: CategoryKey): Decision {
   const text = `${title} ${content}`.toLowerCase();
 
@@ -201,7 +224,7 @@ async function rewriteOnce(item: QueueItem): Promise<Rewrite> {
 1. শুধু প্রদত্ত উৎসের শিরোনাম ও বিবরণে থাকা তথ্য ব্যবহার করবে।
 2. কোনো নতুন নাম, সংখ্যা, স্থান, সময়, অভিযোগ বা কারণ যোগ করবে না।
 3. অনিশ্চিত তথ্যকে নিশ্চিত হিসেবে লিখবে না।
-4. content_bn 180-400 শব্দের পূর্ণ বাংলা সংবাদ; লিড ও আরও ৩-৫ অনুচ্ছেদ; কমপক্ষে ৪৫০ বাংলা অক্ষর।
+4. content_bn 180-250 শব্দের পূর্ণ বাংলা সংবাদ; লিড ও আরও ৩-৪ অনুচ্ছেদ; কমপক্ষে ৪৫০ বাংলা অক্ষর। শব্দসংখ্যা পূরণের জন্য কখনোই অন্য খবরের তথ্য বা কল্পিত ঘটনা যোগ করবে না।
 5. title_bn 8-14 শব্দ; ক্লিকবেট নয়।
 6. excerpt_bn 20-40 শব্দের সারাংশ; নতুন তথ্য যোগ করবে না।
 7. শেষে শুধু এই বাক্য থাকবে: "সূত্র: ${item.source_name}"
@@ -246,7 +269,7 @@ JSON:
                 },
                 content_bn: {
                   type: "string",
-                  description: "Complete Bangla news article body, 180-400 words",
+                  description: "Complete single-source Bangla news article body, 180-250 words",
                 },
                 excerpt_bn: {
                   type: "string",
@@ -642,11 +665,23 @@ Deno.serve(async () => {
       skipped = 1;
     } else {
       const rewritten = await rewrite(queueItem);
-      const publishDecision = decision(
+      const baseDecision = decision(
         rewritten.title_bn,
         rewritten.content_bn,
         rewritten.category_key,
       );
+      const bleedFlags = detectSingleSourceBleed(
+        `${queueItem.title}\n${queueItem.description}`,
+        `${rewritten.title_bn}\n${rewritten.content_bn}`,
+      );
+      const publishDecision: Decision = bleedFlags.length > 0
+        ? {
+          risk_level: "high",
+          status: "pending",
+          editorial_status: "pending_review",
+          review_reason: `Single-source bleed guard flagged ungrounded entities: ${bleedFlags.join(", ")}`,
+        }
+        : baseDecision;
 
       const image = await fetchPexelsImage(rewritten.category_key);
 

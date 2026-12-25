@@ -482,36 +482,51 @@ export async function executeAiWithFailover(
     }
     let lastProviderTrace: ProviderAttemptTrace | null = null;
     for (const model of modelsToTry) {
-      const mt0 = performance.now();
-      try {
-        if (provider === 'gemini') {
-          const res = await geminiRunner({
-            apiKey, model, input: options.prompt, systemInstruction: options.systemInstruction,
-            jsonSchema: options.task === 'json' ? options.jsonSchema : undefined,
-            useGoogleSearch: Boolean(options.useGoogleSearch),
-          });
-          const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'succeeded', latencyMs: Math.round(performance.now() - mt0), atUtc: new Date().toISOString() };
-          traces.push(trace); recordDiagnostic(trace);
-          return { text: res.outputText, providerUsed: provider, modelUsed: model, traces, citations: res.citations ?? [] };
-        } else {
-          const rawText = await callOpenAiCompatibleProvider({
-            provider, apiKey, model, endpoint: cfg.endpoint, systemInstruction: options.systemInstruction,
-            prompt: options.prompt, expectJson: options.task === 'json', jsonSchema: options.jsonSchema, timeoutMs, fetchImpl,
-          });
-          if (options.task === 'json') parseJsonWithFenceStrip<Record<string, unknown>>(rawText);
-          const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'succeeded', latencyMs: Math.round(performance.now() - mt0), atUtc: new Date().toISOString() };
-          traces.push(trace); recordDiagnostic(trace);
-          return { text: rawText, providerUsed: provider, modelUsed: model, traces, citations: [] };
+      const maxTransientAttempts = 2;
+      for (let attempt = 1; attempt <= maxTransientAttempts; attempt += 1) {
+        const mt0 = performance.now();
+        try {
+          if (provider === 'gemini') {
+            const res = await geminiRunner({
+              apiKey, model, input: options.prompt, systemInstruction: options.systemInstruction,
+              jsonSchema: options.task === 'json' ? options.jsonSchema : undefined,
+              useGoogleSearch: Boolean(options.useGoogleSearch),
+            });
+            const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'succeeded', latencyMs: Math.round(performance.now() - mt0), atUtc: new Date().toISOString() };
+            traces.push(trace); recordDiagnostic(trace);
+            return { text: res.outputText, providerUsed: provider, modelUsed: model, traces, citations: res.citations ?? [] };
+          } else {
+            const rawText = await callOpenAiCompatibleProvider({
+              provider, apiKey, model, endpoint: cfg.endpoint, systemInstruction: options.systemInstruction,
+              prompt: options.prompt, expectJson: options.task === 'json', jsonSchema: options.jsonSchema, timeoutMs, fetchImpl,
+            });
+            if (options.task === 'json') parseJsonWithFenceStrip<Record<string, unknown>>(rawText);
+            const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'succeeded', latencyMs: Math.round(performance.now() - mt0), atUtc: new Date().toISOString() };
+            traces.push(trace); recordDiagnostic(trace);
+            return { text: rawText, providerUsed: provider, modelUsed: model, traces, citations: [] };
+          }
+        } catch (err) {
+          const httpStatus = err instanceof ProviderHttpError ? err.httpStatus : undefined;
+          const reason = sanitizeErrorReason(err);
+          const isTransient =
+            httpStatus === 429 ||
+            (typeof httpStatus === 'number' && httpStatus >= 500) ||
+            /timeout|timed out|abort|econnreset|network|fetch failed/i.test(reason);
+
+          if (isTransient && attempt < maxTransientAttempts && !deps.fetchImpl && !deps.geminiRunner) {
+            const delayMs = 600 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 250);
+            await new Promise((r) => setTimeout(r, delayMs));
+            continue;
+          }
+
+          const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'failed', ...(httpStatus ? { httpStatus } : {}), latencyMs: Math.round(performance.now() - mt0), errorReason: reason, atUtc: new Date().toISOString() };
+          lastProviderTrace = trace; recordDiagnostic(trace);
+          console.warn(`[aiRouter] ${provider} (${model}) failed task=${options.task} status=${httpStatus ?? 'n/a'} reason=${reason}`);
+          if (httpStatus === 401 || httpStatus === 403) { setModelCooldown(provider, model, 10); break; }
+          if (httpStatus === 429 || /429|quota|rate limit|resource_exhausted/i.test(reason)) { setModelCooldown(provider, model, 3); break; }
+          if (httpStatus === 402 || httpStatus === 404 || /unavailable|not found|does not exist|credits|budget/i.test(reason)) { setModelCooldown(provider, model, 60); break; }
+          break;
         }
-      } catch (err) {
-        const httpStatus = err instanceof ProviderHttpError ? err.httpStatus : undefined;
-        const reason = sanitizeErrorReason(err);
-        const trace: ProviderAttemptTrace = { provider, model, task: options.task, status: 'failed', ...(httpStatus ? { httpStatus } : {}), latencyMs: Math.round(performance.now() - mt0), errorReason: reason, atUtc: new Date().toISOString() };
-        lastProviderTrace = trace; recordDiagnostic(trace);
-        console.warn(`[aiRouter] ${provider} (${model}) failed task=${options.task} status=${httpStatus ?? 'n/a'} reason=${reason}`);
-        if (httpStatus === 401 || httpStatus === 403) { setModelCooldown(provider, model, 10); break; }
-        if (httpStatus === 429 || /429|quota|rate limit|resource_exhausted/i.test(reason)) { setModelCooldown(provider, model, 15); continue; }
-        if (httpStatus === 402 || httpStatus === 404 || /unavailable|not found|does not exist|credits|budget/i.test(reason)) { setModelCooldown(provider, model, 60); continue; }
       }
     }
     if (lastProviderTrace) traces.push(lastProviderTrace);

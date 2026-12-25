@@ -228,6 +228,8 @@ class ScheduleAndAudioFilterTests(unittest.TestCase):
         mixed = worker.build_audio_filter_chain(has_music_bed=True)
         self.assertIn("amix=inputs=2", mixed)
         self.assertNotIn("localhost", worker.resolve_site_domain())
+        self.assertEqual(worker.resolve_video_resolution("720p"), (1280, 720))
+        self.assertEqual(worker.resolve_video_resolution("1080p"), (1920, 1080))
 
 
 class RealFfmpegSmokeTest(unittest.TestCase):
@@ -240,6 +242,7 @@ class RealFfmpegSmokeTest(unittest.TestCase):
             img = tmp / "frame.png"
             wav = tmp / "voice.wav"
             out = tmp / "out.mp4"
+            thumb = tmp / "out_thumb.jpg"
 
             subprocess.run(
                 [ffmpeg, "-y", "-f", "lavfi", "-i", "color=c=#0A0F1A:s=1280x720:d=1", "-frames:v", "1", str(img)],
@@ -257,6 +260,9 @@ class RealFfmpegSmokeTest(unittest.TestCase):
             self.assertGreater(out.stat().st_size, 1024)
             dur = worker.probe_duration_sec(ffprobe, out)
             self.assertGreater(dur, 1.5)
+            worker.export_story_thumbnail(ffmpeg, out, thumb, width=1280, height=720)
+            self.assertTrue(thumb.is_file())
+            self.assertGreater(thumb.stat().st_size, 512)
 
 
 if __name__ == "__main__":

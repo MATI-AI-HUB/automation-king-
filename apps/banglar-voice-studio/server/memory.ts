@@ -1852,14 +1852,18 @@ function inferEditorialCategory(
   const combinedSource = `${sourceName || ''}`;
   const isBanglaLocal = BANGLADESH_LOCAL_RE.test(headline || '');
 
-  if (isGenericNational && !isBanglaLocal) {
-    if (FOREIGN_SOURCE_RE.test(combinedSource) || FOREIGN_TOPIC_RE.test(headline || '')) {
+  // Check explicit subject desks FIRST so "BBC Science" -> Science, "NPR Technology" -> Tech.
+  if (isGenericNational) {
+    if (/science/i.test(combinedSource)) return 'বিজ্ঞান';
+    if (/\btech|technology/i.test(combinedSource)) return 'প্রযুক্তি';
+    if (/health/i.test(combinedSource)) return 'স্বাস্থ্য';
+    if (/sport/i.test(combinedSource)) return 'খেলাধুলা';
+    if (/business|econom/i.test(combinedSource)) return 'বাণিজ্য';
+    if (/climate|environment/i.test(combinedSource)) return 'জলবায়ু';
+    if (!isBanglaLocal && (FOREIGN_SOURCE_RE.test(combinedSource) || FOREIGN_TOPIC_RE.test(headline || ''))) {
       return 'আন্তর্জাতিক';
     }
   }
-  if (/science/i.test(combinedSource) && isGenericNational) return 'বিজ্ঞান';
-  if (/tech/i.test(combinedSource) && isGenericNational) return 'প্রযুক্তি';
-  if (/health/i.test(combinedSource) && isGenericNational) return 'স্বাস্থ্য';
   if (catLower === 'national') return 'জাতীয়';
   if (catLower === 'international') return 'আন্তর্জাতিক';
   if (catLower === 'world') return 'বিশ্ব';
@@ -2295,6 +2299,86 @@ export function upsertDailyEpaperFromArticle(
     sections: nextSections,
     coverImageUrl: article.imageUrl,
     taslCredit: article.photoCredit,
+    createdAtUtc: new Date().toISOString(),
+  };
+
+  upsertEpaperEdition(edition, safeTenantId);
+  return edition;
+}
+
+/**
+ * Compiles a complete daily digital broadsheet e-Paper edition for a BDT date
+ * using the top verified articles published that day (or the latest verified
+ * articles if fewer exist). Never uses placeholder sample_dhaka.jpg covers.
+ */
+export function compileDailyEpaperEdition(
+  targetBdtDate?: string,
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): EpaperEditionRecord | null {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const bdtDate =
+    targetBdtDate && /^\d{4}-\d{2}-\d{2}$/.test(targetBdtDate)
+      ? targetBdtDate
+      : new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const recentArticles = listPublicArticles(40, safeTenantId, 0, true);
+  if (recentArticles.length === 0) return null;
+
+  const timestamps = listPublicArticleTimestamps(60, safeTenantId);
+  const sameDay = recentArticles.filter((a) => {
+    const iso = timestamps[a.slug];
+    if (!iso) return false;
+    const ms = Date.parse(iso);
+    if (Number.isNaN(ms)) return false;
+    const artBdtDate = new Date(ms + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    return artBdtDate === bdtDate;
+  });
+
+  const selected = (sameDay.length >= 4 ? sameDay : recentArticles).slice(0, 8);
+  const lead = selected[0];
+  if (!lead) return null;
+
+  const validCoverArticle = selected.find(
+    (a) =>
+      a.imageUrl &&
+      !/sample_dhaka\.jpg|picsum\.photos|\/assets\/|tier7/i.test(a.imageUrl),
+  );
+
+  let formattedDateBn = bdtDate;
+  try {
+    formattedDateBn = new Intl.DateTimeFormat('bn-BD', {
+      timeZone: 'Asia/Dhaka',
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(`${bdtDate}T00:05:00+06:00`));
+  } catch {
+    // Retain ISO date string
+  }
+
+  const id =
+    safeTenantId === DEFAULT_DB_TENANT_ID
+      ? `epaper_${bdtDate.replace(/-/g, '_')}`
+      : `epaper_${safeTenantId}_${bdtDate.replace(/-/g, '_')}`;
+
+  const sections = selected.map((art, idx) => ({
+    pageNumber: idx + 1,
+    sectionBn: idx === 0 ? 'প্রথম পাতা' : art.category || 'বিশেষ প্রতিবেদন',
+    headlineBn: art.headline,
+    summaryBn: art.deck.slice(0, 180),
+  }));
+
+  const edition: EpaperEditionRecord = {
+    id,
+    editionDate: bdtDate,
+    editionLabelBn: `${formattedDateBn} · ঢাকা ডিজিটাল সংস্করণ`,
+    leadHeadlineBn: lead.headline,
+    leadSummaryBn: lead.deck.slice(0, 220),
+    pageCount: Math.max(8, sections.length),
+    sections,
+    coverImageUrl: validCoverArticle?.imageUrl ?? '',
+    taslCredit: validCoverArticle?.photoCredit ?? 'বাংলার ভয়েস প্রিন্ট ডেস্ক',
     createdAtUtc: new Date().toISOString(),
   };
 
@@ -2806,7 +2890,7 @@ if (ALLOW_SEED_DATA && epaperCnt === 0) {
           summaryBn: 'স্বয়ংক্রিয় প্রি-পাবলিশ ফ্যাক্ট-চেক ও ১৪৯ শব্দ/মিনিট ভয়েস স্বাভাবিকীকরণ।',
         },
       ],
-      coverImageUrl: '/api/media/sample_dhaka.jpg',
+      coverImageUrl: '',
       taslCredit: 'Dhaka Morning Broadsheet | BVAI Print Desk | Wikimedia Commons | CC-BY-4.0',
       createdAtUtcMs: nowUtc,
     },
@@ -3210,7 +3294,7 @@ export async function bootstrapDatabaseBridge(
           String(e.lead_summary_bn ?? ''),
           Number(e.page_count) || 8,
           secJson,
-          String(e.cover_image_url ?? '/api/media/sample_dhaka.jpg'),
+          String(e.cover_image_url ?? ''),
           String(e.tasl_credit ?? ''),
           Number(e.created_at_utc) || Date.now(),
         );

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Pause,
   Play,
+  Radio,
   RotateCcw,
   RotateCw,
   SkipForward,
@@ -9,14 +10,19 @@ import {
   X,
 } from 'lucide-react';
 import type { NewsArticle } from '../data/newsroomData';
+import type { LiveStreamInfo } from './PublicPortalExtras';
 
 interface AudioMiniPlayerProps {
   article: NewsArticle | null;
   isPlaying: boolean;
+  liveStream?: LiveStreamInfo | null;
+  isLiveDockOpen?: boolean;
   lang?: 'bn' | 'en';
   onTogglePlay: () => void;
   onNext: () => void;
   onClose: () => void;
+  onOpenLiveDock?: () => void;
+  onCloseLiveDock?: () => void;
 }
 
 function formatBanglaTime(totalSeconds: number): string {
@@ -61,10 +67,14 @@ function playBroadcastChime() {
 export function AudioMiniPlayer({
   article,
   isPlaying,
+  liveStream,
+  isLiveDockOpen = false,
   lang = 'bn',
   onTogglePlay,
   onNext,
   onClose,
+  onOpenLiveDock,
+  onCloseLiveDock,
 }: AudioMiniPlayerProps) {
   const [elapsed, setElapsed] = useState(0);
   const [speed, setSpeed] = useState<1 | 1.25 | 1.5>(1);
@@ -162,6 +172,49 @@ export function AudioMiniPlayer({
     }
   }, [article]);
 
+  if (!article && !isLiveDockOpen) return null;
+
+  if (isLiveDockOpen && !article && liveStream?.embedUrl) {
+    return (
+      <aside
+        aria-label={lang === 'en' ? 'Live TV Mini Player' : 'লাইভ টিভি মিনি-প্লেয়ার'}
+        className="fixed right-0 bottom-0 left-0 z-50 border-t-2 border-[var(--nyt-border-strong)] bg-[#0A0F1A] text-white sm:right-5 sm:bottom-5 sm:left-auto sm:w-[340px] sm:rounded-sm sm:border"
+      >
+        <div className="flex items-center justify-between gap-2 px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Radio className="h-4 w-4 shrink-0 text-[#D9232E]" aria-hidden="true" />
+            <span className="font-bangla truncate text-xs font-bold">
+              {liveStream.isLive
+                ? lang === 'en'
+                  ? 'LIVE TV · Banglar Voice'
+                  : 'লাইভ টিভি · বাংলার ভয়েস'
+                : lang === 'en'
+                  ? 'LIVE TV Stream'
+                  : 'লাইভ টিভি স্ট্রিম'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onCloseLiveDock}
+            aria-label={lang === 'en' ? 'Close Live TV player' : 'লাইভ টিভি প্লেয়ার বন্ধ করুন'}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-sm text-white hover:bg-white/10"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="relative aspect-video w-full bg-black">
+          <iframe
+            src={`${liveStream.embedUrl}${liveStream.embedUrl.includes('?') ? '&' : '?'}autoplay=1`}
+            title={liveStream.title || 'Banglar Voice Live TV'}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+            className="h-full w-full border-0"
+          />
+        </div>
+      </aside>
+    );
+  }
+
   if (!article) return null;
 
   const progressPct = Math.min(
@@ -230,7 +283,7 @@ export function AudioMiniPlayer({
               if (audioRef.current) audioRef.current.currentTime = next;
             }}
             aria-label="১৫ সেকেন্ড পেছনে যান"
-            className="hidden h-10 w-10 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)] sm:inline-flex"
+            className="hidden h-11 w-11 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)] sm:inline-flex"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -242,7 +295,7 @@ export function AudioMiniPlayer({
               onTogglePlay();
             }}
             aria-label={isPlaying ? 'বিরতি দিন' : 'চালান'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-sm bg-[var(--nyt-editorial-blue)] text-[var(--nyt-accent-ink)] transition-opacity hover:opacity-90"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-sm bg-[var(--nyt-editorial-blue)] text-[var(--nyt-accent-ink)] transition-opacity hover:opacity-90"
           >
             {isPlaying ? (
               <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -259,7 +312,7 @@ export function AudioMiniPlayer({
               if (audioRef.current) audioRef.current.currentTime = next;
             }}
             aria-label="১৫ সেকেন্ড সামনে যান"
-            className="hidden h-10 w-10 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)] sm:inline-flex"
+            className="hidden h-11 w-11 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)] sm:inline-flex"
           >
             <RotateCw className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -268,7 +321,7 @@ export function AudioMiniPlayer({
             type="button"
             onClick={onNext}
             aria-label="পরবর্তী বুলেটিন"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)]"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)]"
           >
             <SkipForward className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -277,16 +330,28 @@ export function AudioMiniPlayer({
             type="button"
             onClick={cycleSpeed}
             aria-label={`${speed}x গতি পরিবর্তন`}
-            className="hidden h-10 min-w-[44px] items-center justify-center rounded-sm border border-[var(--nyt-border)] px-2 text-xs font-semibold tabular-nums text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)] sm:inline-flex"
+            className="hidden h-11 min-w-[44px] items-center justify-center rounded-sm border border-[var(--nyt-border)] px-2 text-xs font-semibold tabular-nums text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)] sm:inline-flex"
           >
             {speed}x
           </button>
+
+          {liveStream?.embedUrl && onOpenLiveDock && (
+            <button
+              type="button"
+              onClick={onOpenLiveDock}
+              aria-label={lang === 'en' ? 'Switch to Live TV' : 'লাইভ টিভিতে যান'}
+              className="font-bangla inline-flex h-11 shrink-0 items-center gap-1.5 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-well)] px-2.5 text-xs font-bold text-[var(--nyt-signal-red-ink)] transition-colors hover:bg-[var(--nyt-surface)]"
+            >
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{lang === 'en' ? 'Live TV' : 'লাইভ টিভি'}</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={onClose}
             aria-label="প্লেয়ার বন্ধ করুন"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)]"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-sm border border-[var(--nyt-border)] text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

@@ -34,7 +34,12 @@ import {
 import { evaluateBroadcastQcGate, getEditorialRepairCheckIds } from './qcGate.ts';
 import { mirrorMediaFileToObjectStorage } from './objectStorage.ts';
 import { dispatchGitHubVideoRenderFallback } from './renderFallback.ts';
-import { fetchLightweightWireContext, isSensitiveStoryText } from './retriever.ts';
+import {
+  checkSingleSourceConsistency,
+  fetchLightweightWireContext,
+  isSensitiveStoryText,
+  selectPrimaryWireItem,
+} from './retriever.ts';
 import type {
   AiProviderId,
   BroadcastPackageRecord,
@@ -184,22 +189,27 @@ Extract only confirmed facts (Who, What, Where, When, Causes/Impact, Current Sta
   }
 
   const wireContext = await wirePromise;
-  const wireBriefText =
-    wireContext.items.length > 0
-      ? wireContext.items
-          .map((w) => `- [${w.sourceName}] (${w.url}) ${w.title}: ${w.summaryText}`)
-          .join('\n')
-      : 'None matched directly.';
+  // Strict single-source isolation: select ONLY one matching verified wire dispatch
+  // so unrelated stories from RSS feeds can never bleed into a single article.
+  const primaryWireItem = selectPrimaryWireItem(wireContext.items, 0.35);
+  const wireBriefText = primaryWireItem
+    ? `[${primaryWireItem.sourceName}] (${primaryWireItem.url})\nTitle: ${primaryWireItem.title}\nPublished: ${primaryWireItem.publishedAt || 'recent'}\nCleaned Text: ${primaryWireItem.summaryText}`
+    : 'None matched directly.';
 
   let groundedBrief = geminiBrief;
   if (!groundedBrief) {
+    if (!primaryWireItem) {
+      throw new Error(
+        `No matching single-source wire dispatch found for "${params.topicQuery}"${retrievalFailureNote ? ` (${retrievalFailureNote})` : ''}.`,
+      );
+    }
     const fallbackBrief = await executeAiWithFailover({
       task: 'text',
       chain: ['groq', 'openrouter', 'meta', 'agnes'],
       tenantId: safeTenantId,
       systemInstruction:
-        'You are a strict fact verification assistant. Summarize ONLY verifiable facts from the provided approved RSS wire dispatches and query context. Never invent dates or statistics.',
-      prompt: `Topic Query: "${params.topicQuery}"\n\nApproved Wire Dispatches:\n${wireBriefText}\n\nExtract confirmed Who, What, Where, When, Causes/Impact, and Current Status points.`,
+        'You are a strict single-source fact verification assistant. Summarize ONLY verifiable facts from the ONE provided wire dispatch below. Never merge outside stories, and never invent names, countries, dates, or statistics.',
+      prompt: `Topic Query: "${params.topicQuery}"\n\nPrimary Verified Wire Dispatch (SINGLE SOURCE):\n${wireBriefText}\n\nExtract confirmed Who, What, Where, When, Causes/Impact, and Current Status points strictly from this single dispatch.`,
     });
     groundedBrief = fallbackBrief.text;
     primaryProviderUsed = fallbackBrief.providerUsed;
@@ -213,23 +223,27 @@ Extract only confirmed facts (Who, What, Where, When, Causes/Impact, Current Sta
   }
 
   const citationMap = new Map<string, AiCitationItem>();
+  if (primaryWireItem) {
+    citationMap.set(primaryWireItem.url, {
+      name: `${primaryWireItem.sourceName}: ${primaryWireItem.title}`.slice(0, 90),
+      url: primaryWireItem.url,
+      relevance_score: primaryWireItem.relevanceScore,
+    });
+  }
   for (const c of geminiCitations) {
     if (!citationMap.has(c.url)) {
       citationMap.set(c.url, c);
     }
   }
 
-  for (const wireItem of wireContext.items) {
-    if (!citationMap.has(wireItem.url) && wireItem.relevanceScore >= 0.25) {
-      citationMap.set(wireItem.url, {
-        name: `${wireItem.sourceName}: ${wireItem.title}`.slice(0, 90),
-        url: wireItem.url,
-        relevance_score: wireItem.relevanceScore,
-      });
-    }
-  }
-
-  const verifiedSources = Array.from(citationMap.values()).slice(0, 5);
+  const verifiedSources = Array.from(citationMap.values()).slice(0, 3);
+  const singleSourceEvidenceText = [
+    params.topicQuery,
+    groundedBrief,
+    primaryWireItem ? `${primaryWireItem.title} ${primaryWireItem.summaryText}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   // Module 3 + Editor-in-Chief + Fact-Checker: Strict JSON Schema Synthesis with 5-Provider Failover
   let synthesisResult = await executeAiWithFailover({
@@ -239,27 +253,26 @@ Extract only confirmed facts (Who, What, Where, When, Causes/Impact, Current Sta
     systemInstruction: `You are the BVAI News Editor-in-Chief and Fact-Checker for 'বাংলার ভয়েস' (Banglar Voice).
 Strict rules:
 1. Classify category strictly as one of: ${PORTAL_CATEGORIES.join(', ')}.
-2. Rewrite completely copyright-free in standard Bangladeshi Bengali (প্রমিত বাংলা) using the Inverted Pyramid format:
+2. SINGLE-SOURCE ISOLATION: Report ONLY the single news event in the provided primary verified brief. NEVER combine, stitch, or mention unrelated news items, foreign courts, secondary countries, or unrelated people.
+3. Rewrite completely copyright-free in standard Bangladeshi Bengali (প্রমিত বাংলা) using the Inverted Pyramid format:
    - 1st sentence: Who, What, Where, When (core news).
-   - Middle: max 2 key causes or impacts.
+   - Middle: max 2 key causes or impacts from this SAME story.
    - Final sentence: Current status or next steps.
-3. NEVER include raw URLs or @gmail addresses inside headline_bn, screen_headline_bn, rewritten_body_bn, or broadcast_script_bn.
-4. Keep headline_bn and screen_headline_bn concise (<= 75 characters).
-5. rewritten_body_bn MUST contain 220-450 standard Bangla words using only sourced facts; if the sources cannot support that length, flag for human review rather than padding. broadcast_script_bn MUST be strictly between ${wordBudget.minWords} and ${wordBudget.maxWords} words (for a ${targetSec}-second broadcast at 149 WPM).
-6. Keep every broadcast sentence 12-15 words max, serious neutral Somoy TV / Jamuna TV anchor tone, zero exclamation or question marks, use commas (,) and danda (।).
-7. Spell out numbers, dates, percentages, and abbreviations in standard Bengali words or clear numeric tokens for the downstream normalizer.
-8. Set verification_status to "FLAGGED_FOR_HUMAN_REVIEW" if any key detail lacks corroboration or sources < 1; otherwise "VERIFIED".
-9. visual_search_query_en must follow "[Event] [Location] [Subject]" in concise English keywords for Wikimedia Commons / Internet Archive / LoC search.
-10. Attribute key claims naturally in spoken Bangla (e.g., "সংশ্লিষ্ট সূত্রে জানা গেছে", "সরকারি বিজ্ঞপ্তিতে বলা হয়েছে") without mentioning raw URLs.
-11. Never output Latin/English acronyms (like BNP, RAB, IMF, GDP, UN) in broadcast_script_bn; write all acronyms phonetically in Bangla script (বিএনপি, র‍্যাব, আইএমএফ, জিডিপি, জাতিসংঘ).
-12. Use crisp, active-voice Dhaka broadcast Bangla (চলিত রীতি) and avoid robotic filler phrases like "উল্লেখ্য যে" or "পরিশেষে বলা যায়".`,
+4. NEVER include raw URLs or @gmail addresses inside headline_bn, screen_headline_bn, rewritten_body_bn, or broadcast_script_bn.
+5. Keep headline_bn and screen_headline_bn concise (<= 75 characters).
+6. rewritten_body_bn MUST contain 180-250 standard Bangla words using only sourced facts from this single story; if the source cannot support that length, flag for human review rather than padding with unrelated stories. broadcast_script_bn MUST be strictly between ${wordBudget.minWords} and ${wordBudget.maxWords} words (for a ${targetSec}-second broadcast at 149 WPM).
+7. Keep every broadcast sentence 12-15 words max, serious neutral Somoy TV / Jamuna TV anchor tone, zero exclamation or question marks, use commas (,) and danda (।).
+8. Spell out numbers, dates, percentages, and abbreviations in standard Bengali words or clear numeric tokens for the downstream normalizer.
+9. Set verification_status to "FLAGGED_FOR_HUMAN_REVIEW" if any key detail lacks corroboration or sources < 1; otherwise "VERIFIED".
+10. visual_search_query_en must follow "[Event] [Location] [Subject]" in concise English keywords for Pexels / Pixabay / Wikimedia Commons search.
+11. Attribute key claims naturally in spoken Bangla (e.g., "সংশ্লিষ্ট সূত্রে জানা গেছে", "সরকারি বিজ্ঞপ্তিতে বলা হয়েছে") without mentioning raw URLs.
+12. Never output Latin/English acronyms (like BNP, RAB, IMF, GDP, UN) in broadcast_script_bn; write all acronyms phonetically in Bangla script (বিএনপি, র‍্যাব, আইএমএফ, জিডিপি, জাতিসংঘ).
+13. Use crisp, active-voice Dhaka broadcast Bangla (চলিত রীতি) and avoid robotic filler phrases like "উল্লেখ্য যে" or "পরিশেষে বলা যায়".`,
     prompt: `Topic Query: ${params.topicQuery}
 
-Verified Grounded Brief:
+Primary Verified Brief (SINGLE SOURCE — do NOT add other stories):
 ${groundedBrief}
-
-Approved Wire Context:
-${wireBriefText}
+${primaryWireItem ? `\nMatched Primary Wire Dispatch:\n${wireBriefText}` : ''}
 
 Verified Source Count: ${verifiedSources.length}`,
   });
@@ -425,6 +438,8 @@ ${JSON.stringify(editorial)}`,
     headlineBn: editorial.screen_headline_bn || editorial.headline_bn,
     accentColor,
     tenantId: safeTenantId,
+    preferredSourceImageUrl: primaryWireItem?.imageUrl,
+    sourceArticleUrl: primaryWireItem?.url ?? verifiedSources[0]?.url,
   });
 
   // Strict 3-element rule: 1 visual + 1 headline + 1 unified micro-label
@@ -514,6 +529,16 @@ ${JSON.stringify(editorial)}`,
   }
   if (!visualResult.contextualWeatherShadowMatch) {
     holdReasons.push('visual_context_mismatch');
+  }
+  const consistencyCheck = checkSingleSourceConsistency(
+    singleSourceEvidenceText,
+    `${editorial.headline_bn}\n${editorial.rewritten_body_bn}\n${normalizedScript.normalizedText}`,
+  );
+  if (!consistencyCheck.passed) {
+    holdReasons.push('cross_story_bleed');
+    pipelineNotes.push(
+      `Single-source bleed guard flagged ungrounded entities: ${consistencyCheck.bleedFlags.join(', ')}`,
+    );
   }
   const initialStatus: VerificationStatus =
     holdReasons.length > 0 ? 'FLAGGED_FOR_HUMAN_REVIEW' : 'VERIFIED';

@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "backfill:photos": "tsx scripts/backfill-photos.ts",
     "audit:styles": "node scripts/audit-styles.mjs",
     "audit:visual": "node scripts/audit-visual-diff.mjs",
     "audit:policy": "node scripts/audit-policy.mjs",
