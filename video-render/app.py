@@ -4,7 +4,7 @@ Stdlib + edge-tts + FFmpeg. One job at a time, one encode per job, temp files de
 Triggered by POST /render (header x-render-secret), normally from Supabase pg_cron 10 times a day.
 Editorial rule: reporter content (field_report_id set) is used only when human_verified is true.
 """
-import datetime as dt, hmac, html, json, os, re, subprocess, tempfile, threading, time
+import datetime as dt, hmac, html, json, os, re, shutil, subprocess, tempfile, threading, time
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -138,7 +138,7 @@ def make_script(article):
 
 
 # ---------- voice ----------
-def run(cmd, cwd=None, timeout=1500):
+def run(cmd, cwd=None, timeout=2400):
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if p.returncode:
         raise RuntimeError(f"{cmd[0]} failed: {p.stderr[-600:]}")
@@ -215,6 +215,71 @@ def brand_card(tmp):
     return ["card.png"]
 
 
+# ---------- stock footage (Pexels licence: free to use, credit kept) ----------
+def pexels_clips(keywords, tmp, want=4):
+    """Portrait clips, streamed to disk with a 30MB cap each. Returns (files, credits)."""
+    clips, credits, seen = [], [], set()
+    key = env("PEXELS_API_KEY")
+    for term in (keywords if key else []):
+        if len(clips) >= want:
+            break
+        try:
+            q = urllib.parse.urlencode({"query": term, "orientation": "portrait", "per_page": 6})
+            found = http("https://api.pexels.com/videos/search?" + q, headers={"Authorization": key})["videos"]
+            taken = 0
+            for v in found:
+                if len(clips) >= want or taken >= 2:
+                    break
+                files = [f for f in v["video_files"] if f.get("file_type") == "video/mp4"
+                         and 640 <= (f.get("width") or 0) <= 1080]
+                if v["id"] in seen or not files:
+                    continue
+                seen.add(v["id"])
+                link = min(files, key=lambda f: abs(f["width"] - W))["link"]
+                name, size = f"c{len(clips)}.mp4", 0
+                req = urllib.request.Request(link, headers={"User-Agent": UA})
+                with urllib.request.urlopen(req, timeout=60) as r, (tmp / name).open("wb") as out:
+                    while chunk := r.read(262144):
+                        size += len(chunk)
+                        if size > 30_000_000:
+                            break
+                        out.write(chunk)
+                if size > 30_000_000:
+                    (tmp / name).unlink()
+                    continue
+                clips.append(name)
+                taken += 1
+                credits.append(f"{v['user']['name']} / Pexels {v['url']}")
+        except Exception as e:
+            log("pexels failed:", e)
+    return clips, credits
+
+
+# ---------- scenes ----------
+X264 = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p"]
+GRADE = "eq=contrast=1.06:saturation=1.12"
+
+
+def render_scene(tmp, source, index, length):
+    """Encode one shot at a time so memory stays flat: motion or footage, colour grade, fade in and out."""
+    fade = f"fade=t=in:st=0:d=0.25,fade=t=out:st={max(0, length - 0.25):.3f}:d=0.25"
+    if source.endswith(".mp4"):
+        inp = ["-stream_loop", "-1", "-i", source]
+        move = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+    else:
+        # Slow camera pan over a slightly enlarged still, alternating direction.
+        big_w, big_h = int(W * 1.12) // 2 * 2, int(H * 1.12) // 2 * 2
+        run(["ffmpeg", "-y", "-v", "error", "-i", source, "-vf", f"scale={big_w}:{big_h}", "-frames:v", "1",
+             f"big{index}.png"], cwd=tmp)
+        inp = ["-loop", "1", "-framerate", str(FPS), "-i", f"big{index}.png"]
+        way = f"t/{length:.3f}" if index % 2 == 0 else f"(1-t/{length:.3f})"
+        move = f"crop={W}:{H}:x='(iw-{W})*{way}':y='(ih-{H})*{way}'"
+    name = f"s{index}.mp4"
+    run(["ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-threads", "1", *inp, "-t", f"{length:.3f}",
+         "-vf", f"{move},fps={FPS},{GRADE},{fade},setsar=1", "-an", *X264, "-crf", "21", name], cwd=tmp)
+    return name
+
+
 # ---------- captions and encode ----------
 def ass_time(t):
     cs = int(round(t * 100))
@@ -228,7 +293,7 @@ def srt_cues(srt):
         yield secs(start), secs(end), " ".join(text.split())
 
 
-def write_ass(tmp, headline, total, stock):
+def write_ass(tmp, headline, total, stock, source_name=""):
     """Headline bar, brand, image label and timed captions. libass shapes Bangla correctly."""
     clean = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     style = "Style: {},Noto Sans Bengali,{},&H00FFFFFF,&H00FFFFFF,{},{},-1,0,0,0,100,100,0,0,3,{},0,{},40,40,{},1"
@@ -239,32 +304,49 @@ def write_ass(tmp, headline, total, stock):
              "MarginR,MarginV,Encoding",
              style.format("Head", 46, "&H002E23D9", "&H002E23D9", 14, 8, 130),
              style.format("Cap", 42, "&H60000000", "&H60000000", 12, 2, 230),
-             style.format("Tag", 26, "&H60000000", "&H60000000", 8, 7, 45), "", "[Events]",
+             style.format("Tag", 26, "&H60000000", "&H60000000", 8, 7, 45),
+             style.format("Strap", 28, "&H00101010", "&H00101010", 8, 2, 150), "", "[Events]",
              "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
-    add = lambda a, b, s, t: lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},{s},,0,0,0,,{clean(t)}")
-    add(0, total, "Head", headline)
+    add = lambda a, b, s, t: lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},{s},,0,0,0,,{t}")
+    add(0, total, "Head", "{\\fad(350,0)}" + clean(headline))
     add(0, total, "Tag", "বাংলার ভয়েস ২৪" + (" | প্রতীকী ছবি" if stock else ""))
+    if source_name:
+        add(0.6, 7, "Strap", "{\\fad(300,300)}সূত্র: " + clean(source_name)[:40])
+    # Red progress bar drawn by libass, growing from left to right.
+    add(0, total, "Cap", "{\\an7\\pos(0,%d)\\bord0\\shad0\\1c&H2E23D9&\\1a&H00&\\fscx0\\t(0,%d,\\fscx100)\\p1}"
+        "m 0 0 l %d 0 %d 10 0 10{\\p0}" % (H - 10, int(total * 1000), W, W))
     for start, end, text in srt_cues((tmp / "voice.srt").read_text(encoding="utf-8")):
         words = text.split()
         chunks = [words[i:i + 6] for i in range(0, len(words), 6)]
         at = start
         for c in chunks:
             step = (end - start) * len(c) / len(words)
-            add(at, at + step, "Cap", " ".join(c))
+            add(at, at + step, "Cap", "{\\fad(80,0)}" + clean(" ".join(c)))
             at += step
     (tmp / "cap.ass").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def encode(tmp, frames, total):
-    each = total / len(frames)
-    listing = "".join(f"file '{f}'\nduration {each:.3f}\n" for f in frames) + f"file '{frames[-1]}'\n"
-    (tmp / "list.txt").write_text(listing)
-    run(["ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-f", "concat", "-safe", "0", "-i", "list.txt",
-         "-i", "voice.mp3", "-vf", f"fps={FPS},ass=cap.ass,format=yuv420p",
-         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",
-         "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-crf", "24",
-         "-maxrate", "2M", "-bufsize", "1M", "-threads", "1",
-         "-c:a", "aac", "-b:a", "128k", "-t", f"{total:.3f}", "-movflags", "+faststart", "out.mp4"], cwd=tmp)
+def encode(tmp, sources, total):
+    """Shots are encoded one by one, joined without re-encoding, then captioned and mixed once."""
+    count = max(len(sources), round(total / 6))
+    length = total / count
+    scenes = [render_scene(tmp, sources[i % len(sources)], i, length + (0.3 if i == count - 1 else 0))
+              for i in range(count)]
+    (tmp / "list.txt").write_text("".join(f"file '{n}'\n" for n in scenes))
+    music = Path(__file__).with_name("music.mp3")  # optional: add only a track you are licensed to use
+    voice = "loudnorm=I=-14:TP=-1.5:LRA=11"
+    inputs = ["-f", "concat", "-safe", "0", "-i", "list.txt", "-i", "voice.mp3"]
+    if music.exists():
+        inputs += ["-stream_loop", "-1", "-i", str(music)]
+        audio = (f"[1:a]apad,asplit[v][key];[2:a]volume=0.18[m];"
+                 f"[m][key]sidechaincompress=threshold=0.03:ratio=8:release=300[d];"
+                 f"[v][d]amix=inputs=2:duration=first:normalize=0,{voice}[a]")
+    else:
+        audio = f"[1:a]apad,{voice}[a]"
+    run(["ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-filter_complex_threads", "1", *inputs,
+         "-filter_complex", f"[0:v]ass=cap.ass[vout];{audio}", "-map", "[vout]", "-map", "[a]", *X264,
+         "-crf", "23", "-maxrate", "3M", "-bufsize", "2M", "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
+         "-t", f"{total:.3f}", "-movflags", "+faststart", "out.mp4"], cwd=tmp)
 
 
 # ---------- publish ----------
@@ -290,11 +372,43 @@ def youtube_upload(path, title, description):
         return http(session, "PUT", f, {"Content-Type": "video/mp4", "Content-Length": str(size)}, timeout=600)["id"]
 
 
+def build_video(article, script, keywords, voice, tmp, on_render=lambda: None):
+    """Voice, footage, captions and encode. Writes tmp/out.mp4; no database or YouTube calls."""
+    total = voice_to_length(script, voice, tmp) + 0.4
+    if total > 60:
+        raise RuntimeError(f"voiceover too long: {total:.1f}s")
+    on_render()
+    clips, clip_credits = pexels_clips(keywords, tmp)
+    frames, image_credits = fetch_images(keywords, tmp, want=max(2, 6 - len(clips)))
+    # Alternate footage and stills for pacing.
+    sources = [x for pair in zip(clips, frames) for x in pair]
+    sources += clips[len(frames):] + frames[len(clips):]
+    write_ass(tmp, plain(article["title_bn"])[:90], total, bool(sources), article.get("source_name") or "")
+    encode(tmp, sources or brand_card(tmp), total)
+    return total, clip_credits + image_credits
+
+
+PREVIEW = Path(tempfile.gettempdir()) / "preview.mp4"
+
+
+def preview_one():
+    """Real script, voice and footage, saved for download only. Nothing is uploaded or recorded."""
+    article = pick_article()
+    if not article:
+        return log("no eligible article")
+    PREVIEW.unlink(missing_ok=True)
+    script, keywords = make_script(article)
+    with tempfile.TemporaryDirectory() as d:
+        total, _ = build_video(article, script, keywords, VOICES[0], Path(d))
+        shutil.move(str(Path(d) / "out.mp4"), PREVIEW)
+    log(f"preview ready: {total:.1f}s")
+
+
 def render_one():
     now = dt.datetime.now(BDT)
     today = now.date().isoformat()
     # A job left running by a restart is closed, never silently retried.
-    stale = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
     db(f"video_generation_jobs?status=in.(queued,scripting,rendering)&updated_at=lt.{stale}&claimed_by=eq.bv-renderer",
        "PATCH", {"status": "failed", "error_log": "stale: renderer restarted"})
     slot = free_slot(today)
@@ -310,14 +424,9 @@ def render_one():
         script, keywords = make_script(article)
         with tempfile.TemporaryDirectory() as d:  # every downloaded asset is deleted on exit
             tmp = Path(d)
-            total = voice_to_length(script, VOICES[slot % 2], tmp) + 0.4
-            if total > 60:
-                raise RuntimeError(f"voiceover too long: {total:.1f}s")
-            set_job(job, status="rendering", script_json={"script": script, "keywords": keywords})
-            frames, credits = fetch_images(keywords, tmp)
-            stock = bool(frames)
-            write_ass(tmp, plain(article["title_bn"])[:90], total, stock)
-            encode(tmp, frames or brand_card(tmp), total)
+            total, credits = build_video(
+                article, script, keywords, VOICES[slot % 2], tmp,
+                lambda: set_job(job, status="rendering", script_json={"script": script, "keywords": keywords}))
             set_job(job, status="needs_review")
             desc = "\n".join([script, "", f"সূত্র: {article.get('source_name') or 'বাংলার ভয়েস ২৪'}",
                               "AI কণ্ঠস্বর ব্যবহার করা হয়েছে।"] + (["ছবি:"] + credits if credits else []))
@@ -345,7 +454,7 @@ def render_one():
 
 
 # ---------- web service ----------
-def worker():
+def worker(task):
     stop = threading.Event()
 
     def keep_awake():  # Render free sleeps after 15 idle minutes; ping only while a job runs
@@ -358,7 +467,7 @@ def worker():
 
     threading.Thread(target=keep_awake, daemon=True).start()
     try:
-        render_one()
+        task()
     except Exception as e:
         log("run failed:", e)
     finally:
@@ -375,19 +484,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def authorised(self):
+        secret = env("RENDER_SECRET")
+        given = self.headers.get("x-render-secret", "")
+        return bool(secret) and hmac.compare_digest(given.encode(), secret.encode())
+
     def do_GET(self):
+        if self.path == "/preview":
+            if not self.authorised():
+                return self.reply(401, {})
+            if not PREVIEW.exists():
+                return self.reply(404, {"ready": False, "busy": LOCK.locked()})
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(PREVIEW.stat().st_size))
+            self.end_headers()
+            with PREVIEW.open("rb") as f:
+                return shutil.copyfileobj(f, self.wfile)
         self.reply(200 if self.path == "/health" else 404, {"ok": self.path == "/health", "busy": LOCK.locked()})
 
     def do_POST(self):
-        secret = env("RENDER_SECRET")
-        given = self.headers.get("x-render-secret", "")
-        if self.path != "/render":
+        task = {"/render": render_one, "/preview": preview_one}.get(self.path)
+        if not task:
             return self.reply(404, {})
-        if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
+        if not self.authorised():
             return self.reply(401, {})
         if not LOCK.acquire(blocking=False):
             return self.reply(409, {"busy": True})
-        threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(target=worker, args=(task,), daemon=True).start()
         self.reply(202, {"started": True})
 
 

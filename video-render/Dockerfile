@@ -5,7 +5,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && pip install --no-cache-dir edge-tts==7.2.3
 WORKDIR /app
-COPY app.py .
+COPY . .
 RUN useradd -m bv
 USER bv
 CMD ["python", "-u", "app.py"]
