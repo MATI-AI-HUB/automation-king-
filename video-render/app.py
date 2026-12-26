@@ -117,6 +117,7 @@ def llm(prompt):
         try:
             r = http("https://api.groq.com/openai/v1/chat/completions", "POST",
                      {"model": env("GROQ_MODEL", "openai/gpt-oss-120b"), "temperature": 0.3,
+                      "response_format": {"type": "json_object"},
                       "messages": [{"role": "user", "content": prompt}]},
                      {"Authorization": f"Bearer {env('GROQ_API_KEY')}"})
             return r["choices"][0]["message"]["content"]
@@ -166,11 +167,45 @@ def duration(path):
     return float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)]))
 
 
+def azure_speak(script, voice, tmp, rate):
+    """Official Azure Speech (same Bangla voices). Captions are timed per sentence, one request each."""
+    url = f"https://{env('AZURE_SPEECH_REGION', 'southeastasia')}.tts.speech.microsoft.com/cognitiveservices/v1"
+    cues, parts, at = [], [], 0.0
+    for i, sentence in enumerate(x for x in re.split(r"(?<=[।?!])\s+", script) if x.strip()):
+        ssml = (f"<speak version='1.0' xml:lang='bn-BD'><voice name='{voice}'>"
+                f"<prosody rate='{rate:+d}%'>{html.escape(sentence)}</prosody></voice></speak>")
+        _, audio = http(url, "POST", ssml.encode(), {
+            "Ocp-Apim-Subscription-Key": env("AZURE_SPEECH_KEY"), "Content-Type": "application/ssml+xml",
+            "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3"}, raw=True)
+        (tmp / f"v{i}.mp3").write_bytes(audio)
+        secs = duration(tmp / f"v{i}.mp3")
+        stamp = lambda t: f"{int(t // 3600):02d}:{int(t // 60) % 60:02d}:{int(t) % 60:02d},{int(t % 1 * 1000):03d}"
+        cues.append(f"{i + 1}\n{stamp(at)} --> {stamp(at + secs)}\n{sentence}\n")
+        parts.append(f"file 'v{i}.mp3'\n")
+        at += secs
+    (tmp / "voice.txt").write_text("".join(parts))
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "voice.txt", "-c", "copy",
+         "voice.mp3"], cwd=tmp)
+    (tmp / "voice.srt").write_text("\n".join(cues), encoding="utf-8")
+
+
 def speak(script, voice, tmp, rate=0):
+    """edge-tts with waits between attempts (it rate-limits with HTTP 429), then Azure if configured."""
     (tmp / "script.txt").write_text(script, encoding="utf-8")
-    run(["edge-tts", "--voice", voice, f"--rate={rate:+d}%", "--file", "script.txt",
-         "--write-media", "voice.mp3", "--write-subtitles", "voice.srt"], cwd=tmp, timeout=180)
-    return duration(tmp / "voice.mp3")
+    error = None
+    for wait in (0, 45, 120):
+        time.sleep(wait)
+        try:
+            run(["edge-tts", "--voice", voice, f"--rate={rate:+d}%", "--file", "script.txt",
+                 "--write-media", "voice.mp3", "--write-subtitles", "voice.srt"], cwd=tmp, timeout=180)
+            return duration(tmp / "voice.mp3")
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            error = "429 too many requests" if "429" in str(e) else str(e)[-200:]
+            log("edge-tts attempt failed:", error)
+    if env("AZURE_SPEECH_KEY"):
+        azure_speak(script, voice, tmp, rate)
+        return duration(tmp / "voice.mp3")
+    raise RuntimeError(f"voice service unavailable: {error}")
 
 
 def voice_to_length(script, voice, tmp):
