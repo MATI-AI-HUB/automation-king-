@@ -40,7 +40,7 @@ export function SafeNewsImage({
   fallbackClassName = 'h-full w-full object-cover',
   onFallback,
 }: SafeNewsImageProps) {
-  const effectiveWidth = targetWidth ?? (priority ? 800 : 480);
+  const effectiveWidth = targetWidth ?? (priority ? 720 : 460);
   const rawClean = useMemo(
     () => (typeof src === 'string' ? src.trim().replace(/&amp;/g, '&') : ''),
     [src],

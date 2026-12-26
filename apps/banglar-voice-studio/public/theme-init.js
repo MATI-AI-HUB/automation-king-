@@ -35,18 +35,32 @@
     try {
       var u = new URL(cleaned);
       var host = u.hostname.toLowerCase();
+      var safeWidth = Math.max(240, Math.min(1280, Math.round(targetWidth)));
       if (host === 'media.prothomalo.com') {
+        var paWidth = safeWidth >= 600 ? 720 : 460;
         u.searchParams.set('auto', 'format,compress');
         u.searchParams.set('fmt', 'webp');
-        u.searchParams.set('w', String(targetWidth));
+        u.searchParams.set('w', String(paWidth));
+        u.searchParams.set('q', '75');
         u.searchParams.delete('overlay');
         u.searchParams.delete('overlay_position');
         u.searchParams.delete('overlay_width_pct');
         u.searchParams.delete('ogImage');
         return u.toString();
       }
+      if (
+        (host === 'aljazeera.com' || host.slice(-14) === '.aljazeera.com') &&
+        u.pathname.indexOf('/wp-content/uploads/') !== -1
+      ) {
+        var ajWidth = safeWidth >= 680 ? 800 : 640;
+        var ajHeight = Math.round(ajWidth * 0.66);
+        u.searchParams.set('resize', ajWidth + ',' + ajHeight);
+        u.searchParams.set('quality', '75');
+        u.searchParams.set('strip', 'all');
+        return u.toString();
+      }
       if (host === 'ichef.bbci.co.uk') {
-        var bbcSize = targetWidth <= 560 ? 480 : 800;
+        var bbcSize = safeWidth <= 560 ? 480 : 800;
         u.pathname = u.pathname
           .replace(/\/ace\/branded_news\/\d+\//i, '/ace/standard/' + bbcSize + '/')
           .replace(/\/news\/\d+\//i, '/ace/standard/' + bbcSize + '/');
@@ -78,7 +92,7 @@
         }
       }
       var rawImg = lead && (lead.imageUrl || lead.image_url || lead.image || lead.featured_image || '');
-      var href = optimizeHeroUrl(rawImg, 800);
+      var href = optimizeHeroUrl(rawImg, 720);
       if (!href) return;
       if (document.querySelector('link[rel="preload"][as="image"][href="' + href.replace(/"/g, '\\"') + '"]')) {
         return;

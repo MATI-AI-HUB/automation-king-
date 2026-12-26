@@ -806,7 +806,7 @@ export function PortalView({
                 alt={permalinkArticle.imageAlt || permalinkArticle.headline}
                 width={permalinkArticle.imageWidth || 1280}
                 height={permalinkArticle.imageHeight || 720}
-                targetWidth={800}
+                targetWidth={720}
                 priority={true}
               />
             </div>
@@ -891,7 +891,7 @@ export function PortalView({
                       alt={rel.imageAlt || rel.headline}
                       width={640}
                       height={360}
-                      targetWidth={480}
+                      targetWidth={460}
                       className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                     />
                   </button>
@@ -1138,7 +1138,7 @@ export function PortalView({
                   alt={leadArticle.imageAlt || leadArticle.headline}
                   width={leadArticle.imageWidth || 1280}
                   height={leadArticle.imageHeight || 720}
-                  targetWidth={800}
+                  targetWidth={720}
                   priority={true}
                   className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 hover:scale-[1.02]"
                 />
@@ -1257,7 +1257,7 @@ export function PortalView({
                       alt={item.imageAlt || item.headline}
                       width={640}
                       height={360}
-                      targetWidth={480}
+                      targetWidth={460}
                       className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                     />
                   </button>
@@ -1416,7 +1416,7 @@ export function PortalView({
                         alt={article.imageAlt || article.headline}
                         width={1200}
                         height={800}
-                        targetWidth={480}
+                        targetWidth={460}
                         className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                       />
                     </button>
@@ -1582,7 +1582,7 @@ export function PortalView({
                     alt={readingArticle.imageAlt || readingArticle.headline}
                     width={readingArticle.imageWidth || 1280}
                     height={readingArticle.imageHeight || 720}
-                    targetWidth={800}
+                    targetWidth={720}
                     priority={true}
                   />
                 </div>
