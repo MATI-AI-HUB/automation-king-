@@ -9,7 +9,8 @@ import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-W, H, FPS = 720, 1280, 24
+W, H, FPS = 720, 1280, 24  # W and H are set per job by set_size(); LOCK allows only one job
+ASS_W, ASS_H = 720, 1280   # caption layout grid; libass scales it to the real frame
 BDT = dt.timezone(dt.timedelta(hours=6))
 UA = "BanglarVoiceRenderer/1.0 (https://banglar-voice-studio.vercel.app)"
 VOICES = ("bn-BD-PradeepNeural", "bn-BD-NabanitaNeural")
@@ -18,6 +19,22 @@ LOCK = threading.Lock()  # a 512MB instance must never run two encodes
 
 def env(name, default=""):
     return os.environ.get(name, default).strip()
+
+
+def set_size(size):
+    """720 (default) or 1080 pixels wide, vertical 9:16."""
+    global W, H
+    W, H = (1080, 1920) if str(size) == "1080" else (720, 1280)
+
+
+# Known wrong spellings, corrected in scripts, headlines and captions before rendering.
+NAME_FIXES = ((r"(তরিক|তারিক) +(রহমান|রেহমান)|তারেক +রেহমান", "তারেক রহমান"),)
+
+
+def fix_names(text):
+    for bad, good in NAME_FIXES:
+        text = re.sub(bad, good, text or "")
+    return text
 
 
 def log(*a):
@@ -54,7 +71,7 @@ def free_slot(today):
     return next((i for i in range(1, 11) if i not in used), None)
 
 
-def pick_article():
+def pick_article(skip=frozenset()):
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = db("articles?status=eq.published&published_at=gte." + since +
               "&select=id,title_bn,title_en,content_bn,category_key,source_name,field_report_id,human_verified,is_breaking"
@@ -65,7 +82,7 @@ def pick_article():
     # Any earlier job, even a failed one, excludes the article: this prevents duplicate uploads.
     done = {j["article_id"] for j in db(f"video_generation_jobs?article_id=in.({ids})&select=article_id")}
     for r in rows:
-        if r["id"] in done or not (r.get("content_bn") and r.get("title_bn")):
+        if r["id"] in done or r["id"] in skip or not (r.get("content_bn") and r.get("title_bn")):
             continue
         if r.get("field_report_id") and not r.get("human_verified"):
             continue  # reporter content needs human approval
@@ -130,11 +147,11 @@ def make_script(article):
         keywords = [str(k) for k in data.get("keywords", [])][:3]
         # Reject scripts with the wrong length or with a number the article does not contain.
         if 60 <= len(script.split()) <= 120 and numbers(script) <= numbers(source):
-            return script, keywords
+            return fix_names(script), keywords
         log("LLM script rejected, using extractive script")
     except Exception as e:
         log("LLM reply unusable:", e)
-    return extractive(article), [plain(article.get("title_en"))[:60] or "Bangladesh"]
+    return fix_names(extractive(article)), [plain(article.get("title_en"))[:60] or "Bangladesh"]
 
 
 # ---------- voice ----------
@@ -172,7 +189,7 @@ FREE = re.compile(r"^(cc0|public domain|pd\b|cc[ -]by[ -]?\d)", re.I)  # no SA, 
 def commons(term):
     q = urllib.parse.urlencode({"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
                                 "gsrsearch": f"{term} filetype:bitmap", "gsrlimit": 8, "prop": "imageinfo",
-                                "iiprop": "url|extmetadata", "iiurlwidth": 1280})
+                                "iiprop": "url|extmetadata", "iiurlwidth": 1920})
     pages = (http("https://commons.wikimedia.org/w/api.php?" + q).get("query") or {}).get("pages", {})
     for p in pages.values():
         info = p["imageinfo"][0]
@@ -297,7 +314,7 @@ def write_ass(tmp, headline, total, stock, source_name=""):
     """Headline bar, brand, image label and timed captions. libass shapes Bangla correctly."""
     clean = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     style = "Style: {},Noto Sans Bengali,{},&H00FFFFFF,&H00FFFFFF,{},{},-1,0,0,0,100,100,0,0,3,{},0,{},40,40,{},1"
-    lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0", "",
+    lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {ASS_W}", f"PlayResY: {ASS_H}", "WrapStyle: 0", "",
              "[V4+ Styles]",
              "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
              "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,"
@@ -314,7 +331,7 @@ def write_ass(tmp, headline, total, stock, source_name=""):
         add(0.6, 7, "Strap", "{\\fad(300,300)}সূত্র: " + clean(source_name)[:40])
     # Red progress bar drawn by libass, growing from left to right.
     add(0, total, "Cap", "{\\an7\\pos(0,%d)\\bord0\\shad0\\1c&H2E23D9&\\1a&H00&\\fscx0\\t(0,%d,\\fscx100)\\p1}"
-        "m 0 0 l %d 0 %d 10 0 10{\\p0}" % (H - 10, int(total * 1000), W, W))
+        "m 0 0 l %d 0 %d 10 0 10{\\p0}" % (ASS_H - 10, int(total * 1000), ASS_W, ASS_W))
     for start, end, text in srt_cues((tmp / "voice.srt").read_text(encoding="utf-8")):
         words = text.split()
         chunks = [words[i:i + 6] for i in range(0, len(words), 6)]
@@ -383,7 +400,7 @@ def build_video(article, script, keywords, voice, tmp, on_render=lambda: None):
     # Alternate footage and stills for pacing.
     sources = [x for pair in zip(clips, frames) for x in pair]
     sources += clips[len(frames):] + frames[len(clips):]
-    write_ass(tmp, plain(article["title_bn"])[:90], total, bool(sources), article.get("source_name") or "")
+    write_ass(tmp, fix_names(plain(article["title_bn"]))[:90], total, bool(sources), article.get("source_name") or "")
     encode(tmp, sources or brand_card(tmp), total)
     return total, clip_credits + image_credits
 
@@ -391,20 +408,26 @@ def build_video(article, script, keywords, voice, tmp, on_render=lambda: None):
 PREVIEW = Path(tempfile.gettempdir()) / "preview.mp4"
 
 
-def preview_one():
+PREVIEWED = set()  # stories already previewed since the last restart
+
+
+def preview_one(size="720"):
     """Real script, voice and footage, saved for download only. Nothing is uploaded or recorded."""
-    article = pick_article()
+    set_size(size)
+    article = pick_article(PREVIEWED)
     if not article:
         return log("no eligible article")
     PREVIEW.unlink(missing_ok=True)
     script, keywords = make_script(article)
     with tempfile.TemporaryDirectory() as d:
-        total, _ = build_video(article, script, keywords, VOICES[0], Path(d))
+        total, _ = build_video(article, script, keywords, VOICES[len(PREVIEWED) % 2], Path(d))
         shutil.move(str(Path(d) / "out.mp4"), PREVIEW)
-    log(f"preview ready: {total:.1f}s")
+    PREVIEWED.add(article["id"])
+    log(f"preview ready: {total:.1f}s {W}x{H} {article['title_bn']}")
 
 
 def render_one():
+    set_size(env("VIDEO_SIZE", "720"))
     now = dt.datetime.now(BDT)
     today = now.date().isoformat()
     # A job left running by a restart is closed, never silently retried.
@@ -504,7 +527,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200 if self.path == "/health" else 404, {"ok": self.path == "/health", "busy": LOCK.locked()})
 
     def do_POST(self):
-        task = {"/render": render_one, "/preview": preview_one}.get(self.path)
+        path, _, query = self.path.partition("?")
+        size = urllib.parse.parse_qs(query).get("size", ["720"])[0]
+        task = {"/render": render_one, "/preview": lambda: preview_one(size)}.get(path)
         if not task:
             return self.reply(404, {})
         if not self.authorised():
