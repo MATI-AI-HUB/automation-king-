@@ -506,6 +506,41 @@ def preview_one(size="720"):
     log(f"preview ready: {total:.1f}s {W}x{H} {article['title_bn']}")
 
 
+def vault(name):
+    """Read one active production secret from the project's api_vault (server-side only)."""
+    rows = db(f"api_vault?service_name=eq.{name}&environment=eq.prod&is_active=eq.true&select=key_encrypted")
+    return db("rpc/decrypt_vault_secret", "POST", {"p_secret_id": rows[0]["key_encrypted"]}) if rows else None
+
+
+def facebook_reel(path, description, article_id):
+    """Publish the finished MP4 as a Reel on the Page. Never raises: YouTube is already published."""
+    if env("FACEBOOK_REELS", "true") != "true":
+        return
+    try:
+        page, token = vault("SOCIAL_FACEBOOK_PAGE_ID"), vault("SOCIAL_FACEBOOK_PAGE_TOKEN")
+        if not page or not token:
+            return log("facebook skipped: no Page credentials")
+        api = f"https://graph.facebook.com/v26.0/{page}/video_reels"
+        start = http(api, "POST", {"upload_phase": "start", "access_token": token})
+        size = path.stat().st_size
+        with path.open("rb") as f:  # streamed from disk
+            http(start["upload_url"], "POST", f, {"Authorization": f"OAuth {token}", "offset": "0",
+                                                   "file_size": str(size), "Content-Length": str(size),
+                                                   "Content-Type": "application/octet-stream"}, timeout=600)
+        http(api, "POST", {"upload_phase": "finish", "video_id": start["video_id"], "video_state": "PUBLISHED",
+                           "description": description[:2000], "access_token": token})
+        log("facebook reel submitted", start["video_id"])
+    except Exception as e:
+        detail = e.read()[:300] if hasattr(e, "read") else ""
+        return log("facebook failed:", e, detail)
+    try:
+        db("social_posts", "POST", {"article_id": article_id, "platform": "facebook", "status": "published",
+                                    "external_post_id": start["video_id"],
+                                    "posted_at": dt.datetime.now(dt.timezone.utc).isoformat()})
+    except Exception as e:
+        log("facebook posted; record not saved:", e)
+
+
 def render_one():
     set_size(env("VIDEO_SIZE", "720"))
     now = dt.datetime.now(BDT)
@@ -536,6 +571,8 @@ def render_one():
             yt = youtube_upload(tmp / "out.mp4", article["title_bn"], desc)
             log("uploaded", yt, f"{total:.1f}s")
             set_job(job, render_path=f"youtube:{yt}")
+            if env("YOUTUBE_PRIVACY", "public") == "public":  # private tests stay off Facebook
+                facebook_reel(tmp / "out.mp4", desc, article["id"])
         video = db("videos", "POST", {
             "title_bn": article["title_bn"], "title_en": article.get("title_en"), "description_bn": script,
             "category_key": article.get("category_key"), "youtube_id": yt, "youtube_video_id": yt,
