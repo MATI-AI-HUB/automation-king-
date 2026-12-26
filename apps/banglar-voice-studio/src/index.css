@@ -87,7 +87,7 @@
     --font-sans: 'Plus Jakarta Sans', 'Plus Jakarta Sans Fallback', 'Hind Siliguri', 'Hind Siliguri Fallback', system-ui, sans-serif;
     --font-bangla: 'Hind Siliguri', 'Hind Siliguri Fallback', 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', ui-monospace, monospace;
-    --measure-prose: 65ch;
+    --measure-prose: 68ch;
   }
 
   .dark {
@@ -264,6 +264,15 @@
 .editorial-prose {
   max-width: var(--measure-prose);
   line-height: 1.75;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .nyt-photojournalism {

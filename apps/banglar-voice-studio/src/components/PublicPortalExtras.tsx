@@ -22,6 +22,7 @@ import dhakaSkylineImg from '../assets/images/dhaka_skyline_economy_179737764518
 import globalSummitImg from '../assets/images/global_diplomacy_summit_1797377643813.jpg';
 import aiLabImg from '../assets/images/semiconductor_ai_lab_1797377646859.jpg';
 import type { NewsArticle } from '../data/newsroomData';
+import { SafeNewsImage } from './SafeNewsImage';
 
 export interface LiveStreamInfo {
   isLive: boolean;
@@ -444,12 +445,11 @@ export function PublicPortalExtras({
                 ) : (
                   <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 overflow-hidden bg-[#0A0F1A] px-6 text-center text-white">
                     {activeVideos[0]?.youtubeVideoId && (
-                      <img
+                      <SafeNewsImage
                         src={`https://i.ytimg.com/vi/${activeVideos[0].youtubeVideoId}/hqdefault.jpg`}
                         alt={activeVideos[0].titleBn || 'Latest broadcast bulletin'}
                         className="absolute inset-0 h-full w-full object-cover opacity-20"
-                        loading="lazy"
-                        decoding="async"
+                        fallbackClassName="absolute inset-0 h-full w-full object-cover opacity-25"
                       />
                     )}
                     <div className="relative z-10 flex flex-col items-center gap-2.5 rounded-sm bg-[#0A0F1A]/75 px-5 py-4 backdrop-blur-[2px]">
@@ -547,15 +547,12 @@ export function PublicPortalExtras({
                     />
                   ) : (
                     <>
-                      <img
+                      <SafeNewsImage
                         src={posterSrc}
                         alt={vid.titleBn}
                         width={1280}
                         height={720}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
+                        onFallback={() =>
                           setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
                         }
                         className="nyt-photojournalism h-full w-full object-cover"
@@ -649,15 +646,12 @@ export function PublicPortalExtras({
                             />
                           ) : (
                             <>
-                              <img
+                              <SafeNewsImage
                                 src={posterSrc}
                                 alt={vid.titleBn}
                                 width={1280}
                                 height={720}
-                                loading="lazy"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                                onError={() =>
+                                onFallback={() =>
                                   setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
                                 }
                                 className="nyt-photojournalism h-full w-full object-cover"
@@ -778,13 +772,11 @@ export function PublicPortalExtras({
               <figure className="sm:col-span-5">
                 {selectedEdition.coverImageUrl ? (
                   <div className="aspect-[3/2] w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
-                    <img
+                    <SafeNewsImage
                       src={selectedEdition.coverImageUrl}
                       alt={selectedEdition.editionLabelBn}
                       width={1200}
                       height={800}
-                      loading="lazy"
-                      decoding="async"
                       className="nyt-photojournalism h-full w-full object-cover"
                     />
                   </div>
@@ -1101,13 +1093,11 @@ export function PublicPortalExtras({
                         </p>
                         {selectedEdition.coverImageUrl ? (
                           <figure className="border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-2">
-                            <img
+                            <SafeNewsImage
                               src={selectedEdition.coverImageUrl}
                               alt={selectedEdition.editionLabelBn}
                               width={1200}
                               height={800}
-                              loading="lazy"
-                              decoding="async"
                               className="nyt-photojournalism aspect-video w-full object-cover"
                             />
                             <figcaption className="mt-2">

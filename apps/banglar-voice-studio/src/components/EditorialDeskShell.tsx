@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyRound, Lock, LogOut, Moon, Radio, ShieldCheck, Sun } from 'lucide-react';
 import type {
   AdminRoleName,
@@ -16,13 +16,15 @@ import type {
   SocialPublishLogRecord,
 } from '../../server/types';
 import { ARTICLES, type NewsArticle } from '../data/newsroomData';
-import { AdminApp, type GovernanceDiagnostics } from './AdminApp';
+import type { GovernanceDiagnostics } from './AdminApp';
 import type { MemorySnapshot, SchedulerStatus } from './AgentMemoryDesk';
 import { AudioMiniPlayer } from './AudioMiniPlayer';
 import { PortalView } from './PortalView';
-import { ReporterApp } from './ReporterApp';
-import { StudioApp } from './StudioApp';
-import { TvPlayoutApp } from './TvPlayoutApp';
+
+const AdminApp = lazy(() => import('./AdminApp').then((m) => ({ default: m.AdminApp })));
+const ReporterApp = lazy(() => import('./ReporterApp').then((m) => ({ default: m.ReporterApp })));
+const StudioApp = lazy(() => import('./StudioApp').then((m) => ({ default: m.StudioApp })));
+const TvPlayoutApp = lazy(() => import('./TvPlayoutApp').then((m) => ({ default: m.TvPlayoutApp })));
 
 type AppSurface = 'reader' | 'reporter' | 'studio' | 'admin' | 'tv';
 type ThemeMode = 'light' | 'dark';
@@ -595,44 +597,52 @@ export default function EditorialDeskShell({
           />
         )}
 
-        {activeApp === 'reporter' && (
-          <ReporterApp
-            activeRole={activeRole}
-            killSwitches={killSwitchMap}
-            submissions={submissions}
-            onSubmitted={loadBackendState}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="flex min-h-[320px] items-center justify-center text-xs font-semibold text-[var(--nyt-ink-secondary)]">
+              Loading editorial module...
+            </div>
+          }
+        >
+          {activeApp === 'reporter' && (
+            <ReporterApp
+              activeRole={activeRole}
+              killSwitches={killSwitchMap}
+              submissions={submissions}
+              onSubmitted={loadBackendState}
+            />
+          )}
 
-        {activeApp === 'studio' && (
-          <StudioApp
-            activeRole={activeRole}
-            killSwitches={killSwitchMap}
-            packages={packages}
-            submissions={submissions}
-            initialArticle={studioArticle}
-            scheduler={scheduler}
-            onSchedulerUpdated={loadBackendState}
-            onPackageCreated={handlePackageCreated}
-          />
-        )}
+          {activeApp === 'studio' && (
+            <StudioApp
+              activeRole={activeRole}
+              killSwitches={killSwitchMap}
+              packages={packages}
+              submissions={submissions}
+              initialArticle={studioArticle}
+              scheduler={scheduler}
+              onSchedulerUpdated={loadBackendState}
+              onPackageCreated={handlePackageCreated}
+            />
+          )}
 
-        {activeApp === 'admin' && (
-          <AdminApp
-            activeRole={activeRole}
-            roles={roles}
-            killSwitches={killSwitches}
-            auditLogs={auditLogs}
-            memory={memory}
-            scheduler={scheduler}
-            diagnostics={governanceDiag}
-            onRefresh={loadBackendState}
-          />
-        )}
+          {activeApp === 'admin' && (
+            <AdminApp
+              activeRole={activeRole}
+              roles={roles}
+              killSwitches={killSwitches}
+              auditLogs={auditLogs}
+              memory={memory}
+              scheduler={scheduler}
+              diagnostics={governanceDiag}
+              onRefresh={loadBackendState}
+            />
+          )}
 
-        {activeApp === 'tv' && (
-          <TvPlayoutApp killSwitches={killSwitchMap} onRefresh={loadBackendState} />
-        )}
+          {activeApp === 'tv' && (
+            <TvPlayoutApp killSwitches={killSwitchMap} onRefresh={loadBackendState} />
+          )}
+        </Suspense>
       </main>
 
       <AudioMiniPlayer
