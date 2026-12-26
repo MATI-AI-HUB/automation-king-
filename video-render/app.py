@@ -4,7 +4,7 @@ Stdlib + edge-tts + FFmpeg. One job at a time, one encode per job, temp files de
 Triggered by POST /render (header x-render-secret), normally from Supabase pg_cron 10 times a day.
 Editorial rule: reporter content (field_report_id set) is used only when human_verified is true.
 """
-import datetime as dt, hmac, html, json, os, re, shutil, subprocess, tempfile, threading, time
+import base64, datetime as dt, hmac, html, json, os, re, shutil, subprocess, tempfile, threading, time
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -189,23 +189,68 @@ def azure_speak(script, voice, tmp, rate):
     (tmp / "voice.srt").write_text("\n".join(cues), encoding="utf-8")
 
 
-def speak(script, voice, tmp, rate=0):
-    """edge-tts with waits between attempts (it rate-limits with HTTP 429), then Azure if configured."""
+def gemini_speak(model, script, voice, tmp, rate):
+    """Gemini 3.8 TTS: one request returns a WAV. Speed is changed locally, so no second request."""
+    wav = tmp / f"{model}.wav"
+    if not wav.exists():
+        r = http(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", "POST", {
+            "contents": [{"role": "user", "parts": [{"text": script, "speech_metadata": {
+                "style": "formal Bangladeshi Bangla television news anchor, clear and measured"}}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+                "voiceConfig": {"voice": "Kore" if "Nabanita" in voice else "Charon"}}}},
+            {"x-goog-api-key": env("GEMINI_API_KEY")}, timeout=180)
+        wav.write_bytes(base64.b64decode(r["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]))
+    tempo = min(1.3, max(0.8, 1 + rate / 100))
+    run(["ffmpeg", "-y", "-v", "error", "-i", wav.name, "-af", f"atempo={tempo:.3f}", "voice.mp3"], cwd=tmp)
+    # No timestamps are returned: time each sentence by its share of the characters.
+    total, at, cues = duration(tmp / "voice.mp3"), 0.0, []
+    sentences = [x for x in re.split(r"(?<=[।?!])\s+", script) if x.strip()]
+    chars = sum(len(x) for x in sentences)
+    stamp = lambda t: f"{int(t // 3600):02d}:{int(t // 60) % 60:02d}:{int(t) % 60:02d},{int(t % 1 * 1000):03d}"
+    for i, sentence in enumerate(sentences):
+        secs = total * len(sentence) / chars
+        cues.append(f"{i + 1}\n{stamp(at)} --> {stamp(at + secs)}\n{sentence}\n")
+        at += secs
+    (tmp / "voice.srt").write_text("\n".join(cues), encoding="utf-8")
+
+
+def edge_speak(script, voice, tmp, rate):
+    """Free edge-tts; it can refuse with HTTP 429, so wait once before giving up."""
     (tmp / "script.txt").write_text(script, encoding="utf-8")
-    error = None
-    for wait in (0, 45, 120):
+    for wait in (0, 45):
         time.sleep(wait)
         try:
             run(["edge-tts", "--voice", voice, f"--rate={rate:+d}%", "--file", "script.txt",
                  "--write-media", "voice.mp3", "--write-subtitles", "voice.srt"], cwd=tmp, timeout=180)
-            return duration(tmp / "voice.mp3")
+            return
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             error = "429 too many requests" if "429" in str(e) else str(e)[-200:]
-            log("edge-tts attempt failed:", error)
-    if env("AZURE_SPEECH_KEY"):
-        azure_speak(script, voice, tmp, rate)
-        return duration(tmp / "voice.mp3")
-    raise RuntimeError(f"voice service unavailable: {error}")
+    raise RuntimeError(error)
+
+
+def speak(script, voice, tmp, rate=0):
+    """Try each configured voice service in TTS_ORDER and keep the first that works."""
+    services = {
+        "gemini": ("GEMINI_API_KEY", lambda: gemini_speak("gemini-3.8-flash-tts", script, voice, tmp, rate)),
+        "gemini-lite": ("GEMINI_API_KEY",
+                        lambda: gemini_speak("gemini-3.8-flash-lite-tts", script, voice, tmp, rate)),
+        "edge": (None, lambda: edge_speak(script, voice, tmp, rate)),
+        "azure": ("AZURE_SPEECH_KEY", lambda: azure_speak(script, voice, tmp, rate)),
+    }
+    failures = []
+    for name in env("TTS_ORDER", "gemini,gemini-lite,edge,azure").split(","):
+        key, call = services.get(name.strip(), (None, None))
+        if not call or (key and not env(key)):
+            continue
+        try:
+            call()
+            secs = duration(tmp / "voice.mp3")
+            log(f"voice: {name.strip()} {secs:.1f}s")
+            return secs
+        except Exception as e:  # any failure moves on to the next service
+            failures.append(f"{name.strip()}: {str(e)[:150]}")
+            log("voice service failed:", failures[-1])
+    raise RuntimeError("all voice services failed: " + "; ".join(failures))
 
 
 def voice_to_length(script, voice, tmp):
