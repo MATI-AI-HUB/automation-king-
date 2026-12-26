@@ -19,6 +19,7 @@ import {
 interface PortalViewProps {
   livePackages: BroadcastPackageRecord[];
   publicArticles?: NewsArticle[];
+  isLoading?: boolean;
   publicMode?: boolean;
   lang?: 'bn' | 'en';
   activeArticleSlug?: string | null;
@@ -308,6 +309,7 @@ function packageToPortalArticle(pkg: BroadcastPackageRecord): NewsArticle {
 export function PortalView({
   livePackages,
   publicArticles,
+  isLoading = false,
   publicMode = false,
   lang = 'bn',
   activeArticleSlug = null,
@@ -684,9 +686,12 @@ export function PortalView({
               <div className="aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
                 <img
                   src={permalinkArticle.imageUrl}
-                  alt={permalinkArticle.imageAlt}
-                  width={permalinkArticle.imageWidth}
-                  height={permalinkArticle.imageHeight}
+                  alt={permalinkArticle.imageAlt || permalinkArticle.headline}
+                  width={permalinkArticle.imageWidth || 1280}
+                  height={permalinkArticle.imageHeight || 720}
+                  loading="eager"
+                  decoding="sync"
+                  fetchPriority="high"
                   referrerPolicy="no-referrer"
                   onError={() => markImageFailed(permalinkArticle.id)}
                   className="nyt-photojournalism h-full w-full object-cover"
@@ -780,11 +785,55 @@ export function PortalView({
     );
   }
 
+  if (!leadArticle && isLoading) {
+    return (
+      <div
+        data-surface="reader"
+        aria-busy="true"
+        aria-label={lang === 'en' ? 'Loading latest news' : 'সর্বশেষ সংবাদ লোড হচ্ছে'}
+        className="space-y-6"
+      >
+        {/* Masthead strip skeleton */}
+        <div className="h-[44px] w-full border-y-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-well)]/60" />
+        {/* Breaking ticker bar skeleton */}
+        <div className="h-[40px] w-full border-b border-[var(--nyt-border)] bg-[var(--nyt-well)]/40" />
+        {/* Asymmetric 12-col lead grid skeleton matching final hydrated height */}
+        <section className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
+          <div className="space-y-5 border-t-[3px] border-[var(--nyt-border-strong)] pt-5 lg:col-span-7 lg:border-r lg:border-r-[var(--nyt-border)] lg:pr-8">
+            <div className="aspect-video w-full animate-pulse border border-[var(--nyt-border)] bg-[var(--nyt-well)]" />
+            <div className="space-y-3">
+              <div className="h-4 w-40 animate-pulse bg-[var(--nyt-well)]" />
+              <div className="h-9 w-full animate-pulse bg-[var(--nyt-well)]" />
+              <div className="h-9 w-4/5 animate-pulse bg-[var(--nyt-well)]" />
+              <div className="h-5 w-full animate-pulse bg-[var(--nyt-well)]" />
+              <div className="h-5 w-11/12 animate-pulse bg-[var(--nyt-well)]" />
+            </div>
+          </div>
+          <div className="space-y-5 border-t-[3px] border-[var(--nyt-border-strong)] pt-5 lg:col-span-5">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="flex gap-4 border-b border-[var(--nyt-border)] pb-5"
+              >
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-24 animate-pulse bg-[var(--nyt-well)]" />
+                  <div className="h-5 w-full animate-pulse bg-[var(--nyt-well)]" />
+                  <div className="h-5 w-3/4 animate-pulse bg-[var(--nyt-well)]" />
+                </div>
+                <div className="h-20 w-28 shrink-0 animate-pulse bg-[var(--nyt-well)]" />
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   if (!leadArticle) {
     return (
       <div
         data-surface="reader"
-        className="border-y-2 border-[var(--nyt-border-strong)] py-10 text-center"
+        className="min-h-[420px] border-y-2 border-[var(--nyt-border-strong)] py-10 text-center"
       >
         <h1 className="font-editorial text-xl font-bold text-[var(--nyt-ink-primary)]">
           যাচাইকৃত সংবাদ এখনো উপলব্ধ নয়
@@ -930,9 +979,12 @@ export function PortalView({
                 <div className="relative aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
                   <img
                     src={leadArticle.imageUrl}
-                    alt={leadArticle.imageAlt}
-                    width={leadArticle.imageWidth}
-                    height={leadArticle.imageHeight}
+                    alt={leadArticle.imageAlt || leadArticle.headline}
+                    width={leadArticle.imageWidth || 1280}
+                    height={leadArticle.imageHeight || 720}
+                    loading="eager"
+                    decoding="sync"
+                    fetchPriority="high"
                     referrerPolicy="no-referrer"
                     onError={() => markImageFailed(leadArticle.id)}
                     className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 hover:scale-[1.02]"
@@ -1062,9 +1114,11 @@ export function PortalView({
                         >
                           <img
                             src={item.imageUrl}
-                            alt={item.imageAlt}
+                            alt={item.imageAlt || item.headline}
                             width={1200}
                             height={800}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={() => markImageFailed(item.id)}
                             className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -1191,9 +1245,11 @@ export function PortalView({
                         >
                           <img
                             src={article.imageUrl}
-                            alt={article.imageAlt}
+                            alt={article.imageAlt || article.headline}
                             width={1200}
                             height={800}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={() => markImageFailed(article.id)}
                             className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
@@ -1349,9 +1405,11 @@ export function PortalView({
                   <div className="aspect-video w-full overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
                     <img
                       src={readingArticle.imageUrl}
-                      alt={readingArticle.imageAlt}
-                      width={readingArticle.imageWidth}
-                      height={readingArticle.imageHeight}
+                      alt={readingArticle.imageAlt || readingArticle.headline}
+                      width={readingArticle.imageWidth || 1280}
+                      height={readingArticle.imageHeight || 720}
+                      loading="eager"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => markImageFailed(readingArticle.id)}
                       className="nyt-photojournalism h-full w-full object-cover"

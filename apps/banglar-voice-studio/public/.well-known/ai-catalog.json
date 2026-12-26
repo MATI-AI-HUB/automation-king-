@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "name": "Banglar Voice 24News",
+  "alternate_name": "বাংলার ভয়েস",
+  "description": "Verified bilingual (Bangla & English) digital news platform with public read-only news feeds, audio bulletins, YouTube video reports, and daily e-Paper editions.",
+  "url": "https://banglar-voice-studio.vercel.app/",
+  "languages": ["bn", "en"],
+  "contact": "contact@banglar-voice-studio.vercel.app",
+  "resources": [
+    {
+      "id": "public-feed",
+      "type": "feed",
+      "format": "application/json",
+      "url": "https://banglar-voice-studio.vercel.app/api/public/feed",
+      "method": "GET",
+      "auth": "none",
+      "description": "Latest verified Bangla/English articles, YouTube video reports, e-Paper editions, and live broadcast status."
+    },
+    {
+      "id": "json-feed-1-1",
+      "type": "feed",
+      "format": "application/feed+json",
+      "url": "https://banglar-voice-studio.vercel.app/api/public/feed.json",
+      "method": "GET",
+      "auth": "none",
+      "description": "JSON Feed 1.1 compliant news feed."
+    },
+    {
+      "id": "sitemap",
+      "type": "sitemap",
+      "format": "application/xml",
+      "url": "https://banglar-voice-studio.vercel.app/sitemap.xml",
+      "method": "GET",
+      "auth": "none",
+      "description": "Primary XML sitemap for public articles and sections."
+    },
+    {
+      "id": "news-sitemap",
+      "type": "sitemap",
+      "format": "application/xml",
+      "url": "https://banglar-voice-studio.vercel.app/news-sitemap.xml",
+      "method": "GET",
+      "auth": "none",
+      "description": "Google News XML sitemap for recent verified coverage."
+    },
+    {
+      "id": "llms-txt",
+      "type": "documentation",
+      "format": "text/markdown",
+      "url": "https://banglar-voice-studio.vercel.app/llms.txt",
+      "method": "GET",
+      "auth": "none",
+      "description": "Concise Markdown summary of public resources and attribution rules."
+    }
+  ]
+}

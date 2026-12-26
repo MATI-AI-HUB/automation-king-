@@ -8,9 +8,12 @@ import type {
 import type { NewsArticle } from './data/newsroomData';
 import { AudioMiniPlayer } from './components/AudioMiniPlayer';
 import { PortalView } from './components/PortalView';
-import { PublicPortalExtras, type LiveStreamInfo } from './components/PublicPortalExtras';
+import type { LiveStreamInfo } from './components/PublicPortalExtras';
 
 const EditorialDeskShell = lazy(() => import('./components/EditorialDeskShell'));
+const PublicPortalExtras = lazy(() =>
+  import('./components/PublicPortalExtras').then((m) => ({ default: m.PublicPortalExtras })),
+);
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() || '').replace(/\/+$/, '');
 
@@ -57,6 +60,7 @@ export default function App() {
   });
 
   const [publicArticles, setPublicArticles] = useState<NewsArticle[]>([]);
+  const [isFeedLoading, setIsFeedLoading] = useState<boolean>(() => !isEditorialDeskRoute());
   const [videos, setVideos] = useState<YouTubeVideoRecord[]>([]);
   const [epaperEditions, setEpaperEditions] = useState<EpaperEditionRecord[]>([]);
   const [killSwitches, setKillSwitches] = useState<Partial<Record<KillSwitchKey, boolean>>>({
@@ -94,8 +98,15 @@ export default function App() {
   useEffect(() => {
     if (isEditorialDesk) return;
     let active = true;
-    fetch(`${API_BASE}/api/public/feed`)
-      .then((res) => (res.ok ? res.json() : null))
+    const win = window as unknown as { __BV_FEED_PROMISE__?: Promise<any> | null };
+    const preloaded = win.__BV_FEED_PROMISE__;
+    win.__BV_FEED_PROMISE__ = null;
+    const feedPromise =
+      preloaded && typeof preloaded.then === 'function'
+        ? preloaded.then((d) => d ?? fetch(`${API_BASE}/api/public/feed`).then((r) => (r.ok ? r.json() : null)))
+        : fetch(`${API_BASE}/api/public/feed`).then((res) => (res.ok ? res.json() : null));
+
+    feedPromise
       .then((data) => {
         if (!active || !data) return;
         const rawList = Array.isArray(data.articles) && data.articles.length > 0
@@ -160,7 +171,10 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Fallback to bundled flagship seed seamlessly
+        // Fallback to empty/error state cleanly
+      })
+      .finally(() => {
+        if (active) setIsFeedLoading(false);
       });
     return () => {
       active = false;
@@ -521,6 +535,7 @@ export default function App() {
         <PortalView
           livePackages={[]}
           publicArticles={publicArticles}
+          isLoading={isFeedLoading}
           publicMode={true}
           lang={lang}
           activeArticleSlug={routeSlug}
@@ -533,24 +548,26 @@ export default function App() {
           onOpenInStudio={() => {}}
         />
 
-        <PublicPortalExtras
-          articles={publicArticles}
-          videos={videos}
-          epaperEditions={epaperEditions}
-          liveStream={liveStream}
-          lang={lang}
-          onPlayArticle={handlePlayArticle}
-          audioPlaySignal={audioPlaySignal}
-          onVideoPlay={() => {
-            setIsLiveDockOpen(false);
-            handleVideoPlay();
-          }}
-          onOpenLiveDock={() => {
-            setIsAudioPlaying(false);
-            setActiveAudioArticle(null);
-            setIsLiveDockOpen(true);
-          }}
-        />
+        <Suspense fallback={<div data-surface="reader" className="mt-12 min-h-[480px]" aria-hidden="true" />}>
+          <PublicPortalExtras
+            articles={publicArticles}
+            videos={videos}
+            epaperEditions={epaperEditions}
+            liveStream={liveStream}
+            lang={lang}
+            onPlayArticle={handlePlayArticle}
+            audioPlaySignal={audioPlaySignal}
+            onVideoPlay={() => {
+              setIsLiveDockOpen(false);
+              handleVideoPlay();
+            }}
+            onOpenLiveDock={() => {
+              setIsAudioPlaying(false);
+              setActiveAudioArticle(null);
+              setIsLiveDockOpen(true);
+            }}
+          />
+        </Suspense>
       </main>
 
       {/* Top-Level Public Editorial Footer */}

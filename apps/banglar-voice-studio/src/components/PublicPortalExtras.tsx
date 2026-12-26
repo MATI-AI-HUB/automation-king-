@@ -288,7 +288,7 @@ export function PublicPortalExtras({
   };
 
   return (
-    <div data-surface="reader" className="mt-12 space-y-12">
+    <div data-surface="reader" className="mt-12 min-h-[480px] space-y-12">
       {/* 1. Unified Archive Search */}
       <section
         id="unified-archive-search"
@@ -449,6 +449,7 @@ export function PublicPortalExtras({
                         alt={activeVideos[0].titleBn || 'Latest broadcast bulletin'}
                         className="absolute inset-0 h-full w-full object-cover opacity-20"
                         loading="lazy"
+                        decoding="async"
                       />
                     )}
                     <div className="relative z-10 flex flex-col items-center gap-2.5 rounded-sm bg-[#0A0F1A]/75 px-5 py-4 backdrop-blur-[2px]">
@@ -551,6 +552,8 @@ export function PublicPortalExtras({
                         alt={vid.titleBn}
                         width={1280}
                         height={720}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() =>
                           setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
@@ -651,6 +654,8 @@ export function PublicPortalExtras({
                                 alt={vid.titleBn}
                                 width={1280}
                                 height={720}
+                                loading="lazy"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 onError={() =>
                                   setFailedThumbs((prev) => ({ ...prev, [vid.id]: true }))
@@ -778,6 +783,8 @@ export function PublicPortalExtras({
                       alt={selectedEdition.editionLabelBn}
                       width={1200}
                       height={800}
+                      loading="lazy"
+                      decoding="async"
                       className="nyt-photojournalism h-full w-full object-cover"
                     />
                   </div>
@@ -1099,6 +1106,8 @@ export function PublicPortalExtras({
                               alt={selectedEdition.editionLabelBn}
                               width={1200}
                               height={800}
+                              loading="lazy"
+                              decoding="async"
                               className="nyt-photojournalism aspect-video w-full object-cover"
                             />
                             <figcaption className="mt-2">

@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /editorial-desk
+Disallow: /api/admin/
+Disallow: /api/reporter/
+
+User-agent: Googlebot-News
+Allow: /
+
+Sitemap: https://banglar-voice-studio.vercel.app/sitemap.xml
+Sitemap: https://banglar-voice-studio.vercel.app/news-sitemap.xml

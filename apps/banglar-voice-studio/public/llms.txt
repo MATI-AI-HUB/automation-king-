@@ -1,0 +1,21 @@
+# Banglar Voice 24News (বাংলার ভয়েস)
+
+> Bilingual (Bangla & English) digital newsroom publishing verified national and international reporting with neural audio bulletins, YouTube video reports, and daily digital e-Paper editions.
+
+## Canonical Site
+- Homepage: https://banglar-voice-studio.vercel.app/
+- API Origin: https://banglar-voice-api.onrender.com
+
+## Public Read-Only Discovery Endpoints
+- News Feed (App JSON): https://banglar-voice-studio.vercel.app/api/public/feed
+- JSON Feed 1.1: https://banglar-voice-studio.vercel.app/api/public/feed.json
+- XML Sitemap: https://banglar-voice-studio.vercel.app/sitemap.xml
+- Google News Sitemap: https://banglar-voice-studio.vercel.app/news-sitemap.xml
+- AI Resource Catalog: https://banglar-voice-studio.vercel.app/.well-known/ai-catalog.json
+- Robots Policy: https://banglar-voice-studio.vercel.app/robots.txt
+
+## Content & Attribution
+- Primary language: Bengali (`bn`), secondary English summaries (`en`) where verified.
+- All articles cite original reporting sources and carry verified photo credits.
+- Article audio bulletins are served via `/api/public/articles/{slug}/audio?lang=bn|en` as `audio/mpeg`.
+- Editorial desk routes (`/editorial-desk`, `/api/admin/*`, `/api/reporter/*`) are private and excluded from indexing.
