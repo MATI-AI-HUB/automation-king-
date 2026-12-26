@@ -83,6 +83,7 @@ export function PublicPortalExtras({
   const [unmaskedVideos, setUnmaskedVideos] = useState<Record<string, boolean>>({});
   const [liveUnmasked, setLiveUnmasked] = useState(false);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
+  const [failedEmbeds, setFailedEmbeds] = useState<Record<string, boolean>>({});
   const [showAllVideos, setShowAllVideos] = useState(false);
   const [selectedEditionId, setSelectedEditionId] = useState<string>('');
   const [epaperModalOpen, setEpaperModalOpen] = useState(false);
@@ -121,46 +122,58 @@ export function PublicPortalExtras({
 
   const activeArticles = articles;
   const activeVideos = useMemo(() => {
-    return videos.map((raw) => {
-      const v = raw as YouTubeVideoRecord & {
-        title?: string;
-        description?: string;
-        publishedAt?: string;
-        thumbnailUrl?: string;
-        watchUrl?: string;
-      };
-      const titleBn = (v.titleBn || v.title || (lang === 'en' ? 'Banglar Voice Video Report' : 'বাংলার ভয়েস ভিডিও প্রতিবেদন')).trim();
-      const rawDate = v.publishedAtLabel || v.publishedAt || v.createdAtUtc || '';
-      let publishedAtLabel = rawDate;
-      if (rawDate && /^\d{4}-\d{2}-\d{2}T/.test(rawDate)) {
-        try {
-          publishedAtLabel = `${new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'bn-BD', {
-            timeZone: 'Asia/Dhaka',
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          }).format(new Date(rawDate))} · BST`;
-        } catch {
-          publishedAtLabel = rawDate.slice(0, 10);
+    const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+    const BLOCKED_YT_IDS = new Set(['dQw4w9WgXcQ', '00000000000', 'xxxxxxxxxxx']);
+    const seenIds = new Set<string>();
+    return videos
+      .filter((raw) => {
+        const ytId = String(raw.youtubeVideoId || '').trim();
+        if (!YT_ID_RE.test(ytId) || BLOCKED_YT_IDS.has(ytId) || seenIds.has(ytId)) {
+          return false;
         }
-      }
-      // mqdefault.jpg is native 16:9 (no 4:3 black letterbox bars like hqdefault.jpg).
-      const ytThumb = v.youtubeVideoId
-        ? `https://i.ytimg.com/vi/${encodeURIComponent(v.youtubeVideoId)}/mqdefault.jpg`
-        : '';
-      const rawDur = String(v.durationLabel || '').trim();
-      const isFakeDefaultDur = !rawDur || rawDur === '০১:০০' || rawDur === '01:00';
-      return {
-        ...v,
-        titleBn,
-        category: lang === 'en' ? 'Bangladesh' : v.category || 'সংবাদ বুলেটিন',
-        durationLabel: isFakeDefaultDur ? (lang === 'en' ? 'Watch' : 'ভিডিও') : rawDur,
-        screenLabelBn: lang === 'en' ? 'Video Report' : 'ভিডিও প্রতিবেদন',
-        taslCredit: lang === 'en' ? 'Banglar Voice YouTube Channel' : 'বাংলার ভয়েস ইউটিউব চ্যানেল',
-        publishedAtLabel: publishedAtLabel || (lang === 'en' ? 'Latest upload' : 'সর্বশেষ আপডেট'),
-        thumbnailUrl: v.thumbnailUrl ? v.thumbnailUrl.replace('/hqdefault.jpg', '/mqdefault.jpg') : ytThumb,
-      };
-    });
+        seenIds.add(ytId);
+        return true;
+      })
+      .map((raw) => {
+        const v = raw as YouTubeVideoRecord & {
+          title?: string;
+          description?: string;
+          publishedAt?: string;
+          thumbnailUrl?: string;
+          watchUrl?: string;
+        };
+        const titleBn = (v.titleBn || v.title || (lang === 'en' ? 'Banglar Voice Video Report' : 'বাংলার ভয়েস ভিডিও প্রতিবেদন')).trim();
+        const rawDate = v.publishedAtLabel || v.publishedAt || v.createdAtUtc || '';
+        let publishedAtLabel = rawDate;
+        if (rawDate && /^\d{4}-\d{2}-\d{2}T/.test(rawDate)) {
+          try {
+            publishedAtLabel = `${new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'bn-BD', {
+              timeZone: 'Asia/Dhaka',
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            }).format(new Date(rawDate))} · BST`;
+          } catch {
+            publishedAtLabel = rawDate.slice(0, 10);
+          }
+        }
+        const ytId = String(v.youtubeVideoId).trim();
+        // mqdefault.jpg is native 16:9 (no 4:3 black letterbox bars like hqdefault.jpg).
+        const ytThumb = `https://i.ytimg.com/vi/${encodeURIComponent(ytId)}/mqdefault.jpg`;
+        const rawDur = String(v.durationLabel || '').trim();
+        const isFakeDefaultDur = !rawDur || rawDur === '০১:০০' || rawDur === '01:00';
+        return {
+          ...v,
+          youtubeVideoId: ytId,
+          titleBn,
+          category: lang === 'en' ? 'Bangladesh' : v.category || 'সংবাদ বুলেটিন',
+          durationLabel: isFakeDefaultDur ? (lang === 'en' ? 'Watch' : 'ভিডিও') : rawDur,
+          screenLabelBn: lang === 'en' ? 'Video Report' : 'ভিডিও প্রতিবেদন',
+          taslCredit: lang === 'en' ? 'Banglar Voice YouTube Channel' : 'বাংলার ভয়েস ইউটিউব চ্যানেল',
+          publishedAtLabel: publishedAtLabel || (lang === 'en' ? 'Latest upload' : 'সর্বশেষ আপডেট'),
+          thumbnailUrl: v.thumbnailUrl ? v.thumbnailUrl.replace('/hqdefault.jpg', '/mqdefault.jpg') : ytThumb,
+        };
+      });
   }, [videos, lang]);
 
   const activeEditions = useMemo(() => {
@@ -413,13 +426,34 @@ export function PublicPortalExtras({
             <div className="grid grid-cols-1 lg:grid-cols-12">
               <div className="relative aspect-video w-full bg-[#0A0F1A] lg:col-span-7 lg:border-r lg:border-[var(--nyt-border)]">
                 {liveStream.isLive && liveStream.embedUrl && liveUnmasked ? (
-                  <iframe
-                    src={`${liveStream.embedUrl}${liveStream.embedUrl.includes('?') ? '&' : '?'}autoplay=1`}
-                    title={liveStream.title || 'Banglar Voice Live TV'}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                    className="h-full w-full border-0"
-                  />
+                  failedEmbeds['__live__'] ? (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#0A0F1A] px-6 text-center text-white">
+                      <p className="font-bangla text-sm font-semibold">
+                        {lang === 'en'
+                          ? 'Live embed is unavailable in this browser.'
+                          : 'এই ব্রাউজারে সরাসরি এমবেড ভিডিও চালু করা যাচ্ছে না।'}
+                      </p>
+                      <a
+                        href={liveStream.channelUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bangla inline-flex min-h-[40px] items-center rounded-sm bg-[var(--nyt-signal-red)] px-4 py-2 text-xs font-bold text-white"
+                      >
+                        {lang === 'en' ? 'Watch on YouTube ↗' : 'YouTube-এ দেখুন ↗'}
+                      </a>
+                    </div>
+                  ) : (
+                    <iframe
+                      src={`${liveStream.embedUrl}${liveStream.embedUrl.includes('?') ? '&' : '?'}autoplay=1`}
+                      title={liveStream.title || 'Banglar Voice Live TV'}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                      onError={() =>
+                        setFailedEmbeds((prev) => ({ ...prev, __live__: true }))
+                      }
+                      className="h-full w-full border-0"
+                    />
+                  )
                 ) : liveStream.isLive && liveStream.embedUrl ? (
                   <button
                     type="button"
@@ -538,13 +572,34 @@ export function PublicPortalExtras({
               <article className="grid grid-cols-1 overflow-hidden border border-[var(--nyt-border)] bg-[var(--nyt-surface)] lg:grid-cols-12">
                 <div className="relative aspect-video w-full bg-[var(--nyt-canvas)] lg:col-span-7 lg:border-r lg:border-[var(--nyt-border)]">
                   {isLoaded ? (
-                    <iframe
-                      src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.youtubeVideoId)}?autoplay=1&rel=0`}
-                      title={vid.titleBn}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                      className="h-full w-full border-0"
-                    />
+                    failedEmbeds[vid.id] ? (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#0A0F1A] px-6 text-center text-white">
+                        <p className="font-bangla text-xs font-semibold text-slate-200">
+                          {lang === 'en'
+                            ? 'Embed unavailable — watch directly on YouTube.'
+                            : 'এমবেড ভিডিওটি লোড হয়নি — সরাসরি YouTube-এ দেখুন।'}
+                        </p>
+                        <a
+                          href={`https://www.youtube.com/watch?v=${encodeURIComponent(vid.youtubeVideoId)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bangla inline-flex min-h-[40px] items-center rounded-sm bg-[var(--nyt-signal-red)] px-4 py-2 text-xs font-semibold text-white"
+                        >
+                          {lang === 'en' ? 'Watch on YouTube ↗' : 'YouTube-এ দেখুন ↗'}
+                        </a>
+                      </div>
+                    ) : (
+                      <iframe
+                        src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.youtubeVideoId)}?autoplay=1&rel=0`}
+                        title={vid.titleBn}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                        onError={() =>
+                          setFailedEmbeds((prev) => ({ ...prev, [vid.id]: true }))
+                        }
+                        className="h-full w-full border-0"
+                      />
+                    )
                   ) : (
                     <>
                       <SafeNewsImage
@@ -637,13 +692,34 @@ export function PublicPortalExtras({
                       <figure>
                         <div className="relative aspect-video w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)]">
                           {isLoaded ? (
-                            <iframe
-                              src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.youtubeVideoId)}?autoplay=1&rel=0`}
-                              title={vid.titleBn}
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                              allowFullScreen
-                              className="h-full w-full border-0"
-                            />
+                            failedEmbeds[vid.id] ? (
+                              <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#0A0F1A] px-4 text-center text-white">
+                                <p className="font-bangla text-[11px] font-medium text-slate-200">
+                                  {lang === 'en'
+                                    ? 'Video unavailable in embed.'
+                                    : 'ভিডিওটি এমবেডে পাওয়া যাচ্ছে না।'}
+                                </p>
+                                <a
+                                  href={`https://www.youtube.com/watch?v=${encodeURIComponent(vid.youtubeVideoId)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-bangla inline-flex min-h-[34px] items-center rounded-sm bg-[var(--nyt-signal-red)] px-3 py-1 text-[11px] font-semibold text-white"
+                                >
+                                  {lang === 'en' ? 'Watch on YouTube ↗' : 'YouTube-এ দেখুন ↗'}
+                                </a>
+                              </div>
+                            ) : (
+                              <iframe
+                                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.youtubeVideoId)}?autoplay=1&rel=0`}
+                                title={vid.titleBn}
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                allowFullScreen
+                                onError={() =>
+                                  setFailedEmbeds((prev) => ({ ...prev, [vid.id]: true }))
+                                }
+                                className="h-full w-full border-0"
+                              />
+                            )
                           ) : (
                             <>
                               <SafeNewsImage
@@ -694,8 +770,16 @@ export function PublicPortalExtras({
                       </div>
                     </div>
 
-                    <div className="border-t border-[var(--nyt-border)] px-4 py-2 text-xs text-[var(--nyt-ink-secondary)]">
-                      <span className="font-bangla">{vid.publishedAtLabel}</span>
+                    <div className="flex items-center justify-between gap-2 border-t border-[var(--nyt-border)] px-4 py-2 text-xs text-[var(--nyt-ink-secondary)]">
+                      <span className="font-bangla truncate">{vid.publishedAtLabel}</span>
+                      <a
+                        href={`https://www.youtube.com/watch?v=${encodeURIComponent(vid.youtubeVideoId)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bangla shrink-0 font-semibold text-[var(--nyt-editorial-blue-ink)] hover:underline"
+                      >
+                        {lang === 'en' ? 'YouTube ↗' : 'YouTube-এ দেখুন ↗'}
+                      </a>
                     </div>
                   </article>
                 );

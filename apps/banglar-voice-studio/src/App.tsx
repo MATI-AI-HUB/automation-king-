@@ -122,7 +122,7 @@ function normalizeFeedArticles(data: any): NewsArticle[] {
   const realOnly = rawList.filter((a: any) => !SEED_ARTICLE_IDS.has(a.id));
   const candidateArticles = realOnly.length > 0 ? realOnly : rawList;
   return candidateArticles
-    .filter((a: any) => /[\u0980-\u09FF]/.test(String(a.headline || '')))
+    .filter((a: any) => String(a.headline || '').trim().length > 0)
     .map((a: any) => ({
       ...a,
       publishedAt: a.publishedAt || a.date_published || a.published_at || undefined,
@@ -143,7 +143,7 @@ function readSwrCache(): SwrFeedCache | null {
       return null;
     }
     const clean = parsed.articles.filter(
-      (a) => a && !SEED_ARTICLE_IDS.has(a.id) && /[\u0980-\u09FF]/.test(String(a.headline || '')),
+      (a) => a && !SEED_ARTICLE_IDS.has(a.id) && String(a.headline || '').trim().length > 0,
     );
     if (clean.length === 0) return null;
     return {
@@ -514,7 +514,7 @@ export default function App() {
         setRouteSlug(article.slug);
         setActiveAnchor(null);
         updateSeoHead(article, lang);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         return;
       }
 
@@ -538,11 +538,19 @@ export default function App() {
           window.scrollTo({ top: restoreY, behavior: 'instant' as ScrollBehavior });
         }, 40);
       } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
       }
     },
     [lang],
   );
+
+  // Guarantee instant scroll-to-top on direct/popstate article transitions
+  useEffect(() => {
+    if (isEditorialDesk) return;
+    if (routeSlug) {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [isEditorialDesk, routeSlug]);
 
   const handleMastheadSectionClick = useCallback(
     (item: SectionNavItem) => {
@@ -865,28 +873,30 @@ export default function App() {
           onRetryFeed={() => void loadFeed(false)}
         />
 
-        <Suspense
-          fallback={<div data-surface="reader" className="mt-12 min-h-[480px]" aria-hidden="true" />}
-        >
-          <PublicPortalExtras
-            articles={publicArticles}
-            videos={videos}
-            epaperEditions={epaperEditions}
-            liveStream={liveStream}
-            lang={lang}
-            onPlayArticle={handlePlayArticle}
-            audioPlaySignal={audioPlaySignal}
-            onVideoPlay={() => {
-              setIsLiveDockOpen(false);
-              handleVideoPlay();
-            }}
-            onOpenLiveDock={() => {
-              setIsAudioPlaying(false);
-              setActiveAudioArticle(null);
-              setIsLiveDockOpen(true);
-            }}
-          />
-        </Suspense>
+        {!routeSlug && (
+          <Suspense
+            fallback={<div data-surface="reader" className="mt-12 min-h-[480px]" aria-hidden="true" />}
+          >
+            <PublicPortalExtras
+              articles={publicArticles}
+              videos={videos}
+              epaperEditions={epaperEditions}
+              liveStream={liveStream}
+              lang={lang}
+              onPlayArticle={handlePlayArticle}
+              audioPlaySignal={audioPlaySignal}
+              onVideoPlay={() => {
+                setIsLiveDockOpen(false);
+                handleVideoPlay();
+              }}
+              onOpenLiveDock={() => {
+                setIsAudioPlaying(false);
+                setActiveAudioArticle(null);
+                setIsLiveDockOpen(true);
+              }}
+            />
+          </Suspense>
+        )}
       </main>
 
       {/* Top-Level Public Editorial Footer */}

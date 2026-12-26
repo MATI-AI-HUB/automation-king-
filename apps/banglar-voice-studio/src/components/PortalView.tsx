@@ -435,10 +435,37 @@ export function PortalView({
   const combinedArticles = useMemo(() => {
     const liveArticles = livePackages.map(packageToPortalArticle);
     const baseArticles = publicArticles ?? [];
-    const seen = new Set(liveArticles.map((a) => a.id));
-    const merged = [...liveArticles, ...baseArticles.filter((a) => !seen.has(a.id))];
-    return merged
-      .filter((a) => BENGALI_CHAR_RE.test(String(a.headline || '')))
+    const seenIds = new Set(liveArticles.map((a) => a.id));
+    const merged = [...liveArticles, ...baseArticles.filter((a) => !seenIds.has(a.id))];
+
+    const normalizeSourceKey = (url?: string): string => {
+      const s = String(url || '').trim().toLowerCase();
+      if (!s || !s.startsWith('http')) return '';
+      return s.replace(/[?#].*$/, '').replace(/\/+$/, '');
+    };
+    const normalizeSlugKey = (slug?: string): string => {
+      return String(slug || '')
+        .trim()
+        .toLowerCase()
+        .replace(/-[a-z0-9]{5,8}$/, '')
+        .replace(/[^a-z0-9\u0980-\u09FF-]+/g, '');
+    };
+    const normalizeHeadlineKey = (headline?: string): string => {
+      return stripRawCreditLeak(String(headline || ''))
+        .toLowerCase()
+        .replace(/[\s\p{P}\p{S}]+/gu, '');
+    };
+    const scoreArticle = (a: NewsArticle): number => {
+      let score = 0;
+      if (BENGALI_CHAR_RE.test(String(a.headline || ''))) score += lang === 'bn' ? 10 : 1;
+      if (a.headlineEn && a.headlineEn.trim() !== a.headline && /[a-zA-Z]{2,}/.test(a.headlineEn)) score += lang === 'en' ? 10 : 2;
+      if (Array.isArray(a.bodyParagraphs)) score += Math.min(8, a.bodyParagraphs.length * 2);
+      if (a.imageUrl && !isBrokenImageUrl(a.imageUrl)) score += 3;
+      return score;
+    };
+
+    // Normalize and filter strictly by edition language before deduplicating
+    const langFiltered = merged
       .map((a) => {
         const cleanHeadline = stripRawCreditLeak(a.headline);
         const categoryBn = resolveCategoryBn(a.category, a.sourceName || '', cleanHeadline);
@@ -452,8 +479,53 @@ export function PortalView({
             : [],
           imageUrl: isBrokenImageUrl(a.imageUrl) ? '' : a.imageUrl,
         };
+      })
+      .filter((a) => {
+        if (!a.headline) return false;
+        const hasBn = BENGALI_CHAR_RE.test(a.headline);
+        if (lang === 'bn') {
+          return hasBn;
+        }
+        // English edition: require native English headline OR distinct stored English headline
+        const hasDistinctEn = Boolean(
+          a.headlineEn?.trim() &&
+            a.headlineEn.trim() !== a.headline &&
+            /[a-zA-Z]{2,}/.test(a.headlineEn),
+        );
+        return !hasBn || hasDistinctEn;
       });
-  }, [livePackages, publicArticles]);
+
+    // Deduplicate across sourceUrl, normalized event slug key, and headline signature
+    const deduped: NewsArticle[] = [];
+    const byKey = new Map<string, number>();
+
+    for (const art of langFiltered) {
+      const keys = [
+        normalizeSourceKey(art.sourceUrl) && `src:${normalizeSourceKey(art.sourceUrl)}`,
+        normalizeSlugKey(art.slug) && `slug:${normalizeSlugKey(art.slug)}`,
+        normalizeHeadlineKey(art.headline) && `hl:${normalizeHeadlineKey(art.headline)}`,
+      ].filter(Boolean) as string[];
+
+      let existingIdx = -1;
+      for (const k of keys) {
+        if (byKey.has(k)) {
+          existingIdx = byKey.get(k)!;
+          break;
+        }
+      }
+
+      if (existingIdx === -1) {
+        const newIdx = deduped.length;
+        deduped.push(art);
+        for (const k of keys) byKey.set(k, newIdx);
+      } else if (scoreArticle(art) > scoreArticle(deduped[existingIdx])) {
+        deduped[existingIdx] = art;
+        for (const k of keys) byKey.set(k, existingIdx);
+      }
+    }
+
+    return deduped;
+  }, [livePackages, publicArticles, lang]);
 
   const permalinkArticle = useMemo(() => {
     if (!activeArticleSlug) return null;
@@ -624,9 +696,13 @@ export function PortalView({
   const isMobilePreview = viewportMode === 'mobile';
 
   if (permalinkArticle) {
-    const relatedStories = combinedArticles
-      .filter((a) => a.id !== permalinkArticle.id)
-      .slice(0, 3);
+    const sameCategory = combinedArticles.filter(
+      (a) => a.id !== permalinkArticle.id && a.category === permalinkArticle.category,
+    );
+    const otherStories = combinedArticles.filter(
+      (a) => a.id !== permalinkArticle.id && a.category !== permalinkArticle.category,
+    );
+    const relatedStories = [...sameCategory, ...otherStories].slice(0, 3);
     const storedEn =
       permalinkArticle.headlineEn?.trim() &&
       permalinkArticle.headlineEn.trim() !== permalinkArticle.headline
@@ -650,14 +726,14 @@ export function PortalView({
 
     return (
       <div data-surface="reader" className="space-y-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-y-2 border-[var(--nyt-border-strong)] py-3">
+        <div className="sticky top-[44px] z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--nyt-border)] bg-[var(--nyt-canvas)]/98 py-2.5 backdrop-blur-sm">
           <button
             type="button"
             onClick={() => onNavigateArticle?.(null)}
-            className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-well)] px-3 py-1.5 text-xs font-semibold text-[var(--nyt-ink-primary)] hover:border-[var(--nyt-border-strong)]"
+            className="font-bangla inline-flex min-h-[40px] items-center gap-2 rounded-sm border border-[var(--nyt-border-strong)] bg-[var(--nyt-well)] px-3.5 py-1.5 text-xs font-semibold text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-ink-primary)] hover:text-[var(--nyt-canvas)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{lang === 'en' ? 'Back to Home' : 'প্রচ্ছদে ফিরুন'}</span>
+            <span>{lang === 'en' ? 'Back to News' : 'মূল পাতায় ফিরুন'}</span>
           </button>
 
           <div className="font-bangla flex flex-wrap items-center gap-2 text-xs text-[var(--nyt-ink-secondary)]">
@@ -720,6 +796,7 @@ export function PortalView({
             lang={lang}
             fontSize={readerFontSize}
             onChangeFontSize={handleFontSizeChange}
+            sticky={false}
           />
 
           <figure>
@@ -791,34 +868,53 @@ export function PortalView({
 
         {relatedStories.length > 0 && (
           <section
-            aria-label={lang === 'en' ? 'More reports' : 'আরও প্রতিবেদন'}
+            aria-label={lang === 'en' ? 'Related Stories' : 'সম্পর্কিত আরও সংবাদ'}
             className="border-t-2 border-[var(--nyt-border-strong)] pt-6"
           >
-            <h2 className="font-bangla mb-4 text-lg font-bold text-[var(--nyt-ink-primary)]">
-              {lang === 'en' ? 'More Verified Reports' : 'আরও যাচাইকৃত সংবাদ'}
+            <h2 className="font-bangla mb-5 text-lg font-bold text-[var(--nyt-ink-primary)]">
+              {lang === 'en' ? 'Related Stories' : 'সম্পর্কিত আরও সংবাদ'}
             </h2>
             <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
               {relatedStories.map((rel) => (
                 <article
                   key={rel.id}
-                  className="border-t-2 border-[var(--nyt-border-strong)] bg-[var(--nyt-surface)] p-4"
+                  className="group flex flex-col border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)]"
                 >
-                  <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
-                    <span className="font-semibold text-[var(--nyt-editorial-blue-ink)]">
-                      {displayCategory(rel.category, lang)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{formatPublishTimestamp(rel, lang)}</span>
+                  <button
+                    type="button"
+                    onClick={() => openArticle(rel)}
+                    aria-label={rel.headline}
+                    className="block aspect-video w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[#0A0F1A] text-left"
+                  >
+                    <SafeNewsImage
+                      src={rel.imageUrl}
+                      alt={rel.imageAlt || rel.headline}
+                      width={640}
+                      height={360}
+                      targetWidth={480}
+                      className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
+                  </button>
+                  <div className="space-y-2 p-4">
+                    <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
+                      <span className="font-semibold text-[var(--nyt-editorial-blue-ink)]">
+                        {displayCategory(rel.category, lang)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{formatRelativeTime(rel, lang)}</span>
+                    </div>
+                    <h3 className="font-editorial text-base font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                      <button
+                        type="button"
+                        onClick={() => openArticle(rel)}
+                        className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
+                      >
+                        {lang === 'en'
+                          ? rel.headlineEn || translatedMap[rel.slug]?.headline || rel.headline
+                          : rel.headline}
+                      </button>
+                    </h3>
                   </div>
-                  <h3 className="font-editorial mt-1.5 text-base font-bold text-[var(--nyt-ink-primary)]">
-                    <button
-                      type="button"
-                      onClick={() => openArticle(rel)}
-                      className="text-left hover:text-[var(--nyt-editorial-blue-ink)]"
-                    >
-                      {rel.headline}
-                    </button>
-                  </h3>
                 </article>
               ))}
             </div>
