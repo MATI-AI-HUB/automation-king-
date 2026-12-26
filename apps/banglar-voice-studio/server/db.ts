@@ -555,7 +555,11 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
     if (!pool) return null;
     try {
       const orderBy =
-        table === 'scheduler_logs' ? ' ORDER BY created_at_utc DESC' : '';
+        table === 'scheduler_logs'
+          ? ' ORDER BY created_at_utc DESC'
+          : table === 'articles'
+            ? " AND status = 'published' ORDER BY published_at DESC NULLS LAST, created_at DESC"
+            : '';
       const result = await withTenantPgTransaction(pool, safeTenantId, (client) =>
         client.query(
           `SELECT * FROM ${pgSchema()}.${table} WHERE ${tenantCol} = $1${orderBy} LIMIT $2`,
@@ -564,7 +568,7 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
       );
       if (result.rows.length === 0 && table === "articles" && safeTenantId === DEFAULT_DB_TENANT_ID) {
         const fallbackRes = await pool.query(
-          `SELECT * FROM ${pgSchema()}.articles LIMIT $1`,
+          `SELECT * FROM ${pgSchema()}.articles WHERE status = 'published' ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1`,
           [limit],
         );
         return fallbackRes.rows as T[];
@@ -580,7 +584,12 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
     const baseUrl = process.env.SUPABASE_URL!.trim().replace(/\/+$/, '');
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
     try {
-      const orderBy = table === 'scheduler_logs' ? '&order=created_at_utc.desc' : '';
+      const orderBy =
+        table === 'scheduler_logs'
+          ? '&order=created_at_utc.desc'
+          : table === 'articles'
+            ? '&status=eq.published&order=published_at.desc.nullslast,created_at.desc'
+            : '';
       const res = await fetch(
         `${baseUrl}/rest/v1/${table}?select=*&${tenantCol}=eq.${encodeURIComponent(safeTenantId)}${orderBy}&limit=${limit}`,
         {
@@ -598,7 +607,7 @@ export async function fetchTableRowsFromCloud<T extends Record<string, unknown>>
       const rows = (await res.json()) as T[];
       if (rows.length === 0 && table === "articles" && safeTenantId === DEFAULT_DB_TENANT_ID) {
         const fbRes = await fetch(
-          `${baseUrl}/rest/v1/articles?select=*&order=published_at.desc.nullslast,created_at.desc&limit=${limit}`,
+          `${baseUrl}/rest/v1/articles?select=*&status=eq.published&order=published_at.desc.nullslast,created_at.desc&limit=${limit}`,
           {
             headers: {
               apikey: serviceKey,
