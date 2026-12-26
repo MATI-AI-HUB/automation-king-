@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   BookOpen,
   Headphones,
   Mail,
@@ -39,6 +40,8 @@ interface PublicPortalExtrasProps {
   epaperEditions: EpaperEditionRecord[];
   liveStream?: LiveStreamInfo | null;
   lang?: 'bn' | 'en';
+  viewMode?: 'all' | 'video' | 'epaper';
+  onReturnHome?: () => void;
   onPlayArticle: (article: NewsArticle) => void;
   audioPlaySignal?: number;
   onVideoPlay?: () => void;
@@ -74,6 +77,8 @@ export function PublicPortalExtras({
   epaperEditions,
   liveStream,
   lang = 'bn',
+  viewMode = 'all',
+  onReturnHome,
   onPlayArticle,
   audioPlaySignal = 0,
   onVideoPlay,
@@ -301,9 +306,33 @@ export function PublicPortalExtras({
     }
   };
 
+  const isFocusedVideo = viewMode === 'video';
+  const isFocusedEpaper = viewMode === 'epaper';
+  const showSearch = viewMode === 'all';
+  const showVideoHub = viewMode === 'all' || isFocusedVideo;
+  const showEpaper = viewMode === 'all' || isFocusedEpaper;
+  const showSidebarWidgets = viewMode === 'all';
+
   return (
-    <div data-surface="reader" className="mt-12 min-h-[480px] space-y-12">
+    <div
+      data-surface="reader"
+      className={viewMode === 'all' ? 'mt-12 min-h-[480px] space-y-12' : 'space-y-6'}
+    >
+      {(isFocusedVideo || isFocusedEpaper) && onReturnHome && (
+        <div>
+          <button
+            type="button"
+            onClick={onReturnHome}
+            className="font-bangla inline-flex min-h-[38px] items-center gap-1.5 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-well)] px-3 py-1.5 text-xs font-semibold text-[var(--nyt-ink-primary)] transition-colors hover:border-[var(--nyt-border-strong)]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{lang === 'en' ? 'Back to Home' : 'মূল পাতায় ফিরুন'}</span>
+          </button>
+        </div>
+      )}
+
       {/* 1. Unified Archive Search */}
+      {showSearch && (
       <section
         id="unified-archive-search"
         aria-label={lang === 'en' ? 'Unified archive search' : 'ইউনিফাইড আর্কাইভ অনুসন্ধান'}
@@ -395,19 +424,25 @@ export function PublicPortalExtras({
           </div>
         )}
       </section>
+      )}
 
       {/* 2. Adaptive Verified YouTube Video Hub (1 = Featured showcase, 2-4+ = Responsive grid) */}
+      {showVideoHub && (
       <section
         id="youtube-video-hub"
         data-testid="public-youtube-hub"
         aria-label={lang === 'en' ? 'Verified YouTube Video Hub' : 'মাস্কড ইউটিউব ভিডিও হাব'}
-        className="scroll-mt-20 space-y-6 border-t-2 border-[var(--nyt-border-strong)] pt-6"
+        className={
+          isFocusedVideo
+            ? 'space-y-6 border-t-2 border-[var(--nyt-border-strong)] pt-5'
+            : 'scroll-mt-20 space-y-6 border-t-2 border-[var(--nyt-border-strong)] pt-6'
+        }
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--nyt-border)] pb-3">
           <h2 className="font-bangla text-lg font-bold text-[var(--nyt-ink-primary)]">
             {lang === 'en'
               ? 'Video Reports · Verified YouTube Hub'
-              : 'ভিডিও প্রতিবেদন · যাচাইকৃত ইউটিউব হাব'}
+              : 'ভিডিও প্রতিবেদন - যাচাইকৃত ইউটিউব হাব'}
           </h2>
           <a
             href="https://youtube.com/@banglarvoice-d6d6g"
@@ -676,7 +711,7 @@ export function PublicPortalExtras({
                     : 'md:grid-cols-2 lg:grid-cols-4'
               }`}
             >
-              {(showAllVideos ? activeVideos : activeVideos.slice(0, 4)).map((vid, idx) => {
+              {(showAllVideos || isFocusedVideo ? activeVideos : activeVideos.slice(0, 4)).map((vid, idx) => {
                 const isLoaded = Boolean(unmaskedVideos[vid.id]);
                 const fallbackPoster = FALLBACK_POSTERS[idx % FALLBACK_POSTERS.length];
                 const posterSrc =
@@ -785,7 +820,7 @@ export function PublicPortalExtras({
                 );
               })}
             </div>
-            {activeVideos.length > 4 && (
+            {!isFocusedVideo && activeVideos.length > 4 && (
               <div className="flex justify-center">
                 <button
                   type="button"
@@ -805,8 +840,10 @@ export function PublicPortalExtras({
           </div>
         )}
       </section>
+      )}
 
       {/* 3. Daily E-Paper Archive + Capped Reader AI Assistant + Newsletter */}
+      {showEpaper && (
       <section
         id="epaper-and-assistant"
         aria-label={
@@ -814,10 +851,20 @@ export function PublicPortalExtras({
             ? 'Daily e-Paper Archive and News Assistant'
             : 'দৈনিক ই-পেপার আর্কাইভ এবং তথ্য সহায়ক'
         }
-        className="scroll-mt-20 grid grid-cols-1 gap-8 border-t-2 border-[var(--nyt-border-strong)] pt-6 lg:grid-cols-12"
+        className={
+          isFocusedEpaper
+            ? 'border-t-2 border-[var(--nyt-border-strong)] pt-5'
+            : 'scroll-mt-20 grid grid-cols-1 gap-8 border-t-2 border-[var(--nyt-border-strong)] pt-6 lg:grid-cols-12'
+        }
       >
-        {/* Left (7 cols): Daily E-Paper Archive */}
-        <div className="space-y-4 lg:col-span-7 lg:border-r lg:border-[var(--nyt-border)] lg:pr-8">
+        {/* Daily E-Paper Archive */}
+        <div
+          className={
+            isFocusedEpaper
+              ? 'space-y-4'
+              : 'space-y-4 lg:col-span-7 lg:border-r lg:border-[var(--nyt-border)] lg:pr-8'
+          }
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--nyt-border)] pb-3">
             <div className="flex items-center gap-2">
               <BookOpen className="h-4 w-4 text-[var(--nyt-editorial-blue-ink)]" aria-hidden="true" />
@@ -934,6 +981,7 @@ export function PublicPortalExtras({
         </div>
 
         {/* Right (5 cols): Capped AI Assistant & Daily Newsletter */}
+        {showSidebarWidgets && (
         <div className="space-y-6 lg:col-span-5">
           {/* Capped Verified News Assistant */}
           <div
@@ -1054,7 +1102,9 @@ export function PublicPortalExtras({
             )}
           </div>
         </div>
+        )}
       </section>
+      )}
 
       {/* Interactive Zoomable Multi-Page Broadsheet E-Paper Reader Modal */}
       {epaperModalOpen && selectedEdition && (

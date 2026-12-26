@@ -39,26 +39,103 @@ interface SwrFeedCache {
   killSwitches: Partial<Record<KillSwitchKey, boolean>>;
 }
 
+export type NavTabId =
+  | 'all'
+  | 'video'
+  | 'epaper'
+  | 'জাতীয়'
+  | 'বাংলাদেশ'
+  | 'রাজনীতি'
+  | 'আন্তর্জাতিক'
+  | 'অর্থনীতি'
+  | 'বাণিজ্য'
+  | 'খেলাধুলা'
+  | 'প্রযুক্তি'
+  | 'বিনোদন'
+  | 'বিজ্ঞান'
+  | 'স্বাস্থ্য'
+  | 'জলবায়ু'
+  | (string & {});
+
 interface SectionNavItem {
   id: string;
   labelBn: string;
   labelEn: string;
-  kind: 'category' | 'anchor';
-  value: string;
+  kind: 'all' | 'category' | 'video' | 'epaper';
+  tab: NavTabId;
 }
 
 const MASTHEAD_SECTIONS: readonly SectionNavItem[] = [
-  { id: 'latest', labelBn: 'সর্বশেষ', labelEn: 'Latest', kind: 'category', value: 'সব' },
-  { id: 'national', labelBn: 'জাতীয়', labelEn: 'National', kind: 'category', value: 'জাতীয়' },
-  { id: 'politics', labelBn: 'রাজনীতি', labelEn: 'Politics', kind: 'category', value: 'রাজনীতি' },
-  { id: 'international', labelBn: 'আন্তর্জাতিক', labelEn: 'International', kind: 'category', value: 'আন্তর্জাতিক' },
-  { id: 'economy', labelBn: 'অর্থনীতি', labelEn: 'Economy', kind: 'category', value: 'অর্থনীতি' },
-  { id: 'sports', labelBn: 'খেলা', labelEn: 'Sports', kind: 'category', value: 'খেলাধুলা' },
-  { id: 'tech', labelBn: 'প্রযুক্তি', labelEn: 'Tech', kind: 'category', value: 'প্রযুক্তি' },
-  { id: 'entertainment', labelBn: 'বিনোদন', labelEn: 'Culture', kind: 'category', value: 'বিনোদন' },
-  { id: 'video', labelBn: 'ভিডিও', labelEn: 'Video', kind: 'anchor', value: 'youtube-video-hub' },
-  { id: 'epaper', labelBn: 'ই-পেপার', labelEn: 'e-Paper', kind: 'anchor', value: 'epaper-and-assistant' },
+  { id: 'latest', labelBn: 'সর্বশেষ', labelEn: 'Latest', kind: 'all', tab: 'all' },
+  { id: 'national', labelBn: 'জাতীয়', labelEn: 'National', kind: 'category', tab: 'জাতীয়' },
+  { id: 'politics', labelBn: 'রাজনীতি', labelEn: 'Politics', kind: 'category', tab: 'রাজনীতি' },
+  { id: 'international', labelBn: 'আন্তর্জাতিক', labelEn: 'International', kind: 'category', tab: 'আন্তর্জাতিক' },
+  { id: 'economy', labelBn: 'অর্থনীতি', labelEn: 'Economy', kind: 'category', tab: 'অর্থনীতি' },
+  { id: 'sports', labelBn: 'খেলা', labelEn: 'Sports', kind: 'category', tab: 'খেলাধুলা' },
+  { id: 'tech', labelBn: 'প্রযুক্তি', labelEn: 'Tech', kind: 'category', tab: 'প্রযুক্তি' },
+  { id: 'entertainment', labelBn: 'বিনোদন', labelEn: 'Culture', kind: 'category', tab: 'বিনোদন' },
+  { id: 'video', labelBn: 'ভিডিও', labelEn: 'Video', kind: 'video', tab: 'video' },
+  { id: 'epaper', labelBn: 'ই-পেপার', labelEn: 'e-Paper', kind: 'epaper', tab: 'epaper' },
 ];
+
+const SECTION_ID_TO_TAB: Record<string, NavTabId> = {
+  latest: 'all',
+  all: 'all',
+  national: 'জাতীয়',
+  bangladesh: 'বাংলাদেশ',
+  politics: 'রাজনীতি',
+  international: 'আন্তর্জাতিক',
+  economy: 'অর্থনীতি',
+  business: 'বাণিজ্য',
+  sports: 'খেলাধুলা',
+  tech: 'প্রযুক্তি',
+  entertainment: 'বিনোদন',
+  science: 'বিজ্ঞান',
+  health: 'স্বাস্থ্য',
+  climate: 'জলবায়ু',
+  video: 'video',
+  epaper: 'epaper',
+};
+
+const TAB_TO_SECTION_ID: Record<string, string> = {
+  জাতীয়: 'national',
+  বাংলাদেশ: 'bangladesh',
+  রাজনীতি: 'politics',
+  আন্তর্জাতিক: 'international',
+  অর্থনীতি: 'economy',
+  বাণিজ্য: 'business',
+  খেলাধুলা: 'sports',
+  প্রযুক্তি: 'tech',
+  বিনোদন: 'entertainment',
+  বিজ্ঞান: 'science',
+  স্বাস্থ্য: 'health',
+  জলবায়ু: 'climate',
+  video: 'video',
+  epaper: 'epaper',
+};
+
+function tabToUrl(tab: NavTabId): string {
+  if (tab === 'all') return '/';
+  const sectionId = TAB_TO_SECTION_ID[tab];
+  return sectionId ? `/?section=${encodeURIComponent(sectionId)}` : `/?section=${encodeURIComponent(tab)}`;
+}
+
+function parseNavTabFromLocation(): NavTabId {
+  if (typeof window === 'undefined') return 'all';
+  const params = new URLSearchParams(window.location.search);
+  const rawSection = (params.get('section') || '').trim();
+  if (rawSection) {
+    const lower = rawSection.toLowerCase();
+    if (SECTION_ID_TO_TAB[lower]) return SECTION_ID_TO_TAB[lower];
+    if (MASTHEAD_SECTIONS.some((s) => s.tab === rawSection)) return rawSection;
+    if (rawSection === 'খেলা') return 'খেলাধুলা';
+    return rawSection;
+  }
+  const hash = (window.location.hash || '').replace(/^#/, '');
+  if (hash === 'youtube-video-hub') return 'video';
+  if (hash === 'epaper-and-assistant') return 'epaper';
+  return 'all';
+}
 
 function isEditorialDeskRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -304,15 +381,20 @@ export default function App() {
     () => initialCache?.liveStream ?? null,
   );
 
-  const [selectedCategory, setSelectedCategory] = useState<string>('সব');
-  const [activeAnchor, setActiveAnchor] = useState<string | null>(null);
+  const [activeNavTab, setActiveNavTab] = useState<NavTabId>(() =>
+    parseArticleSlugFromPath() ? 'all' : parseNavTabFromLocation(),
+  );
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => {
+    const initialTab = parseArticleSlugFromPath() ? 'all' : parseNavTabFromLocation();
+    return initialTab === 'all' || initialTab === 'video' || initialTab === 'epaper'
+      ? 'সব'
+      : initialTab;
+  });
 
   const [activeAudioArticle, setActiveAudioArticle] = useState<NewsArticle | null>(null);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [audioPlaySignal, setAudioPlaySignal] = useState(0);
   const [isLiveDockOpen, setIsLiveDockOpen] = useState(false);
-  const lastHomeScrollY = useRef<number>(0);
-  const pendingSectionId = useRef<string | null>(null);
   const hasCachedRef = useRef<boolean>(Boolean(initialCache?.articles.length));
 
   const liveDhakaDate = useMemo(() => {
@@ -466,7 +548,18 @@ export default function App() {
   useEffect(() => {
     if (isEditorialDesk) return;
     const onPopState = () => {
-      setRouteSlug(parseArticleSlugFromPath());
+      const nextSlug = parseArticleSlugFromPath();
+      setRouteSlug(nextSlug);
+      if (!nextSlug) {
+        const nextTab = parseNavTabFromLocation();
+        setActiveNavTab(nextTab);
+        if (nextTab === 'all') {
+          setSelectedCategory('সব');
+        } else if (nextTab !== 'video' && nextTab !== 'epaper') {
+          setSelectedCategory(nextTab);
+        }
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -500,48 +593,49 @@ export default function App() {
     };
   }, [isEditorialDesk, routeSlug, publicArticles, lang]);
 
+  const handleSwitchTab = useCallback(
+    (nextTab: NavTabId, options?: { pushHistory?: boolean }) => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setRouteSlug(null);
+      setActiveNavTab(nextTab);
+      if (nextTab === 'all') {
+        setSelectedCategory('সব');
+      } else if (nextTab !== 'video' && nextTab !== 'epaper') {
+        setSelectedCategory(nextTab);
+      }
+      updateSeoHead(null, lang);
+
+      if (typeof window !== 'undefined') {
+        const targetUrl = tabToUrl(nextTab);
+        const currentUrl = `${window.location.pathname}${window.location.search}`;
+        if ((options?.pushHistory ?? true) && (currentUrl !== targetUrl || window.location.hash)) {
+          window.history.pushState({ navTab: nextTab }, '', targetUrl);
+        }
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
+    },
+    [lang],
+  );
+
   const handleNavigateArticle = useCallback(
-    (article: NewsArticle | null, sectionId?: string) => {
+    (article: NewsArticle | null) => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
       if (article) {
-        if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/news/')) {
-          lastHomeScrollY.current = window.scrollY || 0;
-        }
         const targetUrl = `/news/${encodeURIComponent(article.slug)}`;
-        window.history.pushState({ slug: article.slug }, '', targetUrl);
+        window.history.pushState({ slug: article.slug, navTab: activeNavTab }, '', targetUrl);
         setRouteSlug(article.slug);
-        setActiveAnchor(null);
         updateSeoHead(article, lang);
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         return;
       }
 
-      const hashTarget = sectionId || pendingSectionId.current;
-      pendingSectionId.current = null;
-      window.history.pushState({}, '', hashTarget ? `/#${hashTarget}` : '/');
-      setRouteSlug(null);
-      updateSeoHead(null, lang);
-
-      if (hashTarget) {
-        window.setTimeout(() => {
-          const el = document.getElementById(hashTarget);
-          if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-        }, 60);
-      } else if (lastHomeScrollY.current > 0) {
-        const restoreY = lastHomeScrollY.current;
-        lastHomeScrollY.current = 0;
-        window.setTimeout(() => {
-          window.scrollTo({ top: restoreY, behavior: 'instant' as ScrollBehavior });
-        }, 40);
-      } else {
-        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-      }
+      handleSwitchTab(activeNavTab);
     },
-    [lang],
+    [lang, activeNavTab, handleSwitchTab],
   );
 
   // Guarantee instant scroll-to-top on direct/popstate article transitions
@@ -554,34 +648,9 @@ export default function App() {
 
   const handleMastheadSectionClick = useCallback(
     (item: SectionNavItem) => {
-      if (item.kind === 'anchor') {
-        setActiveAnchor(item.value);
-        if (routeSlug) {
-          handleNavigateArticle(null, item.value);
-        } else {
-          const el = document.getElementById(item.value);
-          if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            window.history.replaceState({}, '', `/#${item.value}`);
-          }
-        }
-        return;
-      }
-
-      setActiveAnchor(null);
-      setSelectedCategory(item.value);
-      if (routeSlug) {
-        handleNavigateArticle(null, item.value === 'সব' ? undefined : 'sections-and-analysis');
-      } else if (item.value === 'সব') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        window.setTimeout(() => {
-          const el = document.getElementById('sections-and-analysis');
-          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 40);
-      }
+      handleSwitchTab(item.tab);
     },
-    [routeSlug, handleNavigateArticle],
+    [handleSwitchTab],
   );
 
   const handlePlayArticle = useCallback((article: NewsArticle) => {
@@ -696,15 +765,7 @@ export default function App() {
                   <span aria-hidden="true">·</span>
                   <button
                     type="button"
-                    onClick={() =>
-                      handleMastheadSectionClick({
-                        id: 'video',
-                        labelBn: 'ভিডিও',
-                        labelEn: 'Video',
-                        kind: 'anchor',
-                        value: 'youtube-video-hub',
-                      })
-                    }
+                    onClick={() => handleSwitchTab('video')}
                     className="inline-flex items-center gap-1.5 font-semibold text-[var(--nyt-signal-red-ink)] hover:underline"
                   >
                     <span
@@ -788,9 +849,7 @@ export default function App() {
             href="/"
             onClick={(e) => {
               e.preventDefault();
-              setSelectedCategory('সব');
-              setActiveAnchor(null);
-              handleNavigateArticle(null);
+              handleSwitchTab('all');
             }}
             className="group inline-flex flex-col items-center gap-1 focus-visible:outline-2"
           >
@@ -812,10 +871,7 @@ export default function App() {
       >
         <div className="no-scrollbar mx-auto flex max-w-[1280px] items-center gap-1 overflow-x-auto px-3 sm:justify-center sm:gap-2 sm:px-6">
           {MASTHEAD_SECTIONS.map((item) => {
-            const isActive =
-              item.kind === 'anchor'
-                ? activeAnchor === item.value
-                : !routeSlug && activeAnchor === null && selectedCategory === item.value;
+            const isActive = !routeSlug && activeNavTab === item.tab;
             return (
               <button
                 key={item.id}
@@ -851,31 +907,35 @@ export default function App() {
           activeAudioArticle ? 'pb-24' : 'pb-12'
         }`}
       >
-        <PortalView
-          livePackages={[]}
-          publicArticles={publicArticles}
-          isLoading={isFeedLoading}
-          publicMode={true}
-          lang={lang}
-          selectedCategory={selectedCategory}
-          onSelectCategory={(cat) => {
-            setActiveAnchor(null);
-            setSelectedCategory(cat);
-          }}
-          activeArticleSlug={routeSlug}
-          onNavigateArticle={handleNavigateArticle}
-          activeAudioId={activeAudioArticle?.id ?? null}
-          isAudioPlaying={isAudioPlaying}
-          breakingOverride={killSwitches.tv_breaking_banner_override ?? true}
-          freezeActive={Boolean(killSwitches.emergency_broadcast_freeze)}
-          onPlayArticle={handlePlayArticle}
-          onOpenInStudio={() => {}}
-          onRetryFeed={() => void loadFeed(false)}
-        />
+        {(routeSlug || (activeNavTab !== 'video' && activeNavTab !== 'epaper')) && (
+          <PortalView
+            livePackages={[]}
+            publicArticles={publicArticles}
+            isLoading={isFeedLoading}
+            publicMode={true}
+            lang={lang}
+            activeNavTab={activeNavTab}
+            selectedCategory={selectedCategory}
+            onSelectCategory={(cat) => {
+              const nextTab: NavTabId = cat === 'সব' ? 'all' : cat;
+              handleSwitchTab(nextTab);
+            }}
+            onReturnHome={() => handleSwitchTab('all')}
+            activeArticleSlug={routeSlug}
+            onNavigateArticle={handleNavigateArticle}
+            activeAudioId={activeAudioArticle?.id ?? null}
+            isAudioPlaying={isAudioPlaying}
+            breakingOverride={killSwitches.tv_breaking_banner_override ?? true}
+            freezeActive={Boolean(killSwitches.emergency_broadcast_freeze)}
+            onPlayArticle={handlePlayArticle}
+            onOpenInStudio={() => {}}
+            onRetryFeed={() => void loadFeed(false)}
+          />
+        )}
 
-        {!routeSlug && (
+        {!routeSlug && (activeNavTab === 'all' || activeNavTab === 'video' || activeNavTab === 'epaper') && (
           <Suspense
-            fallback={<div data-surface="reader" className="mt-12 min-h-[480px]" aria-hidden="true" />}
+            fallback={<div data-surface="reader" className="min-h-[420px]" aria-hidden="true" />}
           >
             <PublicPortalExtras
               articles={publicArticles}
@@ -883,6 +943,14 @@ export default function App() {
               epaperEditions={epaperEditions}
               liveStream={liveStream}
               lang={lang}
+              viewMode={
+                activeNavTab === 'video'
+                  ? 'video'
+                  : activeNavTab === 'epaper'
+                    ? 'epaper'
+                    : 'all'
+              }
+              onReturnHome={() => handleSwitchTab('all')}
               onPlayArticle={handlePlayArticle}
               audioPlaySignal={audioPlaySignal}
               onVideoPlay={() => {

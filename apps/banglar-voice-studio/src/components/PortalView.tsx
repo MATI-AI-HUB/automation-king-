@@ -23,8 +23,10 @@ interface PortalViewProps {
   isLoading?: boolean;
   publicMode?: boolean;
   lang?: 'bn' | 'en';
+  activeNavTab?: string;
   selectedCategory?: string;
   onSelectCategory?: (category: string) => void;
+  onReturnHome?: () => void;
   activeArticleSlug?: string | null;
   onNavigateArticle?: (article: NewsArticle | null) => void;
   activeAudioId: string | null;
@@ -348,8 +350,10 @@ export function PortalView({
   isLoading = false,
   publicMode = false,
   lang = 'bn',
+  activeNavTab = 'all',
   selectedCategory: controlledCategory,
   onSelectCategory,
+  onReturnHome,
   activeArticleSlug = null,
   onNavigateArticle,
   activeAudioId,
@@ -993,6 +997,144 @@ export function PortalView({
             {lang === 'en' ? 'Reload feed' : 'পুনরায় লোড'}
           </button>
         )}
+      </div>
+    );
+  }
+
+  const isCategoryEdition =
+    Boolean(publicMode) &&
+    activeNavTab !== 'all' &&
+    activeNavTab !== 'video' &&
+    activeNavTab !== 'epaper';
+
+  const editionArticles = isCategoryEdition
+    ? combinedArticles.filter((a) =>
+        activeNavTab === 'জাতীয়'
+          ? a.category === 'জাতীয়' || a.category === 'বাংলাদেশ'
+          : a.category === activeNavTab,
+      )
+    : [];
+  const hasEditionMatches = editionArticles.length > 0;
+  const displayedEditionArticles = hasEditionMatches
+    ? editionArticles
+    : combinedArticles.slice(0, 9);
+
+  if (isCategoryEdition) {
+    const editionLabel = displayCategory(activeNavTab, lang);
+    return (
+      <div data-surface="reader" className="space-y-6">
+        <header className="space-y-3 border-b-2 border-[var(--nyt-border-strong)] pb-5">
+          {onReturnHome && (
+            <button
+              type="button"
+              onClick={onReturnHome}
+              className="font-bangla inline-flex min-h-[38px] items-center gap-1.5 rounded-sm border border-[var(--nyt-border)] bg-[var(--nyt-well)] px-3 py-1.5 text-xs font-semibold text-[var(--nyt-ink-primary)] transition-colors hover:border-[var(--nyt-border-strong)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{lang === 'en' ? 'Back to Latest News' : 'সর্বশেষ সংবাদে ফিরুন'}</span>
+            </button>
+          )}
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h1 className="font-editorial text-2xl font-bold leading-tight text-[var(--nyt-ink-primary)] sm:text-3xl">
+              {lang === 'en'
+                ? `Section Edition: ${editionLabel}`
+                : `বিভাগীয় সংস্করণ: ${editionLabel}`}
+            </h1>
+            <span className="font-bangla text-xs font-semibold text-[var(--nyt-ink-secondary)]">
+              {lang === 'en'
+                ? `${editionArticles.length} Verified ${editionArticles.length === 1 ? 'Report' : 'Reports'}`
+                : `${toBnDigits(editionArticles.length)}টি যাচাইকৃত প্রতিবেদন`}
+            </span>
+          </div>
+        </header>
+
+        {!hasEditionMatches && (
+          <div
+            role="status"
+            className="font-bangla border-l-2 border-[var(--nyt-signal-red)] bg-[var(--nyt-well)] px-4 py-3 text-sm text-[var(--nyt-ink-primary)]"
+          >
+            {lang === 'en'
+              ? `No verified reports are available in ${editionLabel} right now — showing latest verified stories instead.`
+              : `«${editionLabel}» বিভাগে এই মুহূর্তে কোনো প্রতিবেদন নেই — সর্বশেষ যাচাইকৃত সংবাদ দেখানো হচ্ছে।`}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {displayedEditionArticles.map((article, idx) => (
+            <article
+              key={article.id}
+              className="group flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)]"
+            >
+              <div>
+                <figure className="w-full">
+                  <button
+                    type="button"
+                    onClick={() => openArticle(article)}
+                    aria-label={article.headline}
+                    className="relative block aspect-[3/2] w-full overflow-hidden border-b border-[var(--nyt-border)] bg-[#0A0F1A] text-left"
+                  >
+                    <SafeNewsImage
+                      src={article.imageUrl}
+                      alt={article.imageAlt || article.headline}
+                      width={1200}
+                      height={800}
+                      targetWidth={idx === 0 ? 720 : 460}
+                      priority={idx === 0}
+                      className="nyt-photojournalism h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
+                  </button>
+                  <figcaption className="mt-2 px-4">
+                    <span className="font-bangla nyt-credit-line block">
+                      {article.photoCredit}
+                    </span>
+                  </figcaption>
+                </figure>
+
+                <div className="space-y-2.5 p-5">
+                  <div className="font-bangla flex flex-wrap items-center gap-x-2 text-xs text-[var(--nyt-ink-secondary)]">
+                    <span className="font-bold text-[var(--nyt-editorial-blue-ink)]">
+                      {displayCategory(article.category, lang)}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatPublishTimestamp(article, lang)}</span>
+                  </div>
+
+                  <h2 className="font-editorial text-lg font-bold leading-snug text-[var(--nyt-ink-primary)]">
+                    <button
+                      type="button"
+                      onClick={() => openArticle(article)}
+                      className="text-left transition-colors group-hover:text-[var(--nyt-editorial-blue-ink)]"
+                    >
+                      {lang === 'en'
+                        ? article.headlineEn || translatedMap[article.slug]?.headline || article.headline
+                        : article.headline}
+                    </button>
+                  </h2>
+
+                  <p className="font-bangla editorial-prose line-clamp-3 text-sm leading-relaxed text-[var(--nyt-ink-secondary)]">
+                    {lang === 'en'
+                      ? article.deckEn || translatedMap[article.slug]?.deck || article.deck
+                      : article.deck}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--nyt-border)] px-5 py-2.5 text-xs text-[var(--nyt-ink-secondary)]">
+                <span className="truncate font-medium text-[var(--nyt-ink-secondary)]">
+                  {lang === 'en' ? 'Source:' : 'সূত্র:'} {article.sourceName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onPlayArticle(article)}
+                  className="font-bangla inline-flex min-h-[32px] items-center gap-1.5 font-semibold text-[var(--nyt-editorial-blue-ink)] whitespace-nowrap shrink-0 hover:underline"
+                >
+                  <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{formatDurationLabel(article.audioDurationLabel, lang)}</span>
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
       </div>
     );
   }
