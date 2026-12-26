@@ -1,56 +1,71 @@
 {
-  "schema_version": "1.0",
-  "name": "Banglar Voice 24News",
-  "alternate_name": "বাংলার ভয়েস",
-  "description": "Verified bilingual (Bangla & English) digital news platform with public read-only news feeds, audio bulletins, YouTube video reports, and daily e-Paper editions.",
-  "url": "https://banglar-voice-studio.vercel.app/",
-  "languages": ["bn", "en"],
-  "contact": "contact@banglar-voice-studio.vercel.app",
-  "resources": [
+  "specVersion": "1.0",
+  "publisher": {
+    "name": "Banglar Voice 24News",
+    "alternateName": "বাংলার ভয়েস",
+    "url": "https://banglar-voice-studio.vercel.app/",
+    "contact": "contact@banglar-voice-studio.vercel.app"
+  },
+  "entries": [
     {
-      "id": "public-feed",
-      "type": "feed",
-      "format": "application/json",
+      "identifier": "urn:air:banglar-voice-studio.vercel.app:web:homepage",
+      "displayName": "Banglar Voice Homepage",
+      "title": "Banglar Voice Homepage",
+      "url": "https://banglar-voice-studio.vercel.app/",
+      "type": "text/html",
+      "description": "Public bilingual (Bangla & English) digital newsroom homepage featuring breaking reports, audio bulletins, YouTube video hub, and daily e-Paper editions.",
+      "representativeQueries": [
+        "Latest breaking news in Bangladesh from Banglar Voice",
+        "Read today's top Bangla headlines on Banglar Voice"
+      ]
+    },
+    {
+      "identifier": "urn:air:banglar-voice-studio.vercel.app:api:public-feed",
+      "displayName": "Public News Feed API",
+      "title": "Public News Feed API",
       "url": "https://banglar-voice-studio.vercel.app/api/public/feed",
-      "method": "GET",
-      "auth": "none",
-      "description": "Latest verified Bangla/English articles, YouTube video reports, e-Paper editions, and live broadcast status."
+      "type": "application/json",
+      "description": "Read-only JSON endpoint returning latest verified Bangla and English articles, YouTube video bulletins, daily e-Paper editions, and live broadcast status.",
+      "representativeQueries": [
+        "Fetch latest verified news articles from Banglar Voice API",
+        "Get current Banglar Voice breaking stories and live broadcast status"
+      ]
     },
     {
-      "id": "json-feed-1-1",
-      "type": "feed",
-      "format": "application/feed+json",
+      "identifier": "urn:air:banglar-voice-studio.vercel.app:api:json-feed",
+      "displayName": "JSON Feed 1.1",
+      "title": "JSON Feed 1.1",
       "url": "https://banglar-voice-studio.vercel.app/api/public/feed.json",
-      "method": "GET",
-      "auth": "none",
-      "description": "JSON Feed 1.1 compliant news feed."
+      "type": "application/feed+json",
+      "description": "Standards-compliant JSON Feed 1.1 stream of verified Banglar Voice newsroom reports.",
+      "representativeQueries": [
+        "Subscribe to Banglar Voice JSON Feed 1.1",
+        "List recent news entries in JSON Feed format"
+      ]
     },
     {
-      "id": "sitemap",
-      "type": "sitemap",
-      "format": "application/xml",
+      "identifier": "urn:air:banglar-voice-studio.vercel.app:index:sitemap",
+      "displayName": "XML Sitemap",
+      "title": "XML Sitemap",
       "url": "https://banglar-voice-studio.vercel.app/sitemap.xml",
-      "method": "GET",
-      "auth": "none",
-      "description": "Primary XML sitemap for public articles and sections."
+      "type": "application/xml",
+      "description": "Primary XML sitemap listing public newsroom articles, sections, and canonical URLs.",
+      "representativeQueries": [
+        "Discover all indexed Banglar Voice news URLs",
+        "Check Banglar Voice XML sitemap"
+      ]
     },
     {
-      "id": "news-sitemap",
-      "type": "sitemap",
-      "format": "application/xml",
-      "url": "https://banglar-voice-studio.vercel.app/news-sitemap.xml",
-      "method": "GET",
-      "auth": "none",
-      "description": "Google News XML sitemap for recent verified coverage."
-    },
-    {
-      "id": "llms-txt",
-      "type": "documentation",
-      "format": "text/markdown",
+      "identifier": "urn:air:banglar-voice-studio.vercel.app:docs:llms-txt",
+      "displayName": "llms.txt Resource Guide",
+      "title": "llms.txt Resource Guide",
       "url": "https://banglar-voice-studio.vercel.app/llms.txt",
-      "method": "GET",
-      "auth": "none",
-      "description": "Concise Markdown summary of public resources and attribution rules."
+      "type": "text/markdown",
+      "description": "Concise Markdown summary of Banglar Voice public read-only discovery endpoints, attribution rules, and language metadata.",
+      "representativeQueries": [
+        "Where are the public AI discovery links for Banglar Voice",
+        "Read Banglar Voice llms.txt documentation"
+      ]
     }
   ]
 }
