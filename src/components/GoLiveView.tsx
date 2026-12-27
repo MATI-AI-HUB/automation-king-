@@ -1,3 +1,4 @@
+import ProdHealthMonitor from "./ProdHealthMonitor";
 import { useEffect, useMemo, useState } from 'react';
 import { Download, RotateCcw } from 'lucide-react';
 import { CodeBlock } from './CodeBlock.tsx';
@@ -236,6 +237,7 @@ export function GoLiveView() {
           code={copilotPrompt}
         />
       </section>
+      <ProdHealthMonitor defaultTarget="admin" />
     </div>
   );
 }

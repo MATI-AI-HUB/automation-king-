@@ -4,12 +4,11 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "PAGESPEED_API_KEY is missing on server" });
   }
 
-  const target = req.query.target === "admin"
-    ? "https://vercel.app"
-    : "https://banglar-voice-studio.vercel.app";
+  const base = "https://banglar-voice-studio.vercel.app";
+  const target = req.query.target === "admin" ? `${base}/admin` : base;
   const strategy = req.query.strategy === "desktop" ? "desktop" : "mobile";
 
-  const url = new URL("https://googleapis.com");
+  const url = new URL("/pagespeedonline/v5/runPagespeed", "https://googleapis.com");
   url.searchParams.set("url", target);
   url.searchParams.set("strategy", strategy);
   url.searchParams.set("key", apiKey);
