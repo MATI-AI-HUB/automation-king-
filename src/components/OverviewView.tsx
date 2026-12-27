@@ -1,3 +1,4 @@
+import ProdHealthMonitor from "./ProdHealthMonitor";
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -580,6 +581,7 @@ export function OverviewView({
           </div>
         </div>
       </section>
+      <ProdHealthMonitor defaultTarget="studio" />
     </div>
   );
 }

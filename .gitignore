@@ -32,3 +32,5 @@ termux-recovery-toolkit.zip
 public/assets/aistudio/
 *Screenshot*.jpg
 *Screenshot*.png
+.env
+.env.local
