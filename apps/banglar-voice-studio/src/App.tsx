@@ -6,13 +6,15 @@ import type {
   YouTubeVideoRecord,
 } from '../server/types';
 import type { NewsArticle } from './data/newsroomData';
-import { AudioMiniPlayer } from './components/AudioMiniPlayer';
 import { PortalView } from './components/PortalView';
 import type { LiveStreamInfo } from './components/PublicPortalExtras';
 
 const EditorialDeskShell = lazy(() => import('./components/EditorialDeskShell'));
 const PublicPortalExtras = lazy(() =>
   import('./components/PublicPortalExtras').then((m) => ({ default: m.PublicPortalExtras })),
+);
+const AudioMiniPlayer = lazy(() =>
+  import('./components/AudioMiniPlayer').then((m) => ({ default: m.AudioMiniPlayer })),
 );
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() || '').replace(/\/+$/, '');
@@ -999,32 +1001,36 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Persistent Bottom Broadcast Audio / Live TV Mini Player */}
-      <AudioMiniPlayer
-        article={activeAudioArticle}
-        isPlaying={isAudioPlaying}
-        liveStream={liveStream}
-        isLiveDockOpen={isLiveDockOpen}
-        lang={lang}
-        onTogglePlay={() =>
-          setIsAudioPlaying((prev) => {
-            const next = !prev;
-            if (next) setAudioPlaySignal((n) => n + 1);
-            return next;
-          })
-        }
-        onNext={handleNextAudio}
-        onClose={() => {
-          setIsAudioPlaying(false);
-          setActiveAudioArticle(null);
-        }}
-        onOpenLiveDock={() => {
-          setIsAudioPlaying(false);
-          setActiveAudioArticle(null);
-          setIsLiveDockOpen(true);
-        }}
-        onCloseLiveDock={() => setIsLiveDockOpen(false)}
-      />
+      {/* Persistent Bottom Broadcast Audio / Live TV Mini Player (lazy-loaded on demand) */}
+      {(activeAudioArticle || isLiveDockOpen) && (
+        <Suspense fallback={null}>
+          <AudioMiniPlayer
+            article={activeAudioArticle}
+            isPlaying={isAudioPlaying}
+            liveStream={liveStream}
+            isLiveDockOpen={isLiveDockOpen}
+            lang={lang}
+            onTogglePlay={() =>
+              setIsAudioPlaying((prev) => {
+                const next = !prev;
+                if (next) setAudioPlaySignal((n) => n + 1);
+                return next;
+              })
+            }
+            onNext={handleNextAudio}
+            onClose={() => {
+              setIsAudioPlaying(false);
+              setActiveAudioArticle(null);
+            }}
+            onOpenLiveDock={() => {
+              setIsAudioPlaying(false);
+              setActiveAudioArticle(null);
+              setIsLiveDockOpen(true);
+            }}
+            onCloseLiveDock={() => setIsLiveDockOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

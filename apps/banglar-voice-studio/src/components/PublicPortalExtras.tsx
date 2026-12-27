@@ -316,7 +316,11 @@ export function PublicPortalExtras({
   return (
     <div
       data-surface="reader"
-      className={viewMode === 'all' ? 'mt-12 min-h-[480px] space-y-12' : 'space-y-6'}
+      className={
+        viewMode === 'all'
+          ? 'cv-below-fold mt-12 min-h-[480px] space-y-12'
+          : 'space-y-6'
+      }
     >
       {(isFocusedVideo || isFocusedEpaper) && onReturnHome && (
         <div>

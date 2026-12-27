@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -16,6 +16,18 @@ import {
 } from '../data/newsroomData';
 import { ReaderUtilityBar, type ReaderFontSize } from './ReaderUtilityBar';
 import { SafeNewsImage } from './SafeNewsImage';
+
+const AudioBadgeIcon = memo(() => (
+  <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+));
+AudioBadgeIcon.displayName = 'AudioBadgeIcon';
+
+const AudioSmallIcon = memo(() => (
+  <Headphones className="h-3 w-3 shrink-0" aria-hidden="true" />
+));
+AudioSmallIcon.displayName = 'AudioSmallIcon';
+
+const INITIAL_ARCHIVE_COUNT = 12;
 
 interface PortalViewProps {
   livePackages: BroadcastPackageRecord[];
@@ -371,6 +383,7 @@ export function PortalView({
     onSelectCategory?.(cat);
   };
   const [viewportMode, setViewportMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [visibleArchiveCount, setVisibleArchiveCount] = useState<number>(INITIAL_ARCHIVE_COUNT);
   const [readingArticle, setReadingArticle] = useState<NewsArticle | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [readerFontSize, setReaderFontSize] = useState<ReaderFontSize>(() => {
@@ -1063,7 +1076,7 @@ export function PortalView({
           {displayedEditionArticles.map((article, idx) => (
             <article
               key={article.id}
-              className="group flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)]"
+              className={`group flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)]${idx >= 3 ? ' cv-news-card' : ''}`}
             >
               <div>
                 <figure className="w-full">
@@ -1488,7 +1501,7 @@ export function PortalView({
                         onClick={() => onPlayArticle(item)}
                         className="font-bangla inline-flex min-h-[28px] items-center gap-1 text-[11px] font-medium text-[var(--nyt-ink-secondary)] transition-colors hover:text-[var(--nyt-editorial-blue-ink)]"
                       >
-                        <Headphones className="h-3 w-3" aria-hidden="true" />
+                        <AudioSmallIcon />
                         <span>
                           {lang === 'en'
                             ? formatDurationLabel(item.audioDurationLabel, lang)
@@ -1507,7 +1520,7 @@ export function PortalView({
         <section
           id="sections-and-analysis"
           aria-label={lang === 'en' ? 'News by section' : 'বিভাগ অনুযায়ী সংবাদ'}
-          className="scroll-mt-16 mt-12 space-y-6 border-t-2 border-[var(--nyt-border-strong)] pt-6"
+          className="cv-below-fold scroll-mt-16 mt-12 space-y-6 border-t-2 border-[var(--nyt-border-strong)] pt-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--nyt-border)] pb-4">
             <h2 className="font-bangla text-lg font-bold text-[var(--nyt-ink-primary)]">
@@ -1540,10 +1553,10 @@ export function PortalView({
                 : 'grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3'
             }
           >
-            {filteredArchive.map((article) => (
+            {filteredArchive.slice(0, visibleArchiveCount).map((article) => (
               <article
                 key={article.id}
-                className="group flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)]"
+                className="cv-news-card group flex flex-col justify-between border border-[var(--nyt-border)] bg-[var(--nyt-surface)] transition-colors hover:border-[var(--nyt-border-strong)]"
               >
                 <div>
                   <figure className="w-full">
@@ -1607,13 +1620,27 @@ export function PortalView({
                       onClick={() => onPlayArticle(article)}
                       className="font-bangla inline-flex min-h-[32px] items-center gap-1.5 font-semibold text-[var(--nyt-editorial-blue-ink)] whitespace-nowrap shrink-0 hover:underline"
                     >
-                      <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{formatDurationLabel(article.audioDurationLabel, lang)}</span>
+                      <AudioBadgeIcon />
+                      {formatDurationLabel(article.audioDurationLabel, lang)}
                     </button>
                   </div>
                 </article>
               ))}
           </div>
+
+          {filteredArchive.length > visibleArchiveCount && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleArchiveCount((n) => n + 12)}
+                className="font-bangla min-h-[42px] rounded-sm border border-[var(--nyt-border-strong)] bg-[var(--nyt-surface)] px-6 py-2 text-xs font-semibold text-[var(--nyt-ink-primary)] transition-colors hover:bg-[var(--nyt-well)]"
+              >
+                {lang === 'en'
+                  ? `Load More Reports (${filteredArchive.length - visibleArchiveCount} remaining)`
+                  : `আরও সংবাদ দেখুন (${toBnDigits(filteredArchive.length - visibleArchiveCount)}টি বাকি)`}
+              </button>
+            </div>
+          )}
         </section>
       </div>
 

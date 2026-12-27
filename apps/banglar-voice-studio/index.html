@@ -8,6 +8,8 @@
       name="description"
       content="Flagship broadcast-grade Bangla AI news portal design system, edge social card studio, and DevOps QC architecture for Banglar Voice."
     />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="canonical" href="https://banglar-voice-studio.vercel.app/" />
     <link rel="ard" href="/.well-known/ard.json" />
     <link rel="ai-catalog" href="/.well-known/ai-catalog.json" />
@@ -48,17 +50,17 @@
     <link rel="dns-prefetch" href="https://www.aljazeera.com" />
     <link
       id="bv-fonts-css"
-      href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;700&family=Noto+Serif+Bengali:wght@700&display=swap"
       rel="stylesheet"
       media="print"
     />
     <noscript>
       <link
-        href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@600;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;700&family=Noto+Serif+Bengali:wght@700&display=swap"
         rel="stylesheet"
       />
     </noscript>
-    <script src="/theme-init.js"></script>
+    <script>(function(){try{if(localStorage.getItem("bvai-theme")==="dark")document.documentElement.classList.add("dark")}catch(e){}var p=function(){var l=document.getElementById("bv-fonts-css");if(l&&l.media!=="all")l.media="all"};var f=document.getElementById("bv-fonts-css");if(f){if(f.sheet)p();else{f.addEventListener("load",p,{once:true});setTimeout(p,1500)}}var o=function(r,w){if(typeof r!=="string")return"";var c=r.trim().replace(/&amp;/g,"&");if(!c||c.indexOf("https://")!==0||/\/api\/brand-card(?:\?|$|\/)|\.(?:pdf|djvu|svg|tif|tiff)(?:\?|$|\/)/i.test(c))return"";try{var u=new URL(c),h=u.hostname.toLowerCase(),s=Math.max(240,Math.min(1280,Math.round(w)));if(h==="media.prothomalo.com"){u.searchParams.set("auto","format,compress");u.searchParams.set("fmt","webp");u.searchParams.set("w",String(s>=600?720:460));u.searchParams.set("q","75");["overlay","overlay_position","overlay_width_pct","ogImage"].forEach(function(k){u.searchParams.delete(k)});return u.toString()}if((h==="aljazeera.com"||h.slice(-14)===".aljazeera.com")&&u.pathname.indexOf("/wp-content/uploads/")!==-1){var a=s>=680?800:640;u.searchParams.set("resize",a+","+Math.round(a*.66));u.searchParams.set("quality","75");u.searchParams.set("strip","all");return u.toString()}if(h==="ichef.bbci.co.uk"){var b=s<=560?480:800;u.pathname=u.pathname.replace(/\/ace\/branded_news\/\d+\//i,"/ace/standard/"+b+"/").replace(/\/news\/\d+\//i,"/ace/standard/"+b+"/");return u.toString()}return u.toString()}catch(e){return""}};try{var path=location.pathname||"/";if(path!=="/editorial-desk"&&path.indexOf("/editorial-desk/")!==0&&typeof fetch==="function"&&!window.__BV_FEED_PROMISE__){var ac=typeof AbortController==="function"?new AbortController():null,t=ac?setTimeout(function(){ac.abort()},12e3):null;window.__BV_FEED_PROMISE__=fetch("/api/public/feed",{credentials:"same-origin",headers:{Accept:"application/json"},signal:ac?ac.signal:void 0}).then(function(r){return r.ok?r.json():null}).then(function(d){try{if(d&&(path==="/"||path==="")&&!location.search){var ls=Array.isArray(d.articles)&&d.articles.length?d.articles:Array.isArray(d.items)?d.items:[];if(ls.length){var lead=ls[0];for(var i=0;i<ls.length;i++){var it=ls[i];if(/[\u0980-\u09FF]/.test(String(it.headline||it.title||""))&&Array.isArray(it.bodyParagraphs)&&it.bodyParagraphs.length){lead=it;break}}var h=o(lead.imageUrl||lead.image_url||lead.image||lead.featured_image||"",720);if(h){var dup=false;var links=document.head.getElementsByTagName("link");for(var j=0;j<links.length;j++){if(links[j].rel==="preload"&&links[j].as==="image"&&links[j].href===h){dup=true;break}}if(!dup){var lk=document.createElement("link");lk.rel="preload";lk.as="image";lk.href=h;lk.setAttribute("fetchpriority","high");lk.setAttribute("referrerpolicy","no-referrer");document.head.appendChild(lk)}}}}}catch(e){}return d}).catch(function(){return null}).finally(function(){if(t)clearTimeout(t)})}}catch(e){}})();</script>
   </head>
   <body class="bg-[var(--nyt-canvas)] text-[var(--nyt-ink-primary)] antialiased selection:bg-[var(--nyt-editorial-blue)] selection:text-white">
     <div id="root"></div>

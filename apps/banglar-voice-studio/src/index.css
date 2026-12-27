@@ -311,6 +311,16 @@
     linear-gradient(155deg, #0a0f1a 0%, #121417 100%);
 }
 
+.cv-news-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+.cv-below-fold {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
