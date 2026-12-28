@@ -1,6 +1,6 @@
-"""Brand rendering for bv-video-renderer: channel bug, ticker, outro, photocard, safe FB post.
-Needs: Pillow (with libraqm), requests, ffmpeg. Set BV_FONT to the Bengali bold .ttf."""
-import io, logging, os, subprocess, time
+"""Brand rendering for bv-video-renderer: channel bug, ticker, outro card, photocard.
+Needs: Pillow (with libraqm), requests. Set BV_FONT to the Bengali bold .ttf."""
+import io, logging, os
 from datetime import datetime, timezone, timedelta
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps, features
@@ -47,30 +47,17 @@ def ticker_strip(out, height=60):
     img.save(out)
     return out
 
-def outro(out_mp4, voice_audio, seconds=5):
-    """Closing card with TTS audio (generate OUTRO_TTS with the renderer's own TTS)."""
+def outro_card(out):
+    """Closing card (1920x1080 PNG)."""
     img = Image.new("RGB", (1920, 1080), NAVY)
     d = ImageDraw.Draw(img)
     d.rectangle((760, 610, 1160, 618), fill=RED)
-    for y, text, size in (
-        (470, "বাংলার ভয়েস | BANGLAR VOICE", 88),
-        (710, "https://banglarvoice24news.com", 52),
-        (800, "Info@banglarvoice24news.com", 46),
-    ):
+    for y, text, size in ((470, "বাংলার ভয়েস | BANGLAR VOICE", 88),
+                          (710, "https://banglarvoice24news.com", 52),
+                          (800, "Info@banglarvoice24news.com", 46)):
         d.text((960, y), text, font=font(size), fill=WHITE, anchor="mm")
-    png = out_mp4 + ".png"
-    img.save(png)
-    dur = float(subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "csv=p=0", voice_audio
-    ]))
-    subprocess.run([
-        "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", png, "-i", voice_audio,
-        "-af", "apad", "-t", str(max(seconds, dur)),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2",
-        out_mp4
-    ], check=True, capture_output=True)
-    return out_mp4
+    img.save(out)
+    return out
 
 def _download(url):
     r = requests.get(url, headers={"User-Agent": UA, "Accept": "image/*"}, timeout=20)
@@ -141,26 +128,3 @@ def photocard(headline, photo, illustrative=False):
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=92)
     return buf.getvalue()
-
-def post_facebook(headline, caption, image_url, rights_verified, category, page_id, token):
-    """Photo post or nothing. There is deliberately no /feed text fallback."""
-    card = None
-    for attempt in range(3):
-        try:
-            photo, illus = news_photo(image_url, rights_verified and attempt == 0, category)
-            card = photocard(headline, photo, illus)
-            break
-        except Exception as e:
-            log.error("photocard attempt %d failed: %s", attempt + 1, e)
-            time.sleep(2)
-    if card is None:
-        return None
-    r = requests.post(
-        f"https://graph.facebook.com/v26.0/{page_id}/photos", timeout=60,
-        data={"caption": caption, "access_token": token},
-        files={"source": ("card.jpg", card, "image/jpeg")}
-    )
-    if not r.ok:
-        log.error("facebook photo post failed: HTTP %s %s", r.status_code, r.text[:300])
-        return None
-    return r.json().get("post_id") or r.json().get("id")
