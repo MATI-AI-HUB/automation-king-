@@ -1,3 +1,4 @@
+import brand
 """Banglar Voice video renderer: one article -> one 40-45s vertical MP4 -> YouTube -> public.videos.
 
 Stdlib + edge-tts + FFmpeg. One job at a time, one encode per job, temp files deleted after each job.
@@ -492,10 +493,10 @@ def write_landscape_ass(tmp, article, total, stock, draw_graphics):
         headline, category, source, ticker = graphics_text(article)
         stamp = dt.datetime.now(BDT).strftime("%d %b %Y | %H:%M BDT").upper()
         add(0, total, "Bug", "BANGLAR VOICE\\N" + stamp)
-        add(0, total, "Tag", clean(category + (f"   |   সূত্র: {source}" if source else "")
+        brand.channel_bug(tmp / "base.png")
                                     + ("   |   প্রতীকী ছবি" if stock else "")))
         add(0, total, "Head", clean(headline[:80]))
-        add(0, total, "Tick", "ব্রেকিং: " + clean(ticker[:110]))
+        brand.ticker_strip(tmp / "ticker.png")
     for start, end, text in srt_cues((tmp / "voice.srt").read_text(encoding="utf-8")):
         words = text.split()
         at = start
@@ -535,7 +536,7 @@ def write_ass(tmp, headline, total, stock, source_name=""):
              "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
     add = lambda a, b, s, t: lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},{s},,0,0,0,,{t}")
     add(0, total, "Head", "{\\fad(350,0)}" + clean(headline))
-    add(0, total, "Tag", "বাংলার ভয়েস ২৪" + (" | প্রতীকী ছবি" if stock else ""))
+    brand.channel_bug(tmp / "base.png")
     if source_name:
         add(0.6, 7, "Strap", "{\\fad(300,300)}সূত্র: " + clean(source_name)[:40])
     # Red progress bar drawn by libass, growing from left to right.
@@ -552,12 +553,14 @@ def write_ass(tmp, headline, total, stock, source_name=""):
     (tmp / "cap.ass").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def encode(tmp, sources, total):
+def encode(tmp, sources, total, outro_mp4=None):
     """Shots are encoded one by one, joined without re-encoding, then captioned and mixed once."""
     count = max(len(sources), round(total / 6))
     length = total / count
     scenes = [render_scene(tmp, sources[i % len(sources)], i, length + (0.3 if i == count - 1 else 0))
               for i in range(count)]
+    if outro_mp4:
+        scenes.append(outro_mp4)
     (tmp / "list.txt").write_text("".join(f"file '{n}'\n" for n in scenes))
     music = Path(__file__).with_name("music.mp3")  # optional: add only a track you are licensed to use
     voice = "loudnorm=I=-14:TP=-1.5:LRA=11"
@@ -626,7 +629,11 @@ def build_video(article, script, keywords, voice, tmp, on_render=lambda: None):
     else:
         write_ass(tmp, fix_names(plain(article["title_bn"]))[:90], total, bool(sources),
                   article.get("source_name") or "")
-    encode(tmp, sources or brand_card(tmp), total)
+    outro_dir = tmp / "outro_tts"
+    outro_dir.mkdir(exist_ok=True)
+    speak(brand.OUTRO_TTS, voice, outro_dir)
+    outro_mp4 = brand.outro(tmp / "outro.mp4", outro_dir / "voice.mp3")
+    encode(tmp, sources or brand_card(tmp), total, outro_mp4=outro_mp4)
     return total, clip_credits + image_credits
 
 
@@ -644,143 +651,17 @@ def preview_one(size="720"):
         return log("no eligible article")
     PREVIEW.unlink(missing_ok=True)
     script, keywords = make_script(article)
-    with tempfile.TemporaryDirectory() as d:
-        total, _ = build_video(article, script, keywords, VOICES[len(PREVIEWED) % 2], Path(d))
-        shutil.move(str(Path(d) / "out.mp4"), PREVIEW)
-    PREVIEWED.add(article["id"])
-    log(f"preview ready: {total:.1f}s {W}x{H} {article['title_bn']}")
-
-
-def vault(name):
-    """Read one active production secret from the project's api_vault (server-side only)."""
-    rows = db(f"api_vault?service_name=eq.{name}&environment=eq.prod&is_active=eq.true&select=key_encrypted")
-    return db("rpc/decrypt_vault_secret", "POST", {"p_secret_id": rows[0]["key_encrypted"]}) if rows else None
-
-
-def facebook_reel(path, description, article_id):
-    """Publish the finished MP4 as a Reel on the Page. Never raises: YouTube is already published."""
-    if env("FACEBOOK_REELS", "true") != "true":
-        return
-    try:
-        page, token = vault("SOCIAL_FACEBOOK_PAGE_ID"), vault("SOCIAL_FACEBOOK_PAGE_TOKEN")
-        if not page or not token:
-            return log("facebook skipped: no Page credentials")
-        if landscape():
-            video_id = facebook_video(path, description, page.strip(), token.strip())
-            record_facebook(article_id, video_id)
-            return log("facebook video posted", video_id)
-        api = f"https://graph.facebook.com/v26.0/{page}/video_reels"
-        start = http(api, "POST", {"upload_phase": "start", "access_token": token})
-        size = path.stat().st_size
-        with path.open("rb") as f:  # streamed from disk
-            http(start["upload_url"], "POST", f, {"Authorization": f"OAuth {token}", "offset": "0",
-                                                   "file_size": str(size), "Content-Length": str(size),
-                                                   "Content-Type": "application/octet-stream"}, timeout=600)
-        http(api, "POST", {"upload_phase": "finish", "video_id": start["video_id"], "video_state": "PUBLISHED",
-                           "description": description[:2000], "access_token": token})
-        log("facebook reel submitted", start["video_id"])
-    except Exception as e:
-        detail = e.read()[:300] if hasattr(e, "read") else ""
-        return log("facebook failed:", e, detail)
-    record_facebook(article_id, start["video_id"])
-
-
-def facebook_video(path, description, page, token):
-    """Upload to /{page}/videos as multipart, built on disk so the MP4 is never held in memory."""
-    edge = "bvvideo" + os.urandom(12).hex()
-    body = path.with_name("fb.multipart")
-    with body.open("wb") as out, path.open("rb") as src:
-        out.write((f'--{edge}\r\nContent-Disposition: form-data; name="description"\r\n\r\n{description[:2000]}\r\n'
-                   f'--{edge}\r\nContent-Disposition: form-data; name="source"; filename="news.mp4"\r\n'
-                   f"Content-Type: video/mp4\r\n\r\n").encode())
-        shutil.copyfileobj(src, out)
-        out.write(f"\r\n--{edge}--\r\n".encode())
-    with body.open("rb") as f:
-        return http(f"https://graph.facebook.com/v26.0/{page}/videos", "POST", f, {
-            "Authorization": f"Bearer {token}", "Content-Type": f"multipart/form-data; boundary={edge}",
-            "Content-Length": str(body.stat().st_size)}, timeout=600)["id"]
-
-
-def record_facebook(article_id, video_id):
-    try:
-        db("social_posts", "POST", {"article_id": article_id, "platform": "facebook", "status": "published",
-                                    "external_post_id": video_id,
-                                    "posted_at": dt.datetime.now(dt.timezone.utc).isoformat()})
-    except Exception as e:
-        log("facebook posted; record not saved:", e)
-
-
-# ---------- Facebook photo card ----------
-SITE = "https://banglar-voice-studio.vercel.app"
-
-
-def make_card(article, tmp):
-    """1080x1350 branded card: our own design, no publisher photo. libass wraps and shapes the Bangla."""
-    clean = lambda t: fix_names(plain(t)).replace("{", "(").replace("}", ")").replace("\\", "/")
-    title, excerpt = clean(article["title_bn"]), clean(article.get("excerpt_bn") or "")
-    if len(excerpt) > 220:
-        excerpt = excerpt[:220].rsplit(" ", 1)[0] + "..."
-    style = "Style: {},Noto Sans Bengali,{},{},&H000000FF,&H00000000,&H00000000,{},0,0,0,100,100,0,0,1,0,0,{},70,70,{},1"
-    ass = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1350", "WrapStyle: 0", "",
-           "[V4+ Styles]",
-           "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
-           "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,"
-           "MarginV,Encoding",
-           style.format("Brand", 62, "&H00FFFFFF", -1, 7, 45),
-           style.format("Head", 96 if len(title) < 70 else 76, "&H00FFFFFF", -1, 7, 340),
-           style.format("Body", 48, "&H00E0D6CF", 0, 1, 280),
-           style.format("Foot", 34, "&H00FFFFFF", 0, 1, 55), "", "[Events]",
-           "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
-    for name, text in (("Brand", "বাংলার ভয়েস ২৪"), ("Head", title), ("Body", excerpt),
-                       ("Foot", f"সূত্র: {clean(article.get('source_name') or '')}   |   বিস্তারিত কমেন্টে")):
-        ass.append(f"Dialogue: 0,0:00:00.00,0:00:01.00,{name},,0,0,0,,{text}")
-    (tmp / "card.ass").write_text("\n".join(ass) + "\n", encoding="utf-8")
-    boxes = ("drawbox=x=0:y=0:w=iw:h=170:color=0xD9232E:t=fill,"
-             "drawbox=x=70:y=295:w=140:h=8:color=0xD9232E:t=fill,"
-             "drawbox=x=0:y=ih-140:w=iw:h=140:color=0x060D1F:t=fill,ass=card.ass")
-    run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x0B1630:s=1080x1350", "-vf", boxes,
-         "-frames:v", "1", "card.png"], cwd=tmp)
-    return tmp / "card.png"
-
-
-def post_card():
-    """One photo-card post. At most 12 a day, 07:00-23:00 Bangladesh time, never the same article twice."""
-    now = dt.datetime.now(BDT)
-    if env("FACEBOOK_CARDS", "true") != "true" or not 7 <= now.hour < 23:
-        return
-    page, token = vault("SOCIAL_FACEBOOK_PAGE_ID"), vault("SOCIAL_FACEBOOK_PAGE_TOKEN")
-    if not page or not token:
-        return log("card skipped: no Page credentials")
-    page, token = page.strip(), token.strip()
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
-    sent = db("facebook_article_posts?select=article_id&sent_at=gte." + day_start.strftime("%Y-%m-%dT%H:%M:%SZ"))
-    if len(sent) >= 12:
-        return log("card skipped: daily limit")
-    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = db("articles?status=eq.published&slug=not.is.null&created_at=gte." + since +
-              "&select=id,slug,title_bn,excerpt_bn,source_name,field_report_id,human_verified"
-              "&order=is_breaking.desc.nullslast,published_at.desc&limit=20")
-    for a in rows:
-        if a.get("field_report_id") and not a.get("human_verified"):
-            continue  # reporter content needs approval
-        if db(f"facebook_article_posts?article_id=eq.{a['id']}&select=article_id"):
-            continue
-        break
-    else:
-        return log("card skipped: no new article")
-    with tempfile.TemporaryDirectory() as d:
-        image = make_card(a, Path(d)).read_bytes()
-    # Claim the article first: a lost reply must not cause a second post.
-    db("facebook_article_posts", "POST", {"article_id": str(a["id"]), "slug": a["slug"]})
-    edge = "bvcard" + os.urandom(12).hex()
     caption = "\n\n".join(x for x in (fix_names(a["title_bn"]), a.get("excerpt_bn")) if x)
-    body = b"".join([f'--{edge}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'.encode(),
-                     f'--{edge}\r\nContent-Disposition: form-data; name="source"; filename="card.png"\r\n'
-                     f"Content-Type: image/png\r\n\r\n".encode(), image, f"\r\n--{edge}--\r\n".encode()])
-    auth = {"Authorization": f"Bearer {token}"}
-    res = http(f"https://graph.facebook.com/v26.0/{page}/photos", "POST", body,
-               {**auth, "Content-Type": f"multipart/form-data; boundary={edge}"}, timeout=120)
-    post_id = res.get("post_id") or res["id"]
+    db("facebook_article_posts", "POST", [{"article_id": str(a["id"]), "slug": a["slug"]}])
+    post_id = brand.post_facebook(
+        headline=fix_names(a["title_bn"]),
+        caption=caption,
+        image_url=a.get("image_url"),
+        rights_verified=bool(a.get("image_rights_verified")),
+        category=a.get("category") or "general",
+        page_id=page,
+        token=token,
+    ) or res["id"]
     db(f"facebook_article_posts?article_id=eq.{a['id']}", "PATCH", {"post_id": post_id})
     http(f"https://graph.facebook.com/v26.0/{post_id}/comments", "POST",
          {"message": f"বিস্তারিত: {SITE}/news/{a['slug']}"}, auth)
