@@ -21,10 +21,16 @@ def env(name, default=""):
     return os.environ.get(name, default).strip()
 
 
+def landscape():
+    """VIDEO_LAYOUT=landscape (default, TV style 16:9) or vertical (9:16 for Shorts and Reels)."""
+    return env("VIDEO_LAYOUT", "landscape") != "vertical"
+
+
 def set_size(size):
-    """720 (default) or 1080 pixels wide, vertical 9:16."""
+    """1080 or 720 pixels on the short side."""
     global W, H
-    W, H = (1080, 1920) if str(size) == "1080" else (720, 1280)
+    short, long = (1080, 1920) if str(size) == "1080" else (720, 1280)
+    W, H = (long, short) if landscape() else (short, long)
 
 
 # Known wrong spellings, corrected in scripts, headlines and captions before rendering.
@@ -321,14 +327,14 @@ def pexels_clips(keywords, tmp, want=4):
         if len(clips) >= want:
             break
         try:
-            q = urllib.parse.urlencode({"query": term, "orientation": "portrait", "per_page": 6})
+            q = urllib.parse.urlencode({"query": term, "orientation": "landscape" if landscape() else "portrait", "per_page": 6})
             found = http("https://api.pexels.com/videos/search?" + q, headers={"Authorization": key})["videos"]
             taken = 0
             for v in found:
                 if len(clips) >= want or taken >= 2:
                     break
                 files = [f for f in v["video_files"] if f.get("file_type") == "video/mp4"
-                         and 640 <= (f.get("width") or 0) <= 1080]
+                         and (1280 if landscape() else 640) <= (f.get("width") or 0) <= (1920 if landscape() else 1080)]
                 if v["id"] in seen or not files:
                     continue
                 seen.add(v["id"])
@@ -353,7 +359,7 @@ def pexels_clips(keywords, tmp, want=4):
 
 
 # ---------- scenes ----------
-X264 = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p"]
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-x264-params", "rc-lookahead=10:ref=1", "-threads", "1", "-pix_fmt", "yuv420p"]
 GRADE = "eq=contrast=1.06:saturation=1.12"
 
 
@@ -361,8 +367,14 @@ def render_scene(tmp, source, index, length):
     """Encode one shot at a time so memory stays flat: motion or footage, colour grade, fade in and out."""
     fade = f"fade=t=in:st=0:d=0.25,fade=t=out:st={max(0, length - 0.25):.3f}:d=0.25"
     if source.endswith(".mp4"):
-        inp = ["-stream_loop", "-1", "-i", source]
+        inp = ["-stream_loop", "-1", "-threads", "1", "-i", source]
         move = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+    elif landscape():
+        # Gentle zoom on still images only. One input frame produces all output frames.
+        frames = int(round(length * FPS))
+        inp = ["-i", source]
+        move = (f"scale={W * 3 // 2}:{H * 3 // 2},zoompan=z='1+0.08*on/{frames}':x='iw/2-(iw/zoom/2)':"
+                f"y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={FPS}")
     else:
         # Slow camera pan over a slightly enlarged still, alternating direction.
         big_w, big_h = int(W * 1.12) // 2 * 2, int(H * 1.12) // 2 * 2
@@ -375,6 +387,123 @@ def render_scene(tmp, source, index, length):
     run(["ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-threads", "1", *inp, "-t", f"{length:.3f}",
          "-vf", f"{move},fps={FPS},{GRADE},{fade},setsar=1", "-an", *X264, "-crf", "21", name], cwd=tmp)
     return name
+
+
+# ---------- broadcast graphics (landscape, drawn on a 1920x1080 grid) ----------
+FONTS = ("/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf",   # production (fonts-noto-core)
+         "/usr/share/fonts/truetype/freefont/FreeSerif.ttf")          # developer machines
+CATEGORY_BN = {"national": "জাতীয়", "bangladesh": "বাংলাদেশ", "international": "আন্তর্জাতিক", "world": "আন্তর্জাতিক",
+               "economy": "অর্থনীতি", "business": "অর্থনীতি", "sports": "খেলা", "technology": "প্রযুক্তি",
+               "politics": "রাজনীতি", "entertainment": "বিনোদন"}
+RED, NAVY, WHITE = (217, 35, 46, 255), (11, 22, 48, 240), (255, 255, 255, 255)
+
+
+def pillow_ready():
+    """True only when Pillow can shape Bangla (raqm) and a font exists; otherwise libass draws the text."""
+    try:
+        from PIL import ImageFont, features
+        path = next((f for f in FONTS if Path(f).exists()), None)
+        if not path or not features.check("raqm"):
+            return False
+        font = ImageFont.truetype(path, 40)
+        # A font without Bangla draws the same "missing glyph" box for every letter.
+        return bytes(font.getmask("ক")) != bytes(font.getmask("\U000F0000"))
+    except (ImportError, OSError):
+        return False
+
+
+def graphics_text(article):
+    headline = fix_names(plain(article["title_bn"]))
+    category = CATEGORY_BN.get((article.get("category_key") or "").lower(), "সর্বশেষ")
+    source = plain(article.get("source_name") or "")[:30]
+    body = re.split(r"(?<=[।?!])\s+", fix_names(plain(article.get("content_bn") or "")))
+    ticker = headline
+    for sentence in body[:3]:
+        if len(ticker) + len(sentence) > 260:
+            break
+        ticker += "   •   " + sentence
+    return headline, category, source, ticker
+
+
+def build_graphics(article, tmp, stock):
+    """Three transparent PNGs: static lower third and channel bug, scrolling ticker text, ticker label."""
+    from PIL import Image, ImageDraw, ImageFont
+    path = next(f for f in FONTS if Path(f).exists())
+    font = lambda size: ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM)
+    headline, category, source, ticker = graphics_text(article)
+
+    base = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
+    d = ImageDraw.Draw(base)
+
+    def box(x, y, text, f, fill, colour=WHITE, pad=26, height=64, right=False):
+        width = int(d.textlength(text, font=f)) + pad * 2
+        x = x - width if right else x
+        d.rectangle([x, y, x + width, y + height], fill=fill)
+        d.text((x + pad, y + height / 2), text, font=f, fill=colour, anchor="lm")
+
+    stamp = dt.datetime.now(BDT).strftime("%d %b %Y  |  %H:%M BDT").upper()
+    box(1860, 46, "BANGLAR VOICE", font(38), RED, right=True)
+    box(1860, 110, stamp, font(26), NAVY, height=46, right=True)
+    if stock:
+        box(60, 46, "প্রতীকী ছবি", font(28), NAVY, height=50)
+    box(60, 786, category, font(36), RED)
+    if source:
+        box(1860, 798, "সূত্র: " + source, font(28), NAVY, height=52, right=True)
+
+    size = 60
+    while size > 40 and d.textlength(headline, font=font(size)) > 1736:
+        size -= 2
+    words = headline.split()
+    while len(words) > 1 and d.textlength(" ".join(words), font=font(size)) > 1736:
+        words.pop()
+    shown = " ".join(words) + ("..." if len(words) < len(headline.split()) else "")
+    d.rectangle([60, 850, 1860, 968], fill=(255, 255, 255, 248))
+    d.rectangle([60, 850, 76, 968], fill=RED)
+    d.text((104, 909), shown, font=font(size), fill=NAVY[:3] + (255,), anchor="lm")
+    d.rectangle([0, 994, 1920, 1060], fill=NAVY)
+    base.save(tmp / "base.png")
+
+    f = font(34)
+    strip = Image.new("RGBA", (int(f.getlength(ticker)) + 40, 66), (0, 0, 0, 0))
+    ImageDraw.Draw(strip).text((20, 33), ticker, font=f, fill=WHITE, anchor="lm")
+    strip.save(tmp / "ticker.png")
+    label = Image.new("RGBA", (220, 66), RED)
+    ImageDraw.Draw(label).text((110, 33), "ব্রেকিং:", font=font(36), fill=WHITE, anchor="mm")
+    label.save(tmp / "label.png")
+
+
+def write_landscape_ass(tmp, article, total, stock, draw_graphics):
+    """Timed captions above the lower third. With draw_graphics, libass also draws the whole lower third."""
+    clean = lambda t: t.replace("{", "(").replace("}", ")").replace("\\", "/")
+    style = "Style: {},Noto Sans Bengali,{},{},&H000000FF,{},&H00000000,-1,0,0,0,100,100,0,0,3,{},0,{},{},{},{},1"
+    lines = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1920", "PlayResY: 1080", "WrapStyle: 0", "",
+             "[V4+ Styles]",
+             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
+             "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,"
+             "MarginR,MarginV,Encoding",
+             style.format("Cap", 48, "&H00FFFFFF", "&H50000000", 12, 2, 200, 200, 318),
+             style.format("Bug", 36, "&H00FFFFFF", "&H002E23D9", 12, 9, 60, 60, 50),
+             style.format("Tag", 36, "&H00FFFFFF", "&H002E23D9", 12, 1, 72, 60, 236),
+             style.format("Head", 46, "&H00FFFFFF", "&H00301609", 18, 1, 80, 80, 130),
+             style.format("Tick", 32, "&H00FFFFFF", "&H00301609", 10, 1, 60, 60, 36), "", "[Events]",
+             "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
+    add = lambda a, b, s, t: lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},{s},,0,0,0,,{t}")
+    if draw_graphics:
+        headline, category, source, ticker = graphics_text(article)
+        stamp = dt.datetime.now(BDT).strftime("%d %b %Y | %H:%M BDT").upper()
+        add(0, total, "Bug", "BANGLAR VOICE\\N" + stamp)
+        add(0, total, "Tag", clean(category + (f"   |   সূত্র: {source}" if source else "")
+                                    + ("   |   প্রতীকী ছবি" if stock else "")))
+        add(0, total, "Head", clean(headline[:80]))
+        add(0, total, "Tick", "ব্রেকিং: " + clean(ticker[:110]))
+    for start, end, text in srt_cues((tmp / "voice.srt").read_text(encoding="utf-8")):
+        words = text.split()
+        at = start
+        for chunk in (words[i:i + 8] for i in range(0, len(words), 8)):
+            step = (end - start) * len(chunk) / len(words)
+            add(at, at + step, "Cap", clean(" ".join(chunk)))
+            at += step
+    (tmp / "cap.ass").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ---------- captions and encode ----------
@@ -432,7 +561,7 @@ def encode(tmp, sources, total):
     (tmp / "list.txt").write_text("".join(f"file '{n}'\n" for n in scenes))
     music = Path(__file__).with_name("music.mp3")  # optional: add only a track you are licensed to use
     voice = "loudnorm=I=-14:TP=-1.5:LRA=11"
-    inputs = ["-f", "concat", "-safe", "0", "-i", "list.txt", "-i", "voice.mp3"]
+    inputs = ["-threads", "1", "-f", "concat", "-safe", "0", "-i", "list.txt", "-i", "voice.mp3"]
     if music.exists():
         inputs += ["-stream_loop", "-1", "-i", str(music)]
         audio = (f"[1:a]apad,asplit[v][key];[2:a]volume=0.18[m];"
@@ -440,8 +569,17 @@ def encode(tmp, sources, total):
                  f"[v][d]amix=inputs=2:duration=first:normalize=0,{voice}[a]")
     else:
         audio = f"[1:a]apad,{voice}[a]"
+    video = "[0:v]ass=cap.ass[vout]"
+    if landscape() and (tmp / "base.png").exists():
+        first = inputs.count("-i")  # index of the first graphics input
+        inputs += ["-i", "base.png", "-i", "ticker.png", "-i", "label.png"]
+        k = W / 1920
+        video = (f"[{first}:v]scale={W}:{H}[g0];[{first + 1}:v]scale=iw*{k:.4f}:-1[g1];"
+                 f"[{first + 2}:v]scale=iw*{k:.4f}:-1[g2];[0:v][g0]overlay=0:0[v1];"
+                 f"[v1][g1]overlay=x='main_w-mod(t*{170 * k:.1f},main_w+overlay_w)':y={int(994 * k)}[v2];"
+                 f"[v2][g2]overlay=0:{int(994 * k)},ass=cap.ass,format=yuv420p[vout]")
     run(["ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-filter_complex_threads", "1", *inputs,
-         "-filter_complex", f"[0:v]ass=cap.ass[vout];{audio}", "-map", "[vout]", "-map", "[a]", *X264,
+         "-filter_complex", f"{video};{audio}", "-map", "[vout]", "-map", "[a]", *X264,
          "-crf", "23", "-maxrate", "3M", "-bufsize", "2M", "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
          "-t", f"{total:.3f}", "-movflags", "+faststart", "out.mp4"], cwd=tmp)
 
@@ -480,7 +618,14 @@ def build_video(article, script, keywords, voice, tmp, on_render=lambda: None):
     # Alternate footage and stills for pacing.
     sources = [x for pair in zip(clips, frames) for x in pair]
     sources += clips[len(frames):] + frames[len(clips):]
-    write_ass(tmp, fix_names(plain(article["title_bn"]))[:90], total, bool(sources), article.get("source_name") or "")
+    if landscape():
+        drawn = pillow_ready()
+        if drawn:
+            build_graphics(article, tmp, bool(sources))
+        write_landscape_ass(tmp, article, total, bool(sources), not drawn)
+    else:
+        write_ass(tmp, fix_names(plain(article["title_bn"]))[:90], total, bool(sources),
+                  article.get("source_name") or "")
     encode(tmp, sources or brand_card(tmp), total)
     return total, clip_credits + image_credits
 
@@ -520,6 +665,10 @@ def facebook_reel(path, description, article_id):
         page, token = vault("SOCIAL_FACEBOOK_PAGE_ID"), vault("SOCIAL_FACEBOOK_PAGE_TOKEN")
         if not page or not token:
             return log("facebook skipped: no Page credentials")
+        if landscape():
+            video_id = facebook_video(path, description, page.strip(), token.strip())
+            record_facebook(article_id, video_id)
+            return log("facebook video posted", video_id)
         api = f"https://graph.facebook.com/v26.0/{page}/video_reels"
         start = http(api, "POST", {"upload_phase": "start", "access_token": token})
         size = path.stat().st_size
@@ -533,9 +682,29 @@ def facebook_reel(path, description, article_id):
     except Exception as e:
         detail = e.read()[:300] if hasattr(e, "read") else ""
         return log("facebook failed:", e, detail)
+    record_facebook(article_id, start["video_id"])
+
+
+def facebook_video(path, description, page, token):
+    """Upload to /{page}/videos as multipart, built on disk so the MP4 is never held in memory."""
+    edge = "bvvideo" + os.urandom(12).hex()
+    body = path.with_name("fb.multipart")
+    with body.open("wb") as out, path.open("rb") as src:
+        out.write((f'--{edge}\r\nContent-Disposition: form-data; name="description"\r\n\r\n{description[:2000]}\r\n'
+                   f'--{edge}\r\nContent-Disposition: form-data; name="source"; filename="news.mp4"\r\n'
+                   f"Content-Type: video/mp4\r\n\r\n").encode())
+        shutil.copyfileobj(src, out)
+        out.write(f"\r\n--{edge}--\r\n".encode())
+    with body.open("rb") as f:
+        return http(f"https://graph.facebook.com/v26.0/{page}/videos", "POST", f, {
+            "Authorization": f"Bearer {token}", "Content-Type": f"multipart/form-data; boundary={edge}",
+            "Content-Length": str(body.stat().st_size)}, timeout=600)["id"]
+
+
+def record_facebook(article_id, video_id):
     try:
         db("social_posts", "POST", {"article_id": article_id, "platform": "facebook", "status": "published",
-                                    "external_post_id": start["video_id"],
+                                    "external_post_id": video_id,
                                     "posted_at": dt.datetime.now(dt.timezone.utc).isoformat()})
     except Exception as e:
         log("facebook posted; record not saved:", e)
