@@ -541,6 +541,94 @@ def facebook_reel(path, description, article_id):
         log("facebook posted; record not saved:", e)
 
 
+# ---------- Facebook photo card ----------
+SITE = "https://banglar-voice-studio.vercel.app"
+
+
+def make_card(article, tmp):
+    """1080x1350 branded card: our own design, no publisher photo. libass wraps and shapes the Bangla."""
+    clean = lambda t: fix_names(plain(t)).replace("{", "(").replace("}", ")").replace("\\", "/")
+    title, excerpt = clean(article["title_bn"]), clean(article.get("excerpt_bn") or "")
+    if len(excerpt) > 220:
+        excerpt = excerpt[:220].rsplit(" ", 1)[0] + "..."
+    style = "Style: {},Noto Sans Bengali,{},{},&H000000FF,&H00000000,&H00000000,{},0,0,0,100,100,0,0,1,0,0,{},70,70,{},1"
+    ass = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1350", "WrapStyle: 0", "",
+           "[V4+ Styles]",
+           "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
+           "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,"
+           "MarginV,Encoding",
+           style.format("Brand", 62, "&H00FFFFFF", -1, 7, 45),
+           style.format("Head", 96 if len(title) < 70 else 76, "&H00FFFFFF", -1, 7, 340),
+           style.format("Body", 48, "&H00E0D6CF", 0, 1, 280),
+           style.format("Foot", 34, "&H00FFFFFF", 0, 1, 55), "", "[Events]",
+           "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
+    for name, text in (("Brand", "বাংলার ভয়েস ২৪"), ("Head", title), ("Body", excerpt),
+                       ("Foot", f"সূত্র: {clean(article.get('source_name') or '')}   |   বিস্তারিত কমেন্টে")):
+        ass.append(f"Dialogue: 0,0:00:00.00,0:00:01.00,{name},,0,0,0,,{text}")
+    (tmp / "card.ass").write_text("\n".join(ass) + "\n", encoding="utf-8")
+    boxes = ("drawbox=x=0:y=0:w=iw:h=170:color=0xD9232E:t=fill,"
+             "drawbox=x=70:y=295:w=140:h=8:color=0xD9232E:t=fill,"
+             "drawbox=x=0:y=ih-140:w=iw:h=140:color=0x060D1F:t=fill,ass=card.ass")
+    run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x0B1630:s=1080x1350", "-vf", boxes,
+         "-frames:v", "1", "card.png"], cwd=tmp)
+    return tmp / "card.png"
+
+
+def post_card():
+    """One photo-card post. At most 12 a day, 07:00-23:00 Bangladesh time, never the same article twice."""
+    now = dt.datetime.now(BDT)
+    if env("FACEBOOK_CARDS", "true") != "true" or not 7 <= now.hour < 23:
+        return
+    page, token = vault("SOCIAL_FACEBOOK_PAGE_ID"), vault("SOCIAL_FACEBOOK_PAGE_TOKEN")
+    if not page or not token:
+        return log("card skipped: no Page credentials")
+    page, token = page.strip(), token.strip()
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
+    sent = db("facebook_article_posts?select=article_id&sent_at=gte." + day_start.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if len(sent) >= 12:
+        return log("card skipped: daily limit")
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = db("articles?status=eq.published&slug=not.is.null&created_at=gte." + since +
+              "&select=id,slug,title_bn,excerpt_bn,source_name,field_report_id,human_verified"
+              "&order=is_breaking.desc.nullslast,published_at.desc&limit=20")
+    for a in rows:
+        if a.get("field_report_id") and not a.get("human_verified"):
+            continue  # reporter content needs approval
+        if db(f"facebook_article_posts?article_id=eq.{a['id']}&select=article_id"):
+            continue
+        break
+    else:
+        return log("card skipped: no new article")
+    with tempfile.TemporaryDirectory() as d:
+        image = make_card(a, Path(d)).read_bytes()
+    # Claim the article first: a lost reply must not cause a second post.
+    db("facebook_article_posts", "POST", {"article_id": str(a["id"]), "slug": a["slug"]})
+    edge = "bvcard" + os.urandom(12).hex()
+    caption = "\n\n".join(x for x in (fix_names(a["title_bn"]), a.get("excerpt_bn")) if x)
+    body = b"".join([f'--{edge}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'.encode(),
+                     f'--{edge}\r\nContent-Disposition: form-data; name="source"; filename="card.png"\r\n'
+                     f"Content-Type: image/png\r\n\r\n".encode(), image, f"\r\n--{edge}--\r\n".encode()])
+    auth = {"Authorization": f"Bearer {token}"}
+    res = http(f"https://graph.facebook.com/v26.0/{page}/photos", "POST", body,
+               {**auth, "Content-Type": f"multipart/form-data; boundary={edge}"}, timeout=120)
+    post_id = res.get("post_id") or res["id"]
+    db(f"facebook_article_posts?article_id=eq.{a['id']}", "PATCH", {"post_id": post_id})
+    http(f"https://graph.facebook.com/v26.0/{post_id}/comments", "POST",
+         {"message": f"বিস্তারিত: {SITE}/news/{a['slug']}"}, auth)
+    log("facebook card posted", post_id)
+
+
+def render_and_card():
+    """The video first; then one card while the service is already awake (no extra free-plan hours)."""
+    try:
+        render_one()
+    finally:
+        try:
+            post_card()
+        except Exception as e:
+            log("card failed:", e, e.read()[:300] if hasattr(e, "read") else "")
+
+
 def render_one():
     set_size(env("VIDEO_SIZE", "720"))
     now = dt.datetime.now(BDT)
@@ -646,7 +734,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path, _, query = self.path.partition("?")
         size = urllib.parse.parse_qs(query).get("size", ["720"])[0]
-        task = {"/render": render_one, "/preview": lambda: preview_one(size)}.get(path)
+        task = {"/render": render_and_card, "/card": post_card, "/preview": lambda: preview_one(size)}.get(path)
         if not task:
             return self.reply(404, {})
         if not self.authorised():
