@@ -2,36 +2,15 @@
 
 AUTHORIZATION: Only matiailearninghub@gmail.com is authorized for repo commits/pushes. No other authority, author or co-author.
 
----
+Branch: git checkout -b fix/photocard-and-video-font-bugs. Do NOT merge or push to main (Render auto-deploys main).
 
-### 2. Optional: Run a Local Visual Test in Termux/Ubuntu
+Read only video-render/ (including its Dockerfile), then:
 
-If you have `python3-pil`, `libraqm0`, `ffmpeg`, and a Bengali `.ttf` font installed locally, run this to generate the preview `sheet.png`:
+1. Copy in brand.py and the SQL migration. In the Dockerfile set BV_FONT to the .ttf the lower-third already uses; ensure libraqm0, requests, Pillow are present.
+2. Replace the top-right badge/timestamp with channel_bug().
+3. Keep the white headline box. Replace the bottom marquee text with ticker_strip().
+4. Synthesize OUTRO_TTS with the existing TTS, build outro(), append to every video. Match size, fps and audio format before concat.
+5. Replace every Facebook photo-card / text posting path with post_facebook().
+6. Check whether the site has a secured revalidation endpoint; if it does, call it after the videos row is saved. If not, report it.
 
-```bash
-FONT_PATH=$(find /usr/share/fonts -name "*Bengali*.ttf" -o -name "*HindSiliguri*.ttf" | head -n 1)
-BV_FONT="$FONT_PATH" python3 - << 'EOF'
-import sys, subprocess
-sys.path.insert(0, "video-render")
-import brand
-from PIL import Image
-
-photo = Image.linear_gradient("L").resize((1600, 900)).convert("RGB")
-open("card.jpg", "wb").write(
-    brand.photocard("সাইবার নিরাপত্তা: প্রযুক্তি-সীমা ছাড়িয়ে নাগরিক ও প্রতিষ্ঠানকে প্রস্তুত করতে হবে", photo, True)
-)
-brand.channel_bug("bug.png")
-brand.ticker_strip("tick.png")
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=3", "/tmp/v.wav"], check=True)
-brand.outro("/tmp/o.mp4", "/tmp/v.wav")
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "1", "-i", "/tmp/o.mp4", "-frames:v", "1", "outro.png"], check=True)
-
-c = Image.open("card.jpg").resize((540, 675))
-o = Image.open("outro.png").resize((640, 360))
-b = Image.open("bug.png")
-s = Image.new("RGB", (1200, 700), (120, 120, 120))
-s.paste(c, (10, 10))
-s.paste(o, (555, 10))
-s.paste(b, (700, 400), b)
-s.save("sheet.png")
-print("Preview saved to sheet.png")
+Verify: render one video and one card locally with upload and posting DISABLED; show the frames. Report the diff. Stop there.
