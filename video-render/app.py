@@ -494,7 +494,6 @@ def write_landscape_ass(tmp, article, total, stock, draw_graphics):
         stamp = dt.datetime.now(BDT).strftime("%d %b %Y | %H:%M BDT").upper()
         add(0, total, "Bug", "BANGLAR VOICE\\N" + stamp)
         brand.channel_bug(tmp / "base.png")
-                                    + ("   |   প্রতীকী ছবি" if stock else "")))
         add(0, total, "Head", clean(headline[:80]))
         brand.ticker_strip(tmp / "ticker.png")
     for start, end, text in srt_cues((tmp / "voice.srt").read_text(encoding="utf-8")):
