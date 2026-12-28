@@ -81,7 +81,7 @@ def free_slot(today):
 def pick_article(skip=frozenset()):
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = db("articles?status=eq.published&published_at=gte." + since +
-              "&select=id,title_bn,title_en,content_bn,category_key,source_name,field_report_id,human_verified,is_breaking"
+              "&select=id,title_bn,title_en,content_bn,excerpt_bn,slug,category_key,source_name,field_report_id,human_verified,is_breaking"
               "&order=is_breaking.desc.nullslast,published_at.desc&limit=40")
     if not rows:
         return None
@@ -592,8 +592,9 @@ def youtube_upload(path, title, description):
         "refresh_token": env("YOUTUBE_REFRESH_TOKEN"), "grant_type": "refresh_token"}).encode(),
         {"Content-Type": "application/x-www-form-urlencoded"})["access_token"]
     meta = {"snippet": {"title": title.replace("<", "").replace(">", "")[:100],
-                        "description": description.replace("<", "").replace(">", "")[:1500],
-                        "categoryId": "25", "defaultLanguage": "bn"},
+                        "description": description.replace("<", "").replace(">", "")[:4500],
+                        "categoryId": "25", "defaultLanguage": "bn",
+                        "tags": ["বাংলার ভয়েস", "Banglar Voice", "Bangla News", "Latest News Bangladesh", "বাংলা খবর"]},
             "status": {"privacyStatus": env("YOUTUBE_PRIVACY", "public"), "selfDeclaredMadeForKids": False,
                        "containsSyntheticMedia": True}}
     size = path.stat().st_size
@@ -679,7 +680,55 @@ def vault(name):
     return db("rpc/decrypt_vault_secret", "POST", {"p_secret_id": rows[0]["key_encrypted"]}) if rows else None
 
 
-def facebook_reel(path, description, article_id):
+def no_urls(text):
+    return re.sub(r"(https?://|www\.)\S+", "", text or "").strip()
+
+
+def shorten(text, limit):
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def social_caption(a):
+    """Facebook text: hook, short summary, hashtags, CTA. Never a link."""
+    parts = [no_urls(fix_names(plain(a["title_bn"]))),
+             shorten(no_urls(fix_names(plain(a.get("excerpt_bn") or ""))), 180),
+             "#BanglarVoice #বাংলারভয়েস #BangladeshNews"]
+    if a.get("slug"):
+        parts.append("বিস্তারিত সংবাদ পড়তে প্রথম কমেন্টে দেওয়া লিংকে ক্লিক করুন 👇")
+    return "\n\n".join(x for x in parts if x)
+
+
+def first_comment(object_id, slug, token):
+    """Put the article link in the first comment, with retries. Never raises."""
+    if not slug:
+        return False
+    for attempt, wait in enumerate((0, 10, 30, 60), 1):
+        time.sleep(wait)
+        try:
+            http(f"https://graph.facebook.com/v26.0/{object_id}/comments", "POST",
+                 {"message": f"বিস্তারিত: {SITE}/news/{urllib.parse.quote(slug)}"},
+                 {"Authorization": f"Bearer {token}"})
+            return True
+        except Exception as e:
+            log("first comment failed, attempt", attempt, str(e)[:200])
+    log("FIRST COMMENT MISSING on post", object_id, slug)
+    return False
+
+
+def youtube_meta(article, script, credits):
+    title = shorten(fix_names(plain(article["title_bn"])), 54) + " | Banglar Voice"
+    lines = [shorten(plain(article.get("excerpt_bn") or ""), 300), "", script, ""]
+    if article.get("slug"):
+        lines.append(f"বিস্তারিত: {SITE}/news/{urllib.parse.quote(article['slug'])}")
+    lines += ["সর্বশেষ খবর পেতে চ্যানেলটি সাবস্ক্রাইব করুন।", "",
+              f"সূত্র: {article.get('source_name') or 'বাংলার ভয়েস ২৪'}", "AI কণ্ঠস্বর ব্যবহার করা হয়েছে।"]
+    lines += (["ছবি:"] + credits) if credits else []
+    lines += ["", "#BanglarVoice #বাংলারভয়েস #BangladeshNews" + ("" if landscape() else " #Shorts")]
+    return title, "\n".join(lines).strip()
+
+
+def facebook_reel(path, description, article_id, slug=None):
     """Publish the finished MP4 as a Reel on the Page. Never raises: YouTube is already published."""
     if env("FACEBOOK_REELS", "true") != "true":
         return
@@ -690,6 +739,7 @@ def facebook_reel(path, description, article_id):
         if landscape():
             video_id = facebook_video(path, description, page.strip(), token.strip())
             record_facebook(article_id, video_id)
+            first_comment(video_id, slug, token.strip())
             return log("facebook video posted", video_id)
         api = f"https://graph.facebook.com/v26.0/{page}/video_reels"
         start = http(api, "POST", {"upload_phase": "start", "access_token": token})
@@ -705,6 +755,7 @@ def facebook_reel(path, description, article_id):
         detail = e.read()[:300] if hasattr(e, "read") else ""
         return log("facebook failed:", e, detail)
     record_facebook(article_id, start["video_id"])
+    first_comment(start["video_id"], slug, token.strip())
 
 
 def facebook_video(path, description, page, token):
@@ -776,7 +827,7 @@ def post_card():
     # Claim the article first: a lost reply must not cause a second post.
     db("facebook_article_posts", "POST", {"article_id": str(a["id"]), "slug": a["slug"]})
     edge = "bvcard" + os.urandom(12).hex()
-    caption = "\n\n".join(x for x in (fix_names(a["title_bn"]), a.get("excerpt_bn")) if x)
+    caption = social_caption(a)
     body = b"".join([f'--{edge}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'.encode(),
                      f'--{edge}\r\nContent-Disposition: form-data; name="source"; filename="card.jpg"\r\n'
                      f"Content-Type: image/jpeg\r\n\r\n".encode(), image, f"\r\n--{edge}--\r\n".encode()])
@@ -785,8 +836,7 @@ def post_card():
                {**auth, "Content-Type": f"multipart/form-data; boundary={edge}"}, timeout=120)
     post_id = res.get("post_id") or res["id"]
     db(f"facebook_article_posts?article_id=eq.{a['id']}", "PATCH", {"post_id": post_id})
-    http(f"https://graph.facebook.com/v26.0/{post_id}/comments", "POST",
-         {"message": f"বিস্তারিত: {SITE}/article/{a['slug']}"}, auth)
+    first_comment(post_id, a["slug"], token)
     log("facebook card posted", post_id)
 
 
@@ -826,13 +876,12 @@ def render_one():
                 article, script, keywords, VOICES[slot % 2], tmp,
                 lambda: set_job(job, status="rendering", script_json={"script": script, "keywords": keywords}))
             set_job(job, status="needs_review")
-            desc = "\n".join([script, "", f"সূত্র: {article.get('source_name') or 'বাংলার ভয়েস ২৪'}",
-                              "AI কণ্ঠস্বর ব্যবহার করা হয়েছে।"] + (["ছবি:"] + credits if credits else []))
-            yt = youtube_upload(tmp / "out.mp4", article["title_bn"], desc)
+            title, desc = youtube_meta(article, script, credits)
+            yt = youtube_upload(tmp / "out.mp4", title, desc)
             log("uploaded", yt, f"{total:.1f}s")
             set_job(job, render_path=f"youtube:{yt}")
             if env("YOUTUBE_PRIVACY", "public") == "public":  # private tests stay off Facebook
-                facebook_reel(tmp / "out.mp4", desc, article["id"])
+                facebook_reel(tmp / "out.mp4", social_caption(article), article["id"], article.get("slug"))
         video = db("videos", "POST", {
             "title_bn": article["title_bn"], "title_en": article.get("title_en"), "description_bn": script,
             "category_key": article.get("category_key"), "youtube_id": yt, "youtube_video_id": yt,

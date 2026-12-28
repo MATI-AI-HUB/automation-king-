@@ -21,7 +21,11 @@ def font(size):
         raise RuntimeError(f"BV_FONT not found: {path!r}")
     if not features.check("raqm"):
         raise RuntimeError("Pillow lacks libraqm: Bengali conjuncts would break")
-    return ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM)
+    f = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM)
+    a, b = f.getmask("\u09ac"), f.getmask("\U0010FFFD")  # Bengali letter vs missing glyph
+    if (a.size, bytes(a)) == (b.size, bytes(b)):
+        raise RuntimeError(f"BV_FONT has no Bengali glyphs: {path}")
+    return f
 
 def channel_bug(out, now=None):
     """Transparent PNG for the video's top-right corner (1920x1080 frame)."""
