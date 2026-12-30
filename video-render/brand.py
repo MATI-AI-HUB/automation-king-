@@ -1,6 +1,6 @@
 """Brand rendering for bv-video-renderer: channel bug, ticker, outro card, photocard.
 Needs: Pillow (with libraqm), requests. Set BV_FONT to the Bengali bold .ttf."""
-import io, logging, os
+import io, logging, os, re
 from datetime import datetime, timezone, timedelta
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps, features
@@ -14,6 +14,44 @@ TICKER = (
     "Info@banglarvoice24news.com"
 )
 OUTRO_TTS = "বিস্তারিত জানতে ভিজিট করুন বাংলার ভয়েস ওয়েবসাইট"
+
+# Noto Sans Bengali has no Latin letters: draw Latin runs with Noto Sans, on the same baseline.
+LATIN = re.compile(r"([A-Za-z@][A-Za-z0-9@.:/_\-]*)")
+LATIN_FONT = os.environ.get("BV_LATIN_FONT", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf")
+_text, _length = ImageDraw.ImageDraw.text, ImageFont.FreeTypeFont.getlength
+
+
+def _runs(text, f):
+    latin = ImageFont.truetype(LATIN_FONT, f.size)
+    return [(part, latin if i % 2 else f) for i, part in enumerate(LATIN.split(text)) if part]
+
+
+def _mixed(text, f):
+    return (isinstance(text, str) and isinstance(f, ImageFont.FreeTypeFont) and f.path != LATIN_FONT
+            and LATIN.search(text) is not None)
+
+
+def _getlength(self, text, *args, **kw):
+    if not _mixed(text, self):
+        return _length(self, text, *args, **kw)
+    return sum(_length(f, part) for part, f in _runs(text, self))
+
+
+def _draw(self, xy, text, fill=None, font=None, anchor=None, **kw):
+    if not _mixed(text, font):
+        return _text(self, xy, text, fill=fill, font=font, anchor=anchor, **kw)
+    anchor = anchor or "la"
+    x, y = xy
+    x -= _getlength(font, text) * {"l": 0, "m": 0.5, "r": 1}[anchor[0]]
+    up, down = font.getmetrics()
+    y += {"a": up, "m": (up - down) / 2, "s": 0}[anchor[1]]
+    for part, f in _runs(text, font):
+        _text(self, (x, y), part, fill=fill, font=f, anchor="ls", **kw)
+        x += _length(f, part)
+
+
+ImageDraw.ImageDraw.text, ImageFont.FreeTypeFont.getlength = _draw, _getlength
+
 
 def font(size):
     path = os.environ.get("BV_FONT", "")
@@ -37,7 +75,7 @@ def channel_bug(out, now=None):
     d.rounded_rectangle((95, 76, 265, 128), 26, fill=RED)
     d.text((180, 102), "২৪ নিউজ", font=font(30), fill=WHITE, anchor="mm")
     months = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split()
-    stamp = f"{now.day:02d} {months[now.month-1]} {now.year} | {now:%H:%M} BST"
+    stamp = f"{now.day:02d} {months[now.month-1]} {now.year} | {now:%H:%M} BDT"
     d.rounded_rectangle((0, 146, 359, 189), 8, fill=(0, 0, 0, 180))
     d.text((180, 167), stamp, font=font(24), fill=WHITE, anchor="mm")
     img.save(out)
@@ -72,7 +110,7 @@ def _download(url):
     return img
 
 def news_photo(url, rights_verified, category, fallback_dir="assets/fallback"):
-    """Source photo only if rights are verified; else own fallback, else Pexels stock."""
+    """Verified source photo, else our own category picture, else a plain brand card. Never a stock search."""
     if url and rights_verified:
         try:
             return _download(url), False
@@ -82,13 +120,11 @@ def news_photo(url, rights_verified, category, fallback_dir="assets/fallback"):
         path = os.path.join(fallback_dir, f"{name}.jpg")
         if os.path.isfile(path):
             return Image.open(path).convert("RGB"), True
-    r = requests.get(
-        "https://api.pexels.com/v1/search", timeout=20,
-        params={"query": category or "news", "orientation": "landscape", "per_page": 1},
-        headers={"Authorization": os.environ["PEXELS_API_KEY"]}
-    )
-    r.raise_for_status()
-    return _download(r.json()["photos"][0]["src"]["large2x"]), True
+    card = Image.new("RGB", (1080, 810), NAVY)
+    d = ImageDraw.Draw(card)
+    d.text((540, 360), "বাংলার ভয়েস", font=font(96), fill=WHITE, anchor="mm")
+    d.rectangle((420, 450, 660, 460), fill=RED)
+    return card, False
 
 def _wrap(text, f, width, max_lines=3):
     lines = [""]

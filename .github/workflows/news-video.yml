@@ -1,0 +1,52 @@
+name: News video (10 per day, 1080p)
+
+on:
+  schedule:
+    - cron: '2 2,4,6,8,10,12 * * *'   # 08:02 ... 18:02 Dhaka
+    - cron: '32 13,14,15,16 * * *'    # 19:32 ... 22:32 Dhaka
+  workflow_dispatch:
+    inputs:
+      privacy:
+        description: YouTube privacy for this test run
+        type: choice
+        options: [private, public]
+        default: private
+
+permissions:
+  contents: read
+
+concurrency:
+  group: news-video
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Tools and Bangla fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fontconfig libfribidi0
+          pip install edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
+      - name: Render and publish
+        working-directory: video-render
+        run: python -u app.py --once
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          VIDEO_SIZE: '1080'
+          X264_PRESET: veryfast
+          BV_FONT: /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf
+          YOUTUBE_PRIVACY: ${{ inputs.privacy || 'public' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
