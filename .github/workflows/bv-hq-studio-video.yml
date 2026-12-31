@@ -1,0 +1,130 @@
+name: Banglar Voice HQ Studio Broadcast (5 Daily Peak BDT, 1080p 30fps)
+
+on:
+  schedule:
+    # 5 peak-hour daily broadcasts in Bangladesh Standard Time (BDT = UTC+6):
+    #   08:00 BDT (02:00 UTC) - Morning Bulletin
+    #   12:00 BDT (06:00 UTC) - Midday Bulletin
+    #   16:00 BDT (10:00 UTC) - Afternoon Bulletin
+    #   19:30 BDT (13:30 UTC) - Prime-Time Bulletin
+    #   21:30 BDT (15:30 UTC) - Night Prime Bulletin
+    # Runs exclusively on GitHub Actions 7GB RAM runner (~600 min/month, well inside free tier).
+    - cron: '0 2,6,10 * * *'
+    - cron: '30 13,15 * * *'
+  workflow_dispatch:
+    inputs:
+      privacy:
+        description: YouTube privacy for this manual run
+        type: choice
+        options: [private, public]
+        default: private
+      x264_preset:
+        description: H.264 encoder preset (medium or slow for maximum quality)
+        type: choice
+        options: [medium, slow]
+        default: medium
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bv-hq-studio-video
+  cancel-in-progress: false
+
+jobs:
+  hq-studio-render:
+    name: HQ Studio Dual-Format Render (1920x1080 + 1080x1920 @ 30fps)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install FFmpeg, fonts, and complex-script shaping libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg fonts-noto-core fonts-dejavu-core fontconfig libharfbuzz0b libraqm0 libfribidi0
+          mkdir -p "$HOME/.local/share/fonts"
+          cp scripts/pipeline/fonts/NotoSansBengali-Bold.ttf "$HOME/.local/share/fonts/" || true
+          cp scripts/pipeline/fonts/NotoSansBengali-Regular.ttf "$HOME/.local/share/fonts/" || true
+          cp scripts/pipeline/fonts/HindSiliguri-Regular.ttf "$HOME/.local/share/fonts/" || true
+          fc-cache -fv
+          pip install --no-cache-dir edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
+
+      - name: Pre-flight check (syntax, bundled Bengali/Latin fonts, zero-tofu & anchor asset)
+        run: |
+          python -m py_compile video-render/app.py video-render/brand.py video-render/studio_compositor.py
+          python - << 'EOF'
+          import os, subprocess
+          from PIL import ImageFont, features
+
+          assert features.check("raqm"), "Pillow lacks libraqm — Bengali conjuncts will break"
+          bn_bold = "scripts/pipeline/fonts/NotoSansBengali-Bold.ttf"
+          bn_reg = "scripts/pipeline/fonts/NotoSansBengali-Regular.ttf"
+          assert os.path.isfile(bn_bold), f"Missing bundled font: {bn_bold}"
+          assert os.path.isfile(bn_reg), f"Missing bundled font: {bn_reg}"
+
+          lt = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
+          if not os.path.isfile(lt):
+              lt = subprocess.check_output(["fc-match", "-f", "%{file}", "Noto Sans:bold"], text=True).strip()
+
+          for path in (bn_bold, bn_reg):
+              f = ImageFont.truetype(path, 40, layout_engine=ImageFont.Layout.RAQM)
+              tofu = f.getmask("\U0010FFFD")
+              tsig = (tofu.size, bytes(tofu))
+              for sample in ("\u0995", "\u09ac", "যুক্তবর্ণ", "বাংলার ভয়েস", "প্রতীকী ছবি"):
+                  g = f.getmask(sample)
+                  assert (g.size, bytes(g)) != tsig, f"Tofu glyph detected in {path} for {sample!r}"
+
+          flt = ImageFont.truetype(lt, 40, layout_engine=ImageFont.Layout.RAQM)
+          tofu_lt = flt.getmask("\U0010FFFD")
+          tsig_lt = (tofu_lt.size, bytes(tofu_lt))
+          for ch in ("B", "a", "@", ":", "/", "."):
+              g = flt.getmask(ch)
+              assert (g.size, bytes(g)) != tsig_lt, f"Latin tofu detected in {lt} for {ch!r}"
+
+          anchor = "video-render/assets/banglarvoice_anchor_studio.png"
+          print("HQ_PREFLIGHT_OK", bn_bold, bn_reg, lt, "anchor_exists=", os.path.isfile(anchor))
+          EOF
+
+      - name: Render and publish HQ Studio broadcast (16:9 + 9:16 @ 1080p 30fps)
+        working-directory: video-render
+        run: python -u app.py --once
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          RENDER_PROFILE: 'hq_studio'
+          RENDER_OWNER: 'github-actions-hq-studio'
+          VIDEO_SIZE: '1080'
+          VIDEO_FPS: '30'
+          X264_PRESET: ${{ inputs.x264_preset || 'medium' }}
+          X264_CRF: '18'
+          AUDIO_BITRATE: '192k'
+          FFMPEG_THREADS: '0'
+          ANCHOR_ASSET_PATH: 'assets/banglarvoice_anchor_studio.png'
+          TTS_ORDER: 'gemini,edge,azure'
+          GEMINI_MODEL: 'gemini-2.5-flash'
+          GEMINI_TTS_MODEL: 'gemini-2.5-flash-preview-tts'
+          GROQ_MODEL: 'llama-3.3-70b-versatile'
+          FB_GRAPH_VERSION: 'v21.0'
+          BV_FONT: ../scripts/pipeline/fonts/NotoSansBengali-Bold.ttf
+          BV_FONT_REGULAR: ../scripts/pipeline/fonts/NotoSansBengali-Regular.ttf
+          BV_LATIN_FONT: /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf
+          YOUTUBE_PRIVACY: ${{ inputs.privacy || 'public' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
+          FACEBOOK_PAGE_TOKEN: ${{ secrets.FACEBOOK_PAGE_TOKEN }}

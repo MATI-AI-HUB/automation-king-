@@ -38,12 +38,19 @@ OUTRO_TTS = "বিস্তারিত জানতে ভিজিট কর�
 
 # Noto Sans Bengali lacks Latin letters (A-Z, a-z, @, :, /, .): always shape Latin runs with a verified Latin bold font.
 LATIN = re.compile(r"([A-Za-z@][A-Za-z0-9@.:/_\-]*(?:[ \t]+[A-Za-z@][A-Za-z0-9@.:/_\-]*)*)")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_BUNDLED_FONTS_DIR = os.path.normpath(os.path.join(_HERE, "..", "scripts", "pipeline", "fonts"))
+_BUNDLED_BN_BOLD = os.path.join(_BUNDLED_FONTS_DIR, "NotoSansBengali-Bold.ttf")
+_BUNDLED_BN_REG = os.path.join(_BUNDLED_FONTS_DIR, "NotoSansBengali-Regular.ttf")
+_BUNDLED_HIND_REG = os.path.join(_BUNDLED_FONTS_DIR, "HindSiliguri-Regular.ttf")
+
 _EXPLICIT_LATIN = (
     os.environ.get("BV_LATIN_FONT", "").strip(),
     "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+    _BUNDLED_HIND_REG,
 )
 _FC_MATCH_LATIN = (
     "Noto Sans:bold",
@@ -54,6 +61,7 @@ _FC_MATCH_LATIN = (
 _text, _length = ImageDraw.ImageDraw.text, ImageFont.FreeTypeFont.getlength
 _LATIN_PATH = None
 _BN_PATH = None
+_BN_REG_PATH = None
 _LATIN_CACHE = {}
 _FONT_CACHE = {}
 
@@ -109,6 +117,7 @@ def _resolve_bn_font_path():
     env_path = os.environ.get("BV_FONT", "").strip()
     candidates = [
         env_path,
+        _BUNDLED_BN_BOLD,
         "/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf",
         _fc_match("Noto Sans Bengali:bold"),
     ]
@@ -118,6 +127,27 @@ def _resolve_bn_font_path():
             return _BN_PATH
     _BN_PATH = env_path
     return _BN_PATH
+
+
+def _resolve_bn_regular_font_path():
+    global _BN_REG_PATH
+    if _BN_REG_PATH is not None:
+        return _BN_REG_PATH
+    env_path = os.environ.get("BV_FONT_REGULAR", "").strip()
+    candidates = [
+        env_path,
+        _BUNDLED_BN_REG,
+        _BUNDLED_HIND_REG,
+        "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf",
+        _fc_match("Noto Sans Bengali:regular"),
+        _resolve_bn_font_path(),
+    ]
+    for candidate in candidates:
+        if candidate and _font_has_glyphs(candidate, ("\u0995", "\u09ac", "যুক্তবর্ণ")):
+            _BN_REG_PATH = os.path.realpath(candidate)
+            return _BN_REG_PATH
+    _BN_REG_PATH = _resolve_bn_font_path()
+    return _BN_REG_PATH
 
 
 def _get_latin_font(size):
@@ -188,6 +218,21 @@ def font(size):
     a, b = f.getmask("\u09ac"), f.getmask("\U0010FFFD")
     if (a.size, bytes(a)) == (b.size, bytes(b)):
         raise RuntimeError(f"BV_FONT has no Bengali glyphs: {path}")
+    _FONT_CACHE[key] = f
+    return f
+
+
+def font_regular(size):
+    path = _resolve_bn_regular_font_path()
+    if not path or not os.path.isfile(path):
+        return font(size)
+    if not features.check("raqm"):
+        raise RuntimeError("Pillow lacks libraqm: Bengali conjuncts would break")
+    key = ("reg", path, int(size))
+    cached = _FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    f = ImageFont.truetype(path, int(size), layout_engine=ImageFont.Layout.RAQM)
     _FONT_CACHE[key] = f
     return f
 

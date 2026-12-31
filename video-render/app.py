@@ -40,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import brand
+import studio_compositor
 
 W, H, FPS = 1920, 1080, 24
 BDT = dt.timezone(dt.timedelta(hours=6))
@@ -52,10 +53,28 @@ FB_MIN_SPACING_MINUTES = 45
 MAX_CLIP_BYTES = 24_000_000
 MAX_IMG_BYTES = 6_000_000
 SLOTS = ("08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "19:30", "20:30", "21:30", "22:30")
+HQ_SLOTS = ("08:00", "12:00", "16:00", "19:30", "21:30")  # 5 peak-hour daily BDT broadcasts (GitHub Actions only)
 
 
 def env(name, default=""):
     return os.environ.get(name, default).strip()
+
+
+def render_profile():
+    return (env("RENDER_PROFILE", "legacy_lowmem") or "legacy_lowmem").lower()
+
+
+def is_hq_studio():
+    return render_profile() == "hq_studio" and not env("RENDER")
+
+
+def active_slots():
+    return HQ_SLOTS if is_hq_studio() else SLOTS
+
+
+def audio_bitrate():
+    default_br = "192k" if is_hq_studio() else "128k"
+    return env("AUDIO_BITRATE", default_br) or default_br
 
 
 def fb_graph_base():
@@ -67,16 +86,33 @@ def render_owner():
 
 
 def set_size(size="1080"):
-    """Master Pass 1 widescreen size (1920x1080 default, optional 1280x720)."""
-    global W, H
-    if str(size) == "720":
+    """Master Pass 1 widescreen size & FPS (1920x1080@30fps for hq_studio)."""
+    global W, H, FPS
+    if str(size) == "720" and not is_hq_studio():
         W, H = 1280, 720
     else:
         W, H = 1920, 1080
+    default_fps = "30" if is_hq_studio() else "24"
+    try:
+        FPS = max(24, min(60, int(env("VIDEO_FPS", default_fps) or default_fps)))
+    except ValueError:
+        FPS = 30 if is_hq_studio() else 24
 
 
 def x264_flags():
-    """Strict low-RAM FFmpeg encoder flags: safe on 512 MB Render fallback, sharp at 1080p."""
+    """Broadcast H.264 flags: HQ multi-threaded CRF 18 on GitHub Actions, low-RAM on Render."""
+    if is_hq_studio():
+        preset = env("X264_PRESET", "medium") or "medium"
+        crf = env("X264_CRF", "18") or "18"
+        return [
+            "-c:v", "libx264",
+            "-preset", preset,
+            "-crf", crf,
+            "-profile:v", "high",
+            "-level", "4.1",
+            "-threads", env("FFMPEG_THREADS", "0") or "0",
+            "-pix_fmt", "yuv420p",
+        ]
     preset = env("X264_PRESET", "veryfast") or "veryfast"
     return [
         "-c:v", "libx264",
@@ -358,6 +394,36 @@ def run(cmd, cwd=None, timeout=1800):
 
 def duration(path):
     return float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)]))
+
+
+def verify_rendered_mp4(path, expected_w, expected_h, min_dur=1.0):
+    """Post-render ffprobe gate: verify resolution, non-zero audio stream, and duration."""
+    out = run([
+        "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration,size",
+        "-of", "json", str(path),
+    ])
+    info = json.loads(out or "{}")
+    streams = info.get("streams") or []
+    vstreams = [s for s in streams if s.get("codec_type") == "video"]
+    astreams = [s for s in streams if s.get("codec_type") == "audio"]
+    fmt = info.get("format") or {}
+    dur = float(fmt.get("duration") or 0.0)
+    size_bytes = int(fmt.get("size") or 0)
+    if not vstreams:
+        raise RuntimeError(f"ffprobe gate failed: no video stream in {path}")
+    if not astreams:
+        raise RuntimeError(f"ffprobe gate failed: no audio stream in {path}")
+    vw, vh = int(vstreams[0].get("width") or 0), int(vstreams[0].get("height") or 0)
+    if (vw, vh) != (expected_w, expected_h):
+        raise RuntimeError(f"ffprobe gate failed: got {vw}x{vh}, expected {expected_w}x{expected_h}")
+    if dur < min_dur:
+        raise RuntimeError(f"ffprobe gate failed: duration {dur:.2f}s < {min_dur:.2f}s")
+    if size_bytes < 10_000:
+        raise RuntimeError(f"ffprobe gate failed: suspiciously small MP4 ({size_bytes} bytes)")
+    return {"width": vw, "height": vh, "duration_sec": round(dur, 2), "size_bytes": size_bytes,
+            "vcodec": vstreams[0].get("codec_name"), "acodec": astreams[0].get("codec_name"),
+            "fps": vstreams[0].get("r_frame_rate")}
 
 
 def write_pcm_or_wav(path, raw_bytes, mime_type=""):
@@ -674,7 +740,7 @@ def linear_motion_filter(index, length, is_breaking=False):
     if is_breaking and index == 0:
         bx = f"max(0,min({dx},{bx}+if(lt(t,0.2),14*sin(t*160),0)))"
         by = f"max(0,min({dy},{by}+if(lt(t,0.2),10*cos(t*180),0)))"
-    return f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase,crop={W}:{H}:x='{bx}':y='{by}'"
+    return f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H}:x='{bx}':y='{by}'"
 
 
 def render_single_scene(tmp, candidate, index, length, is_breaking=False):
@@ -860,6 +926,18 @@ def build_graphics(article, tmp, stock):
     ImageDraw.Draw(label).text((110, 33), "সর্বশেষ:", font=f(34), fill=WHITE, anchor="mm")
     label.save(tmp / "label.png")
     label.close()
+
+    if is_hq_studio():
+        studio_compositor.build_studio_layers_16x9(
+            tmp / "studio_bg_16x9.png",
+            tmp / "studio_fg_16x9.png",
+            headline=headline,
+            category_label=category,
+            source_name=source,
+            illustrative=stock,
+            is_breaking=bool(article.get("is_breaking")),
+            anchor_path=env("ANCHOR_ASSET_PATH") or None,
+        )
     gc.collect()
 
 
@@ -994,12 +1072,37 @@ def assemble_pass1_16x9(tmp, scenes, total, cut_times, is_breaking=False):
     next_v = inputs.count("-i")
     k = W / 1920
     video_fc = "[0:v]ass=cap_16x9.ass,format=yuv420p[vout]"
-    if (tmp / "base.png").exists():
+    use_hq = is_hq_studio() and (tmp / "studio_bg_16x9.png").exists() and (tmp / "studio_fg_16x9.png").exists()
+    if use_hq:
+        mx, my, mw, mh = studio_compositor.MON_16X9
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-i", "studio_bg_16x9.png",
+                   "-i", "studio_fg_16x9.png", "-i", "ticker.png", "-i", "label.png"]
+        chain = [
+            f"[{next_v}:v]scale={W}:{H}:flags=lanczos[sbg]",
+            f"[0:v]scale={mw}:{mh}:force_original_aspect_ratio=increase:flags=lanczos,crop={mw}:{mh}[broll]",
+            f"[sbg][broll]overlay={mx}:{my}:shortest=1[stage]",
+            f"[{next_v + 1}:v]scale={W}:{H}:flags=lanczos[sfg]",
+            "[stage][sfg]overlay=0:0[comp]",
+            f"[{next_v + 2}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g1]",
+            f"[{next_v + 3}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g2]",
+            f"[comp][g1]overlay=x='main_w-mod(t*{165 * k:.1f},main_w+overlay_w)':y={int(994 * k)}[v2]",
+            f"[v2][g2]overlay=0:{int(994 * k)}[v3]",
+        ]
+        last = "[v3]"
+        if is_breaking and (tmp / "breaking.png").exists():
+            brk_idx = next_v + 4
+            inputs += ["-i", "breaking.png"]
+            chain.append(f"[{brk_idx}:v]scale=iw*{k:.4f}:-1:flags=lanczos[brk]")
+            chain.append(f"{last}[brk]overlay={int(mx + mw - 286)}:{int(my + 16)}:enable='lt(mod(t,1.2),0.9)'[v4]")
+            last = "[v4]"
+        chain.append(f"{last}ass=cap_16x9.ass,format=yuv420p[vout]")
+        video_fc = ";".join(chain)
+    elif (tmp / "base.png").exists():
         inputs += ["-i", "base.png", "-i", "ticker.png", "-i", "label.png"]
         chain = [
-            f"[{next_v}:v]scale={W}:{H}[g0]",
-            f"[{next_v + 1}:v]scale=iw*{k:.4f}:-1[g1]",
-            f"[{next_v + 2}:v]scale=iw*{k:.4f}:-1[g2]",
+            f"[{next_v}:v]scale={W}:{H}:flags=lanczos[g0]",
+            f"[{next_v + 1}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g1]",
+            f"[{next_v + 2}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g2]",
             "[0:v][g0]overlay=0:0[v1]",
             f"[v1][g1]overlay=x='main_w-mod(t*{165 * k:.1f},main_w+overlay_w)':y={int(994 * k)}[v2]",
             f"[v2][g2]overlay=0:{int(994 * k)}[v3]",
@@ -1008,20 +1111,22 @@ def assemble_pass1_16x9(tmp, scenes, total, cut_times, is_breaking=False):
         if is_breaking and (tmp / "breaking.png").exists():
             brk_idx = next_v + 3
             inputs += ["-i", "breaking.png"]
-            chain.append(f"[{brk_idx}:v]scale=iw*{k:.4f}:-1[brk]")
+            chain.append(f"[{brk_idx}:v]scale=iw*{k:.4f}:-1:flags=lanczos[brk]")
             # Animated pulsing BREAKING badge (visible on/off beat during first 15s hook + every cycle)
             chain.append(f"{last}[brk]overlay={int(60 * k)}:{int(108 * k)}:enable='lt(mod(t,1.2),0.9)'[v4]")
             last = "[v4]"
         chain.append(f"{last}ass=cap_16x9.ass,format=yuv420p[vout]")
         video_fc = ";".join(chain)
 
+    rate_flags = ["-maxrate", "8M", "-bufsize", "16M"] if is_hq_studio() else ["-maxrate", "3M", "-bufsize", "2M"]
+    thread_flags = [] if is_hq_studio() else ["-filter_threads", "1", "-filter_complex_threads", "1"]
     try:
         run(
             [
-                "ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-filter_complex_threads", "1",
+                "ffmpeg", "-y", "-v", "error", *thread_flags,
                 *inputs, "-filter_complex", f"{video_fc};{audio_fc}", "-map", "[vout]", "-map", "[a]",
-                *x264_flags(), "-maxrate", "3M", "-bufsize", "2M",
-                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                *x264_flags(), *rate_flags,
+                "-c:a", "aac", "-b:a", audio_bitrate(), "-ar", "48000", "-ac", "2",
                 "-t", f"{total:.3f}", "-movflags", "+faststart", "body_16x9.mp4",
             ],
             cwd=tmp,
@@ -1029,7 +1134,8 @@ def assemble_pass1_16x9(tmp, scenes, total, cut_times, is_breaking=False):
     finally:
         for n in scenes:
             (tmp / n).unlink(missing_ok=True)
-        for extra in ("list.txt", "base.png", "ticker.png", "label.png", "breaking.png", "cap_16x9.ass"):
+        for extra in ("list.txt", "base.png", "ticker.png", "label.png", "breaking.png",
+                      "studio_bg_16x9.png", "studio_fg_16x9.png", "cap_16x9.ass"):
             (tmp / extra).unlink(missing_ok=True)
         gc.collect()
 
@@ -1057,7 +1163,7 @@ def append_outro(tmp, body_name, out_name, voice, vertical=False):
                 "ffmpeg", "-y", "-v", "error", "-threads", "1", "-filter_threads", "1",
                 "-loop", "1", "-framerate", str(FPS), "-i", outro_png, "-i", str(d / "voice.mp3"),
                 "-vf", f"scale={tw}:{th},format=yuv420p", "-af", "apad", "-t", f"{secs:.3f}",
-                *x264_flags(), "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", outro_mp4,
+                *x264_flags(), "-c:a", "aac", "-b:a", audio_bitrate(), "-ar", "48000", "-ac", "2", outro_mp4,
             ],
             cwd=tmp,
         )
@@ -1075,38 +1181,78 @@ def append_outro(tmp, body_name, out_name, voice, vertical=False):
 
 
 def build_pass2_9x16(tmp, article, total, stock, voice):
-    """Pass 2: Blurred-canvas 1080x1920 vertical video for Facebook Reels & Telegram.
-    Centered uncropped 16:9 frame over boxblur=20:5 background + top headline card + bottom Bengali captions."""
-    overlay_path = tmp / "overlay_9x16.png"
+    """Pass 2: 1080x1920 vertical video for Facebook Reels, YouTube Shorts & Telegram.
+    In hq_studio mode: full virtual studio with LED monitor, anchor behind desk & lower third."""
     cat_bn = CATEGORY_BN.get((article.get("category_key") or "").lower(), "সর্বশেষ")
-    brand.vertical_overlay(
-        overlay_path,
-        fix_names(plain(article["title_bn"])),
-        category_label=cat_bn,
-        source_name=plain(article.get("source_name") or ""),
-        illustrative=stock,
-        is_breaking=bool(article.get("is_breaking")),
-    )
+    headline_bn = fix_names(plain(article["title_bn"]))
+    source_bn = plain(article.get("source_name") or "")
+    overlay_path = tmp / "overlay_9x16.png"
     write_vertical_ass(tmp, total)
+    rate_flags = ["-maxrate", "8M", "-bufsize", "16M"] if is_hq_studio() else ["-maxrate", "3M", "-bufsize", "2M"]
+    thread_flags = [] if is_hq_studio() else ["-filter_threads", "1", "-filter_complex_threads", "1", "-threads", "1"]
     try:
-        fc = (
-            "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920,eq=brightness=-0.16[bg];"
-            "[0:v]scale=1080:608:force_original_aspect_ratio=decrease[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2[comp];"
-            "[comp][1:v]overlay=0:0,ass=cap_9x16.ass,format=yuv420p[vout]"
-        )
-        run(
-            [
-                "ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-filter_complex_threads", "1",
-                "-threads", "1", "-i", "clean.mp4", "-i", "overlay_9x16.png", "-i", "body_16x9.mp4",
-                "-filter_complex", fc, "-map", "[vout]", "-map", "2:a",
-                *x264_flags(), "-maxrate", "3M", "-bufsize", "2M",
-                "-c:a", "copy", "-t", f"{total:.3f}", "-movflags", "+faststart", "body_9x16.mp4",
-            ],
-            cwd=tmp,
-        )
+        if is_hq_studio():
+            bg_p = tmp / "studio_bg_9x16.png"
+            fg_p = tmp / "studio_fg_9x16.png"
+            studio_compositor.build_studio_layers_9x16(
+                bg_p, fg_p,
+                headline=headline_bn,
+                category_label=cat_bn,
+                source_name=source_bn,
+                illustrative=stock,
+                is_breaking=bool(article.get("is_breaking")),
+                anchor_path=env("ANCHOR_ASSET_PATH") or None,
+            )
+            mx, my, mw, mh = studio_compositor.MON_9X16
+            fc = (
+                f"[1:v]scale=1080:1920:flags=lanczos[sbg];"
+                f"[0:v]scale={mw}:{mh}:force_original_aspect_ratio=increase:flags=lanczos,crop={mw}:{mh}[broll];"
+                f"[sbg][broll]overlay={mx}:{my}:shortest=1[stage];"
+                f"[2:v]scale=1080:1920:flags=lanczos[sfg];"
+                f"[stage][sfg]overlay=0:0,ass=cap_9x16.ass,format=yuv420p[vout]"
+            )
+            run(
+                [
+                    "ffmpeg", "-y", "-v", "error", *thread_flags,
+                    "-i", "clean.mp4",
+                    "-loop", "1", "-framerate", str(FPS), "-i", bg_p.name,
+                    "-i", fg_p.name,
+                    "-i", "body_16x9.mp4",
+                    "-filter_complex", fc, "-map", "[vout]", "-map", "3:a",
+                    *x264_flags(), *rate_flags,
+                    "-c:a", "copy", "-t", f"{total:.3f}", "-movflags", "+faststart", "body_9x16.mp4",
+                ],
+                cwd=tmp,
+            )
+        else:
+            brand.vertical_overlay(
+                overlay_path,
+                headline_bn,
+                category_label=cat_bn,
+                source_name=source_bn,
+                illustrative=stock,
+                is_breaking=bool(article.get("is_breaking")),
+            )
+            fc = (
+                "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920,eq=brightness=-0.16[bg];"
+                "[0:v]scale=1080:608:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+                "[bg][fg]overlay=(W-w)/2:(H-h)/2[comp];"
+                "[comp][1:v]overlay=0:0,ass=cap_9x16.ass,format=yuv420p[vout]"
+            )
+            run(
+                [
+                    "ffmpeg", "-y", "-v", "error", *thread_flags,
+                    "-i", "clean.mp4", "-i", "overlay_9x16.png", "-i", "body_16x9.mp4",
+                    "-filter_complex", fc, "-map", "[vout]", "-map", "2:a",
+                    *x264_flags(), *rate_flags,
+                    "-c:a", "copy", "-t", f"{total:.3f}", "-movflags", "+faststart", "body_9x16.mp4",
+                ],
+                cwd=tmp,
+            )
     finally:
         overlay_path.unlink(missing_ok=True)
+        (tmp / "studio_bg_9x16.png").unlink(missing_ok=True)
+        (tmp / "studio_fg_9x16.png").unlink(missing_ok=True)
         (tmp / "cap_9x16.ass").unlink(missing_ok=True)
         gc.collect()
 
@@ -1525,9 +1671,12 @@ def render_one():
                     "script": script, "keywords": keywords,
                     "used_media_keys": used_imgs, "used_pexels_ids": used_clips,
                     "formats": ["1920x1080", "1080x1920"], "duration_sec": round(total_16x9, 1),
-                    "owner": owner,
+                    "owner": owner, "render_profile": render_profile(), "fps": FPS,
                 },
             )
+            # Post-render ffprobe verification gate before publishing Pass 1
+            probe_16x9 = verify_rendered_mp4(tmp / "out_16x9.mp4", W, H)
+            log("ffprobe 16:9 verified:", probe_16x9)
             # Pass 1 publish: YouTube 16:9 + banglarvoice24news.com
             title, desc = youtube_meta(article, script, credits)
             yt = youtube_upload(tmp / "out_16x9.mp4", title, desc)
@@ -1558,6 +1707,8 @@ def render_one():
             if env("YOUTUBE_PRIVACY", "public") == "public":
                 try:
                     total_9x16 = build_pass2_9x16(tmp, article, body_dur, has_real_media, voice)
+                    probe_9x16 = verify_rendered_mp4(tmp / "out_9x16.mp4", 1080, 1920)
+                    log("ffprobe 9:16 verified:", probe_9x16)
                     log("rendered 9:16 vertical", f"{total_9x16:.1f}s 1080x1920")
                     (tmp / "body_16x9.mp4").unlink(missing_ok=True)
                     gc.collect()
@@ -1658,7 +1809,7 @@ class Handler(BaseHTTPRequestHandler):
 def run_once():
     if env("FORCE") != "true":
         now = dt.datetime.now(BDT)
-        due = [t for t in (dt.datetime.combine(now.date(), dt.time.fromisoformat(s), BDT) for s in SLOTS) if t <= now]
+        due = [t for t in (dt.datetime.combine(now.date(), dt.time.fromisoformat(s), BDT) for s in active_slots()) if t <= now]
         if not due:
             log("no slot due")
             return 0

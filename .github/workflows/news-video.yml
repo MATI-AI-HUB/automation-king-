@@ -1,9 +1,11 @@
-name: News video (10 per day, Dual-Format 16:9 + 9:16)
+name: News video (LEGACY manual-only — replaced by bv-hq-studio-video.yml)
 
 on:
-  schedule:
-    - cron: '2 2,4,6,8,10,12 * * *'   # 08:02 ... 18:02 Dhaka (6 daytime slots)
-    - cron: '32 13,14,15,16 * * *'    # 19:32 ... 22:32 Dhaka (4 prime-time slots)
+  # Schedule DISABLED to prevent duplicate uploads and 23505 slot conflicts.
+  # Active 5 peak-hour daily BDT broadcasts run in .github/workflows/bv-hq-studio-video.yml.
+  # schedule:
+  #   - cron: '2 2,4,6,8,10,12 * * *'
+  #   - cron: '32 13,14,15,16 * * *'
   workflow_dispatch:
     inputs:
       privacy:
