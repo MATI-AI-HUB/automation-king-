@@ -528,7 +528,7 @@ def voice_to_length(script, voice, tmp):
 
 # ---------- Step 4: 6-8 unique topic-matched B-roll shots, linear crop motion (NO zoompan!) ----------
 FREE = re.compile(r"^(cc0|public domain|pd\b|cc[ -]by[ -]?\d)", re.I)
-BAD_STOCK_WORDS = re.compile(r"\b(kingfisher|bird|sunset|sunrise|flower|butterfly|puppy|kitten|wallpaper|clipart|flag of bahrain)\b", re.I)
+BAD_STOCK_WORDS = re.compile(r"\b(kingfisher|bird|sunset|sunrise|flower|butterfly|puppy|kitten|wallpaper|clipart|flag of bahrain|usa|american|vote|voting|ballot|protest|placard)\b", re.I)
 CATEGORY_BN = {
     "national": "জাতীয়",
     "bangladesh": "বাংলাদেশ",
@@ -753,6 +753,7 @@ def build_scenes_sequentially(article, keywords, total, tmp):
     is_breaking = bool(article.get("is_breaking"))
     scenes, credits, used_new_imgs, used_new_clips = [], [], [], []
     tried = 0
+    good = []
 
     while len(scenes) < target_shots and tried < len(plan):
         cand = plan[tried]
@@ -762,6 +763,7 @@ def build_scenes_sequentially(article, keywords, total, tmp):
         try:
             scene_file = render_single_scene(tmp, cand, idx, dur, is_breaking=is_breaking)
             scenes.append(scene_file)
+            good.append(cand)
             if cand.get("credit") and cand["credit"] not in credits:
                 credits.append(cand["credit"])
             if cand["kind"] == "clip":
@@ -774,7 +776,12 @@ def build_scenes_sequentially(article, keywords, total, tmp):
     while len(scenes) < target_shots:
         idx = len(scenes)
         dur = shot_len + (0.25 if idx == target_shots - 1 else 0)
-        scenes.append(render_single_scene(tmp, {"kind": "card"}, idx, dur, is_breaking=is_breaking))
+        try:
+            again = good[idx % len(good)] if good else {"kind": "card"}
+            scenes.append(render_single_scene(tmp, again, idx, dur, is_breaking=is_breaking))
+        except Exception as e:
+            log("reused asset failed:", str(e)[:160])
+            scenes.append(render_single_scene(tmp, {"kind": "card"}, idx, dur, is_breaking=is_breaking))
 
     cut_times = [round(i * shot_len, 2) for i in range(1, target_shots)]
     return scenes, credits, used_new_imgs, used_new_clips, bool(credits), cut_times
@@ -800,8 +807,8 @@ def graphics_text(article):
     ticker = headline
     for sentence in body[:2]:
         if sentence and len(ticker) + len(sentence) <= 220:
-            ticker += "   •   " + sentence
-    ticker += "   •   " + brand.TICKER
+            ticker += "   |   " + sentence
+    ticker += "   |   " + brand.TICKER
     return headline, category, source, ticker
 
 
@@ -1082,7 +1089,7 @@ def build_pass2_9x16(tmp, article, total, stock, voice):
     write_vertical_ass(tmp, total)
     try:
         fc = (
-            "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5,eq=brightness=-0.16[bg];"
+            "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920,eq=brightness=-0.16[bg];"
             "[0:v]scale=1080:608:force_original_aspect_ratio=decrease[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[comp];"
             "[comp][1:v]overlay=0:0,ass=cap_9x16.ass,format=yuv420p[vout]"
@@ -1477,7 +1484,7 @@ def render_and_card():
 
 
 def render_one():
-    set_size(env("VIDEO_SIZE", "1080"))
+    set_size("720" if env("RENDER") else env("VIDEO_SIZE", "1080"))
     owner = render_owner()
     now = dt.datetime.now(BDT)
     today = now.date().isoformat()
@@ -1525,6 +1532,25 @@ def render_one():
             yt = youtube_upload(tmp / "out_16x9.mp4", title, desc)
             log("uploaded 16:9 youtube", yt, f"{total_16x9:.1f}s {W}x{H}")
             set_job(job, render_path=f"youtube:{yt}")
+            # record immediately: the vertical pass below is memory heavy and may be killed
+            video = db(
+                "videos?on_conflict=youtube_id", "POST",
+                {
+                    "title_bn": article["title_bn"], "title_en": article.get("title_en"),
+                    "description_bn": script, "category_key": article.get("category_key"),
+                    "youtube_id": yt, "youtube_video_id": yt,
+                    "video_url": f"https://www.youtube.com/watch?v={yt}",
+                    "embed_url": f"https://www.youtube.com/embed/{yt}",
+                    "thumbnail_url": f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg",
+                    "duration_sec": round(total_16x9), "status": "published",
+                    "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "slot_date_bdt": today, "slot_index": slot,
+                },
+                prefer="resolution=merge-duplicates,return=representation",
+            )[0]["id"]
+            set_job(job, status="publishing", video_id=video)
+            set_job(job, status="published")
+            update_slot_lock(today, slot, "published", article["id"])
             (tmp / "out_16x9.mp4").unlink(missing_ok=True)
             gc.collect()
 
@@ -1546,24 +1572,6 @@ def render_one():
             else:
                 (tmp / "body_16x9.mp4").unlink(missing_ok=True)
 
-        video = db(
-            "videos?on_conflict=youtube_id", "POST",
-            {
-                "title_bn": article["title_bn"], "title_en": article.get("title_en"),
-                "description_bn": script, "category_key": article.get("category_key"),
-                "youtube_id": yt, "youtube_video_id": yt,
-                "video_url": f"https://www.youtube.com/watch?v={yt}",
-                "embed_url": f"https://www.youtube.com/embed/{yt}",
-                "thumbnail_url": f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg",
-                "duration_sec": round(total_16x9), "status": "published",
-                "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                "slot_date_bdt": today, "slot_index": slot,
-            },
-            prefer="resolution=merge-duplicates,return=representation",
-        )[0]["id"]
-        set_job(job, status="publishing", video_id=video)
-        set_job(job, status="published")
-        update_slot_lock(today, slot, "published", article["id"])
         gc.collect()
         log("done: slot", slot, owner, article["id"])
     except Exception as e:
