@@ -1,7 +1,9 @@
 import type { WorkerConfig } from "../config.js";
 import type { DraftArticle } from "../agents/types.js";
-import { contentHash, supabaseAdmin } from "./pipeline.js";
+import { contentHash, imageAlreadyUsed, supabaseAdmin } from "./pipeline.js";
 import { computeRiskLevel } from "./publish-gate.js";
+
+const BRAND_FALLBACK_URL = "https://banglar-voice-studio.vercel.app/brand-fallback.svg";
 
 export interface PublishResult {
   ok: boolean;
@@ -101,10 +103,16 @@ export async function publishViaSupabase(cfg: WorkerConfig, draft: DraftArticle)
     draft.imageSource === "brand" ||
     Boolean((draft as { imageRepresentational?: boolean }).imageRepresentational);
   const now = new Date().toISOString();
-  const imageUrl =
-    (draft.imageUrl || "").trim() ||
-    "http://localhost:10000/banglar-voice-logo.png";
+  const rawImg = (draft.imageUrl || "").trim();
+  const isLocalhostImg = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?/i.test(rawImg);
+  let imageUrl = !rawImg || isLocalhostImg ? BRAND_FALLBACK_URL : rawImg;
   const imageCredit = (draft.imageAlt || "").trim() || "বাংলার ভয়েস";
+  if (mapped.status === "published" && imageUrl !== BRAND_FALLBACK_URL) {
+    const dupImg = await imageAlreadyUsed(cfg, imageUrl, 7);
+    if (dupImg) {
+      return { ok: false, error: "duplicate_image_blocked" };
+    }
+  }
 
   if (sourceUrl) {
     const { data: existing } = await client
@@ -241,9 +249,12 @@ export async function publishViaHttp(cfg: WorkerConfig, draft: DraftArticle): Pr
       content: draft.contentBn,
       excerpt: draft.excerptBn,
       tags: draft.tags,
-      imageUrl:
-        (draft.imageUrl || "").trim() ||
-        "http://localhost:10000/banglar-voice-logo.png",
+      imageUrl: (() => {
+        const raw = (draft.imageUrl || "").trim();
+        return !raw || /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?/i.test(raw)
+          ? BRAND_FALLBACK_URL
+          : raw;
+      })(),
       imageAlt: draft.imageAlt,
       imageCredit: (draft.imageAlt || "").trim() || "বাংলার ভয়েস",
       imageLicense: draft.imageLicense,

@@ -120,6 +120,53 @@ export async function sourceAlreadyPublished(
   return false;
 }
 
+export function normalizeImageKey(rawUrl: string | undefined): string {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    return `${parsed.hostname.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return trimmed.toLowerCase().split("?")[0];
+  }
+}
+
+export async function recentUsedImageKeys(
+  cfg: WorkerConfig,
+  days = 7,
+): Promise<Set<string>> {
+  const keys = new Set<string>();
+  const client = supabaseAdmin(cfg);
+  if (!client) return keys;
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await client
+    .from("articles")
+    .select("featured_image, thumbnail_url")
+    .eq("status", "published")
+    .gte("published_at", since)
+    .order("published_at", { ascending: false })
+    .limit(400);
+  for (const row of data ?? []) {
+    const fKey = normalizeImageKey(row.featured_image as string | undefined);
+    const tKey = normalizeImageKey(row.thumbnail_url as string | undefined);
+    if (fKey) keys.add(fKey);
+    if (tKey) keys.add(tKey);
+  }
+  return keys;
+}
+
+export async function imageAlreadyUsed(
+  cfg: WorkerConfig,
+  imageUrl: string,
+  days = 7,
+): Promise<boolean> {
+  const key = normalizeImageKey(imageUrl);
+  if (!key || key.includes("brand-fallback")) return false;
+  const used = await recentUsedImageKeys(cfg, days);
+  return used.has(key);
+}
+
 export async function acquirePipelineLock(
   cfg: WorkerConfig,
   lockedBy: string,

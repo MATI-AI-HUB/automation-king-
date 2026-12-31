@@ -1,9 +1,9 @@
-name: News video (10 per day, 1080p)
+name: News video (10 per day, Dual-Format 16:9 + 9:16)
 
 on:
   schedule:
-    - cron: '2 2,4,6,8,10,12 * * *'   # 08:02 ... 18:02 Dhaka
-    - cron: '32 13,14,15,16 * * *'    # 19:32 ... 22:32 Dhaka
+    - cron: '2 2,4,6,8,10,12 * * *'   # 08:02 ... 18:02 Dhaka (6 daytime slots)
+    - cron: '32 13,14,15,16 * * *'    # 19:32 ... 22:32 Dhaka (4 prime-time slots)
   workflow_dispatch:
     inputs:
       privacy:
@@ -28,25 +28,55 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Tools and Bangla fonts
+      - name: Install FFmpeg, Bengali/Latin fonts, and shaping libs
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fontconfig libfribidi0
-          pip install edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
-      - name: Render and publish
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg fonts-noto-core fonts-dejavu-core fontconfig libharfbuzz0b libraqm0 libfribidi0
+          sudo fc-cache -fv
+          pip install --no-cache-dir edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
+      - name: Verify Bengali conjuncts, Latin glyphs, and renderer syntax
+        run: |
+          python -m py_compile video-render/app.py video-render/brand.py
+          python -c "import os, subprocess; from PIL import ImageFont, features; \
+          assert features.check('raqm'), 'Pillow lacks libraqm'; \
+          bn = '/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf'; \
+          lt = '/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf'; \
+          lt = lt if os.path.isfile(lt) else subprocess.check_output(['fc-match', '-f', '%{file}', 'Noto Sans:bold'], text=True).strip(); \
+          fbn = ImageFont.truetype(bn, 40, layout_engine=ImageFont.Layout.RAQM); \
+          flt = ImageFont.truetype(lt, 40, layout_engine=ImageFont.Layout.RAQM); \
+          tb = fbn.getmask('\U0010FFFD'); tl = flt.getmask('\U0010FFFD'); \
+          assert all((fbn.getmask(c).size, bytes(fbn.getmask(c))) != (tb.size, bytes(tb)) for c in ('\u0995', '\u09ac', 'যুক্তবর্ণ')); \
+          assert all((flt.getmask(c).size, bytes(flt.getmask(c))) != (tl.size, bytes(tl)) for c in ('B', 'a', '@', ':', '/', '.')); \
+          print('CI_FONT_CHECK_OK', bn, lt)"
+      - name: Render and publish dual-format broadcast video (16:9 + 9:16)
         working-directory: video-render
         run: python -u app.py --once
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          RENDER_OWNER: 'github-actions'
           VIDEO_SIZE: '1080'
-          X264_PRESET: veryfast
+          X264_PRESET: 'veryfast'
+          X264_CRF: '24'
+          TTS_ORDER: 'gemini,edge,azure'
+          GEMINI_MODEL: 'gemini-2.5-flash'
+          GEMINI_TTS_MODEL: 'gemini-2.5-flash-preview-tts'
+          GROQ_MODEL: 'llama-3.3-70b-versatile'
+          FB_GRAPH_VERSION: 'v21.0'
           BV_FONT: /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf
+          BV_LATIN_FONT: /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf
           YOUTUBE_PRIVACY: ${{ inputs.privacy || 'public' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
+          FACEBOOK_PAGE_TOKEN: ${{ secrets.FACEBOOK_PAGE_TOKEN }}

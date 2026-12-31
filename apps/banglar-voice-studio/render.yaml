@@ -20,7 +20,7 @@ services:
       - key: ALLOWED_ORIGINS
         sync: false
       - key: AUTOPILOT_AUTO_START
-        value: "true"
+        value: "false"
       - key: DEFAULT_TENANT_ID
         value: banglarvoice-main
       - key: SAAS_MULTITENANT_ENABLED

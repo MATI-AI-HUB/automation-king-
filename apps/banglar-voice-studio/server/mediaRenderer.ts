@@ -353,6 +353,10 @@ export async function renderBroadcastMp4(params: {
   }
 
   args.push(
+    '-filter_threads',
+    '1',
+    '-filter_complex_threads',
+    '1',
     '-filter_complex',
     filterComplex,
     '-map',
@@ -364,11 +368,13 @@ export async function renderBroadcastMp4(params: {
     '-c:v',
     'libx264',
     '-threads',
-    '2',
+    '1',
     '-preset',
     'ultrafast',
+    '-x264-params',
+    'rc-lookahead=10:ref=1:threads=1:sync-lookahead=0',
     '-crf',
-    '25',
+    '24',
     '-pix_fmt',
     'yuv420p',
     '-c:a',

@@ -309,6 +309,10 @@ async function main() {
       ffmpegArgs.push('-f', 'lavfi', '-t', String(durationSec), '-i', 'anullsrc=r=24000:cl=mono');
     }
     ffmpegArgs.push(
+      '-filter_threads',
+      '1',
+      '-filter_complex_threads',
+      '1',
       '-filter_complex',
       filterComplex,
       '-map',
@@ -318,7 +322,11 @@ async function main() {
       '-c:v',
       'libx264',
       '-preset',
-      'veryfast',
+      'ultrafast',
+      '-x264-params',
+      'rc-lookahead=10:ref=1:threads=1:sync-lookahead=0',
+      '-threads',
+      '1',
       '-pix_fmt',
       'yuv420p',
       '-c:a',

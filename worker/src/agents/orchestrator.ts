@@ -16,7 +16,9 @@ import {
   logPipelineRun,
   MAX_PROCESS_PER_CYCLE,
   MAX_PUBLISH_PER_CYCLE,
+  normalizeImageKey,
   rateLimitOk,
+  recentUsedImageKeys,
   sourceAlreadyPublished,
 } from "../lib/pipeline.js";
 import { publishViaHttp, publishViaSupabase, type PublishResult } from "../lib/ingest.js";
@@ -76,6 +78,8 @@ export async function runPipeline(cfg: WorkerConfig): Promise<{
       details: { sources: sourceOutcomes, disabled: disabledSources },
     });
 
+    const usedImageKeys = await recentUsedImageKeys(cfg, 7);
+
     for (const raw of rawItems) {
       if (published >= MAX_PUBLISH_PER_CYCLE) break;
       if (processed >= MAX_PROCESS_PER_CYCLE) break;
@@ -132,7 +136,10 @@ export async function runPipeline(cfg: WorkerConfig): Promise<{
         errorTypes.add(rewritten.reason ?? "ai_rewrite");
         const media = await resolvePipelineMedia(cfg, raw.title, raw.imageUrl, {
           licenceAllowsReuse: licenceOk,
+          usedImageKeys,
         });
+        const heldKey = normalizeImageKey(media.url);
+        if (heldKey && !heldKey.includes("brand-fallback")) usedImageKeys.add(heldKey);
         const held: DraftArticle = {
           raw,
           titleBn: rewritten.titleBn,
@@ -173,8 +180,11 @@ export async function runPipeline(cfg: WorkerConfig): Promise<{
       const chosen = await resolvePipelineMedia(cfg, rewritten.titleBn, raw.imageUrl, {
         licenceAllowsReuse: licenceOk,
         keywords: rewritten.imageKeywords,
+        usedImageKeys,
       });
       const imageUrl = chosen.url;
+      const chosenKey = normalizeImageKey(imageUrl);
+      if (chosenKey && !chosenKey.includes("brand-fallback")) usedImageKeys.add(chosenKey);
 
       const draft: DraftArticle = {
         raw: { ...raw, sourceText: rewritten.sourceText },

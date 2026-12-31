@@ -8,6 +8,13 @@ export interface SocialDispatchDeps {
   vaultReader?: (keyId: string) => string | null;
 }
 
+const MANDATORY_CREDIT_BN =
+  'বাংলার ভয়েস প্রোডাকশন হাউস থেকে পরিচালিত জিয়া আর্টিফিশিয়াল ইন্টেলিজেন্স রিসার্চ সেন্টার কর্তৃক প্রকাশিত';
+
+function stripExternalUrls(text: string): string {
+  return (text || '').replace(/(https?:\/\/|www\.)\S+/gi, '').trim();
+}
+
 function readSecret(
   envKeys: string[],
   vaultKey: string,
@@ -84,10 +91,12 @@ export async function dispatchVerifiedPackageToSocial(
       form.append('source', new Blob([imgBytes], { type: 'image/png' }), `${params.packageId}.png`);
       form.append(
         'caption',
-        `${params.isBreaking ? '🔴 ব্রেকিং | ' : ''}${params.headlineBn}\n\n${params.summaryBn.slice(
+        `${params.isBreaking ? '🔴 ব্রেকিং | ' : ''}${stripExternalUrls(params.headlineBn)}\n\n${stripExternalUrls(
+          params.summaryBn,
+        ).slice(
           0,
           240,
-        )}\n\nবিস্তারিত: ${params.articleUrl}\n(${params.categoryBn} · বাংলার ভয়েস)\nতথ্য ও চিত্র: ${params.taslCredit}`,
+        )}\n\n(${params.categoryBn} · বাংলার ভয়েস)\nতথ্য ও চিত্র: ${stripExternalUrls(params.taslCredit)}\n${MANDATORY_CREDIT_BN}\n\nবিস্তারিত সংবাদ পড়তে প্রথম কমেন্টে দেওয়া লিংকে ক্লিক করুন।\n#BanglarVoice #বাংলারভয়েস #BangladeshNews`,
       );
       form.append('access_token', fbToken);
 
@@ -108,6 +117,21 @@ export async function dispatchVerifiedPackageToSocial(
         throw new Error(fbData.error?.message || `HTTP ${fbRes.status}`);
       }
       const postRef = fbData.post_id || fbData.id || fbPageId;
+      // Post external link in first comment rather than caption body to comply with reach/monetization best practices.
+      if (fbData.post_id || fbData.id) {
+        await fetchImpl(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(postRef)}/comments`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: `বিস্তারিত সংবাদ: ${params.articleUrl}`,
+              access_token: fbToken,
+            }),
+            signal: AbortSignal.timeout(12_000),
+          },
+        ).catch(() => null);
+      }
       logs.push(
         recordSocialPublishLog({
           id: `soc_fb_${params.packageId}`,
@@ -115,7 +139,7 @@ export async function dispatchVerifiedPackageToSocial(
           channel: 'facebook',
           status: 'published',
           externalRef: `https://www.facebook.com/${postRef}`,
-          detail: `Published Bengali photo card to Facebook Page (${postRef}).`,
+          detail: `Published Bengali photo card to Facebook Page (${postRef}) with article link in first comment.`,
         }, tenantId),
       );
     } catch (err) {
@@ -150,10 +174,13 @@ export async function dispatchVerifiedPackageToSocial(
       const vForm = new FormData();
       const vBytes = fs.readFileSync(params.videoPath);
       vForm.append('source', new Blob([vBytes], { type: 'video/mp4' }), `${params.packageId}.mp4`);
-      vForm.append('title', `${params.isBreaking ? '🔴 ব্রেকিং | ' : ''}${params.headlineBn}`.slice(0, 200));
+      vForm.append(
+        'title',
+        `${params.isBreaking ? '🔴 ব্রেকিং | ' : ''}${stripExternalUrls(params.headlineBn)}`.slice(0, 200),
+      );
       vForm.append(
         'description',
-        `${params.summaryBn.slice(0, 320)}\n\nবিস্তারিত: ${params.articleUrl}${params.youtubeWatchUrl ? `\nYouTube: ${params.youtubeWatchUrl}` : ''}\n(${params.categoryBn} · বাংলার ভয়েস)\nতথ্য ও চিত্র: ${params.taslCredit}`,
+        `${stripExternalUrls(params.summaryBn).slice(0, 320)}\n\n(${params.categoryBn} · বাংলার ভয়েস)\nতথ্য ও চিত্র: ${stripExternalUrls(params.taslCredit)}\n${MANDATORY_CREDIT_BN}\n\nবিস্তারিত সংবাদ পড়তে প্রথম কমেন্টে দেওয়া লিংকে ক্লিক করুন।\n#BanglarVoice #বাংলারভয়েস #BangladeshNews`,
       );
       vForm.append('access_token', fbToken);
       const fvRes = await fetchImpl(
@@ -163,6 +190,21 @@ export async function dispatchVerifiedPackageToSocial(
       const fvData = (await fvRes.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
       if (!fvRes.ok) throw new Error(fvData.error?.message || `HTTP ${fvRes.status}`);
       const vidRef = fvData.id || fbPageId;
+      // Post external link strictly in first comment (never inside video description body).
+      if (fvData.id) {
+        await fetchImpl(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(vidRef)}/comments`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: `বিস্তারিত সংবাদ: ${params.articleUrl}${params.youtubeWatchUrl ? `\nHD ভিডিও: ${params.youtubeWatchUrl}` : ''}`,
+              access_token: fbToken,
+            }),
+            signal: AbortSignal.timeout(12_000),
+          },
+        ).catch(() => null);
+      }
       logs.push(
         recordSocialPublishLog({
           id: `soc_fb_vid_${params.packageId}`,
@@ -170,7 +212,7 @@ export async function dispatchVerifiedPackageToSocial(
           channel: 'facebook',
           status: 'published',
           externalRef: `https://www.facebook.com/${fbPageId}/videos/${vidRef}`,
-          detail: `Published broadcast MP4 video to Facebook Page (${vidRef}).`,
+          detail: `Published broadcast MP4 video to Facebook Page (${vidRef}) with article link in first comment.`,
         }, tenantId),
       );
     } catch (err) {
@@ -256,7 +298,7 @@ export async function dispatchVerifiedPackageToSocial(
       260,
     )}\n\nবিস্তারিত: ${params.articleUrl}${
       params.youtubeWatchUrl ? `\nভিডিও: ${params.youtubeWatchUrl}` : ''
-    }\n(${params.categoryBn} · বাংলার ভয়েস)`;
+    }\n(${params.categoryBn} · বাংলার ভয়েস)\n${MANDATORY_CREDIT_BN}`;
     try {
       let tgRes: Response;
       if (params.cardImagePath && fs.existsSync(params.cardImagePath)) {
