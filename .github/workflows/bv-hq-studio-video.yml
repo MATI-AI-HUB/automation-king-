@@ -57,7 +57,7 @@ jobs:
 
       - name: Pre-flight check (syntax, bundled Bengali/Latin fonts, zero-tofu & anchor asset)
         run: |
-          python -m py_compile video-render/app.py video-render/brand.py video-render/studio_compositor.py
+          python -m py_compile video-render/app.py video-render/brand.py video-render/studio_compositor.py video-render/two_act_engine.py
           python - << 'EOF'
           import os, subprocess
           from PIL import ImageFont, features
@@ -83,7 +83,7 @@ jobs:
           flt = ImageFont.truetype(lt, 40, layout_engine=ImageFont.Layout.RAQM)
           tofu_lt = flt.getmask("\U0010FFFD")
           tsig_lt = (tofu_lt.size, bytes(tofu_lt))
-          for ch in ("B", "a", "@", ":", "/", "."):
+          for ch in ("B", "a", "@", ":", "/", ".", "\u00b7"):
               g = flt.getmask(ch)
               assert (g.size, bytes(g)) != tsig_lt, f"Latin tofu detected in {lt} for {ch!r}"
 
@@ -105,6 +105,11 @@ jobs:
           AUDIO_BITRATE: '192k'
           FFMPEG_THREADS: '0'
           ANCHOR_ASSET_PATH: 'assets/banglarvoice_anchor_studio.png'
+          BROADCAST_FORMAT: 'two_act'
+          ANCHOR_VOICE: 'bn-BD-PradeepNeural'
+          ANCHOR_RATE: '0'
+          REPORTER_VOICE: 'bn-BD-NabanitaNeural'
+          REPORTER_RATE: '6'
           TTS_ORDER: 'gemini,edge,azure'
           GEMINI_MODEL: 'gemini-2.5-flash'
           GEMINI_TTS_MODEL: 'gemini-2.5-flash-preview-tts'

@@ -17,9 +17,15 @@ import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps, features
 
 log = logging.getLogger("brand")
-RED, NAVY, WHITE = (217, 33, 45), (12, 21, 48), (255, 255, 255)
-NAVY_DARK = (5, 10, 28)
-GOLD = (212, 175, 55)
+# Strict Broadcast Editorial Palette (NYT + Jamuna/Somoy TV)
+OBSIDIAN = (11, 15, 25)      # #0B0F19
+SLATE = (17, 24, 39)         # #111827
+CRISP_WHITE = (248, 250, 252) # #F8FAFC
+CRIMSON = (220, 38, 38)      # #DC2626
+GOLD = (212, 175, 55)        # subtle secondary hairline only
+RED, NAVY, WHITE = CRIMSON, OBSIDIAN, CRISP_WHITE
+NAVY_DARK = (7, 10, 18)
+DISCLOSURE_LINE = "সূত্র: বাংলার ভয়েস ডেস্ক · banglarvoice24news.com · AI কণ্ঠস্বর ও সম্পাদনা সহায়তা ব্যবহৃত" 
 UA = "Mozilla/5.0 (compatible; BanglarVoiceBot/1.0; +https://banglarvoice24news.com)"
 MAX_IMAGE_BYTES = 6 * 1024 * 1024  # 6 MB cap keeps peak RAM safe on 512 MB free tier
 
@@ -37,7 +43,7 @@ TICKER = (
 OUTRO_TTS = "বিস্তারিত জানতে ভিজিট করুন বাংলার ভয়েস ওয়েবসাইট।"
 
 # Noto Sans Bengali lacks Latin letters (A-Z, a-z, @, :, /, .): always shape Latin runs with a verified Latin bold font.
-LATIN = re.compile(r"([A-Za-z@][A-Za-z0-9@.:/_\-]*(?:[ \t]+[A-Za-z@][A-Za-z0-9@.:/_\-]*)*)")
+LATIN = re.compile(r"([A-Za-z0-9@\u00b7\u2022\u2014][A-Za-z0-9@.:/_\-\u00b7\u2022\u2014]*(?:[ \t]+[A-Za-z0-9@\u00b7\u2022\u2014][A-Za-z0-9@.:/_\-\u00b7\u2022\u2014]*)*)")
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _BUNDLED_FONTS_DIR = os.path.normpath(os.path.join(_HERE, "..", "scripts", "pipeline", "fonts"))
 _BUNDLED_BN_BOLD = os.path.join(_BUNDLED_FONTS_DIR, "NotoSansBengali-Bold.ttf")

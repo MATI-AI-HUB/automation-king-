@@ -41,6 +41,7 @@ from pathlib import Path
 
 import brand
 import studio_compositor
+import two_act_engine
 
 W, H, FPS = 1920, 1080, 24
 BDT = dt.timezone(dt.timedelta(hours=6))
@@ -1826,7 +1827,192 @@ def run_once():
     return 1 if result == "failed" else 0
 
 
+
+
+# ---------- Two-Act HQ Broadcast Helpers & Automated Quality Gate ----------
+def voice_for_role(voice_role="anchor"):
+    """Distinct broadcast voices: authoritative male anchor vs crisp female field reporter."""
+    if voice_role == "reporter":
+        return env("REPORTER_VOICE", "bn-BD-NabanitaNeural"), int(env("REPORTER_RATE", "6") or "6")
+    return env("ANCHOR_VOICE", "bn-BD-PradeepNeural"), int(env("ANCHOR_RATE", "0") or "0")
+
+
+def speak_role(script, tmp_dir, voice_role="anchor"):
+    voice, rate = voice_for_role(voice_role)
+    return speak(script, voice, Path(tmp_dir), rate=rate)
+
+
+def recent_media_asset_keys(limit=50):
+    """Query Supabase media_asset_registry for last 50 published videos (graceful fallback)."""
+    keys = set()
+    if not (env("SUPABASE_URL") and env("SUPABASE_SERVICE_ROLE_KEY")):
+        return keys
+    try:
+        rows = db(
+            f"media_asset_registry?select=asset_url,asset_sha256&order=created_at.desc&limit={int(limit)}"
+        ) or []
+        for r in rows:
+            for field in ("asset_url", "asset_sha256"):
+                val = r.get(field)
+                if isinstance(val, str) and val.strip():
+                    keys.add(normalize_media_key(val) if field == "asset_url" else val.strip())
+    except Exception as e:
+        log("media_asset_registry unavailable, falling back to video_generation_jobs:", str(e)[:120])
+        used_imgs, used_clips = recent_used_media(days=14)
+        keys.update(used_imgs)
+        keys.update(used_clips)
+    return keys
+
+
+def verify_broadcast_quality(mp4_path, expected_w, expected_h, **kwargs):
+    """Pre-publish automated freshness & visual/audio integrity quality gate."""
+    return two_act_engine.verify_broadcast_quality(
+        mp4_path, expected_w, expected_h, **kwargs
+    )
+
+
+def _generate_smoke_audio(out_wav, duration_sec, base_freq=220.0):
+    """Generate clean speech-band test audio normalized near -14 LUFS for offline smoke tests."""
+    run([
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "lavfi",
+        "-i", f"sine=frequency={base_freq}:sample_rate=48000",
+        "-af", f"tremolo=f=4.5:d=0.6,lowpass=f=2200,highpass=f=180,volume=0.35,loudnorm=I=-14:TP=-1.5:LRA=11",
+        "-t", f"{duration_sec:.3f}", "-ar", "48000", "-ac", "2", str(out_wav),
+    ])
+    return out_wav
+
+
+def _generate_smoke_photo(out_png, theme="city", size=(1920, 1080)):
+    """Create distinct photographic-style editorial visual scenes for offline --smoke-test."""
+    from PIL import Image, ImageDraw, ImageFilter
+    w, h = size
+    im = Image.new("RGB", (w, h), (16, 28, 48))
+    d = ImageDraw.Draw(im)
+    if theme == "metro":
+        # Cool dawn horizon + elevated metro viaduct silhouette
+        for y in range(h):
+            t = y / h
+            d.line([(0, y), (w, y)], fill=(int(18 + 38 * t), int(34 + 62 * t), int(64 + 88 * (1 - t))))
+        d.rectangle((0, int(h * 0.62), w, int(h * 0.68)), fill=(28, 38, 54))
+        for px in range(120, w, 260):
+            d.rectangle((px, int(h * 0.68), px + 44, h), fill=(20, 28, 42))
+        # Sleek train body
+        d.rounded_rectangle((int(w * 0.14), int(h * 0.50), int(w * 0.86), int(h * 0.62)), 18, fill=(225, 232, 240))
+        d.rectangle((int(w * 0.14), int(h * 0.58), int(w * 0.86), int(h * 0.60)), fill=(220, 38, 38))
+        for wx in range(int(w * 0.18), int(w * 0.82), 86):
+            d.rounded_rectangle((wx, int(h * 0.525), wx + 58, int(h * 0.568)), 6, fill=(17, 24, 39))
+    elif theme == "bridge":
+        # Golden-hour dusk sky + steel arch river bridge
+        for y in range(h):
+            t = y / h
+            d.line([(0, y), (w, y)], fill=(int(24 + 92 * (1 - t)), int(32 + 44 * (1 - t)), int(62 + 30 * t)))
+        d.rectangle((0, int(h * 0.72), w, h), fill=(11, 20, 36))
+        d.arc((int(w * 0.08), int(h * 0.36), int(w * 0.92), int(h * 1.12)), 180, 360, fill=(212, 175, 55), width=12)
+        d.line([(0, int(h * 0.70)), (w, int(h * 0.70))], fill=(248, 250, 252), width=8)
+        for sx in range(int(w * 0.18), int(w * 0.83), 72):
+            d.line([(sx, int(h * 0.50)), (sx, int(h * 0.70))], fill=(203, 213, 225), width=3)
+    else:
+        # Aerial Dhaka evening lights bokeh
+        for y in range(h):
+            t = y / h
+            d.line([(0, y), (w, y)], fill=(int(10 + 22 * t), int(16 + 32 * t), int(34 + 44 * t)))
+        for idx in range(0, w, 110):
+            bh = 190 + ((idx * 53) % 360)
+            d.rectangle((idx, h - bh, idx + 82, h), fill=(18, 26, 44))
+            for wy in range(h - bh + 26, h - 20, 34):
+                for wx in range(idx + 14, idx + 68, 24):
+                    if (wx + wy) % 3 != 0:
+                        d.rectangle((wx, wy, wx + 10, wy + 16), fill=(245, 208, 112))
+    im = im.filter(ImageFilter.GaussianBlur(radius=0.8))
+    im.save(out_png)
+    im.close()
+    return out_png
+
+
+def run_smoke_test(out_dir=None):
+    """Render a 15-second Two-Act sample (5s anchor intro + 0.35s wipe + 10s full-screen B-roll
+    with second voice & synced Bengali NYT captions) and print verify_broadcast_quality() JSON."""
+    os.environ["RENDER_PROFILE"] = "hq_studio"
+    set_size("1080")
+    out_root = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="bv_smoke_"))
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    headline = "ঢাকায় মেট্রোরেল ও নতুন সড়ক সংযোগ প্রকল্পে বড় ঘোষণা"
+    act1_dur = 5.35  # 5.00s visible before 0.35s smoothleft xfade wipe
+    act2_dur = 10.00
+    location = "ঢাকা | বাংলার ভয়েস"
+
+    # Build 3 distinct visual scenes (Act 1 monitor + 2 full-screen Act 2 cuts)
+    lead_img = _generate_smoke_photo(out_root / "scene_lead_metro.png", theme="metro")
+    broll1_img = _generate_smoke_photo(out_root / "scene_broll_bridge.png", theme="bridge")
+    broll2_img = _generate_smoke_photo(out_root / "scene_broll_city.png", theme="city")
+
+    # Distinct voices (anchor vs reporter) normalized to -14 LUFS
+    act1_wav = _generate_smoke_audio(out_root / "act1_anchor.wav", act1_dur, base_freq=185.0)
+    act2_wav = _generate_smoke_audio(out_root / "act2_reporter.wav", act2_dur, base_freq=275.0)
+
+    # Synced Bengali NYT editorial captions for Act 2 reporter narration
+    caption_segments = [
+        (0.0, 3.3, "নতুন এই সংযোগ প্রকল্পের মাধ্যমে\\Nযাতায়াত সময় অর্ধেকে নেমে আসবে"),
+        (3.3, 6.6, "রাজধানীসহ আশপাশের এলাকায়\\Nযুক্ত হবে আধুনিক পরিবহন সেবা"),
+        (6.6, 10.0, "প্রাথমিক ধাপে চলতি বছরেই\\Nকাজ শুরুর ঘোষণা দিয়েছে কর্তৃপক্ষ"),
+    ]
+
+    reports = {}
+    for fmt_name, w, h, vertical in (("16x9", 1920, 1080, False), ("9x16", 1080, 1920, True)):
+        studio_png = out_root / f"act1_studio_{fmt_name}.png"
+        studio_compositor.build_act1_studio_composite(
+            studio_png,
+            headline=headline,
+            category_label="জাতীয়",
+            source_name="বাংলার ভয়েস ডেস্ক",
+            lead_photo_path=str(lead_img),
+            illustrative=True,
+            is_breaking=True,
+            anchor_path=env("ANCHOR_ASSET_PATH") or None,
+            vertical=vertical,
+        )
+        act1_mp4 = out_root / f"act1_{fmt_name}.mp4"
+        two_act_engine.render_act1_video(studio_png, act1_mp4, act1_dur, w, h, fps=30, preset="medium", crf="18")
+
+        s1_mp4 = out_root / f"act2_s1_{fmt_name}.mp4"
+        s2_mp4 = out_root / f"act2_s2_{fmt_name}.mp4"
+        two_act_engine.render_act2_scene(broll1_img, s1_mp4, 5.0, w, h, scene_idx=0, fps=30, preset="medium", crf="18")
+        two_act_engine.render_act2_scene(broll2_img, s2_mp4, 5.0, w, h, scene_idx=1, fps=30, preset="medium", crf="18")
+
+        final_mp4 = out_root / f"smoke_two_act_{fmt_name}.mp4"
+        two_act_engine.assemble_two_act_video(
+            out_root, act1_mp4, act1_wav, act1_dur,
+            [s1_mp4, s2_mp4], act2_wav, act2_dur,
+            caption_segments, final_mp4, w, h,
+            location_label=location, illustrative=True, vertical=vertical,
+            fps=30, preset="medium", crf="18", audio_bitrate="192k",
+        )
+        asset_keys = [
+            two_act_engine.sha256_file(lead_img),
+            two_act_engine.sha256_file(broll1_img),
+            two_act_engine.sha256_file(broll2_img),
+        ]
+        rep = verify_broadcast_quality(
+            final_mp4, w, h, expected_fps=30,
+            min_dur=13.0, max_dur=18.0,
+            act2_scene_count=2,
+            asset_keys=asset_keys,
+            recent_asset_keys=frozenset(),
+            sample_times=(2.5, 8.0, 12.5),
+            strict=True,
+        )
+        reports[fmt_name] = rep
+
+    print(json.dumps({"output_dir": str(out_root), "reports": reports}, indent=2, ensure_ascii=False))
+    return 0
+
+
 if __name__ == "__main__":
+    if "--smoke-test" in sys.argv:
+        out_arg = env("SMOKE_OUT_DIR") or None
+        sys.exit(run_smoke_test(out_arg))
     if "--once" in sys.argv:
         sys.exit(run_once())
     ThreadingHTTPServer(("0.0.0.0", int(env("PORT", "10000"))), Handler).serve_forever()
