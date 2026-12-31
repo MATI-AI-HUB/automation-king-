@@ -2009,6 +2009,105 @@ def run_smoke_test(out_dir=None):
     return 0
 
 
+
+
+# ---------- Layer 1 & 2: Atomic Broadcast Locks, Freshness RPC & Telegram Approval ----------
+def claim_broadcast_job_atomic(slot_key, worker_id=None):
+    """Call Postgres RPC claim_broadcast_slot (INSERT ... ON CONFLICT + FOR UPDATE SKIP LOCKED)."""
+    wid = worker_id or render_owner()
+    try:
+        rows = db("rpc/claim_broadcast_slot", "POST", {"p_slot_key": str(slot_key), "p_worker_id": str(wid)})
+        return rows[0] if isinstance(rows, list) and rows else None
+    except Exception as e:
+        log("claim_broadcast_slot RPC unavailable:", str(e)[:160])
+        return None
+
+
+def filter_fresh_hashes(hashes, lookback_days=14):
+    """Filter candidate SHA-256 media hashes against Supabase media_asset_registry."""
+    clean = [str(h).strip() for h in (hashes or []) if str(h).strip()]
+    if not clean or not (env("SUPABASE_URL") and env("SUPABASE_SERVICE_ROLE_KEY")):
+        return clean
+    try:
+        res = db(
+            "rpc/filter_fresh_media_assets",
+            "POST",
+            {"p_hashes": clean, "p_lookback_days": int(lookback_days)},
+        )
+        return list(res) if isinstance(res, list) else clean
+    except Exception as e:
+        log("filter_fresh_media_assets RPC unavailable:", str(e)[:140])
+        return clean
+
+
+def register_used_media(asset_entries, article_id=None, slot_key=None):
+    """Persist used asset hashes into media_asset_registry (ON CONFLICT ignore)."""
+    if not asset_entries or not (env("SUPABASE_URL") and env("SUPABASE_SERVICE_ROLE_KEY")):
+        return
+    rows = []
+    for entry in asset_entries:
+        if isinstance(entry, str):
+            h, u = entry, ""
+        else:
+            h, u = entry.get("hash", ""), entry.get("url", "")
+        if h:
+            rows.append({
+                "asset_hash": str(h),
+                "source_url": str(u or ""),
+                "article_id": str(article_id) if article_id else None,
+                "used_in_video_slot": str(slot_key or ""),
+            })
+    if not rows:
+        return
+    try:
+        db("media_asset_registry", "POST", rows, prefer="resolution=ignore-duplicates,return=minimal")
+    except Exception as e:
+        log("media_asset_registry insert warning:", str(e)[:140])
+
+
+def send_telegram_approval_card(slot_key, title_bn, yt_16x9_id, yt_9x16_id="", qa_report=None):
+    """Send Telegram newsroom preview card with inline Approve/Reject buttons."""
+    token = env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN")
+    chat_id = env("TELEGRAM_ADMIN_CHAT_ID") or env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID")
+    if not token or not chat_id:
+        log("telegram approval card skipped: missing credentials")
+        return None
+    qa = qa_report or {}
+    lines = [
+        f"🎬 Broadcast QA Passed: {slot_key}",
+        fix_names(plain(title_bn))[:160],
+        f"16:9 YouTube: https://youtu.be/{yt_16x9_id}" if yt_16x9_id else "16:9 YouTube: pending",
+    ]
+    if yt_9x16_id:
+        lines.append(f"9:16 Shorts: https://youtube.com/shorts/{yt_9x16_id}")
+    if qa:
+        lines.append(
+            f"QA: {qa.get('width')}x{qa.get('height')} @ {qa.get('fps')} | "
+            f"{qa.get('duration_sec')}s | audio {qa.get('audio_mean_db')} dB | "
+            f"scenes={qa.get('act2_scene_count')}"
+        )
+    payload = {
+        "chat_id": str(chat_id).strip(),
+        "text": "\n".join(lines)[:4000],
+        "disable_web_page_preview": False,
+        "reply_markup": {
+            "inline_keyboard": [[
+                {"text": "✅ Publish Public", "callback_data": f"approve:{slot_key}"},
+                {"text": "❌ Reject & Re-render", "callback_data": f"reject:{slot_key}"},
+            ]]
+        },
+    }
+    try:
+        res = http(
+            f"https://api.telegram.org/bot{str(token).strip()}/sendMessage",
+            "POST", payload, timeout=30,
+        )
+        return str(((res or {}).get("result") or {}).get("message_id") or "")
+    except Exception as e:
+        log("telegram approval card failed:", str(e)[:180])
+        return None
+
+
 if __name__ == "__main__":
     if "--smoke-test" in sys.argv:
         out_arg = env("SMOKE_OUT_DIR") or None
