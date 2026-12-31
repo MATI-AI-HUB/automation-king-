@@ -34,3 +34,4 @@ public/assets/aistudio/
 *Screenshot*.png
 .env
 .env.local
+__pycache__/
