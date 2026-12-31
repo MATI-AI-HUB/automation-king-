@@ -931,7 +931,7 @@ def write_vertical_ass(tmp, total):
         "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
         "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,"
         "MarginR,MarginV,Encoding",
-        "Style: Cap,Noto Sans Bengali,54,&H00FFFFFF,&H00FFFFFF,&H38000000,&H38000000,-1,0,0,0,100,100,0,0,3,14,0,2,72,72,330,1", "",
+        "Style: Cap,Noto Sans Bengali,54,&H00FFFFFF,&H00FFFFFF,&H38000000,&H38000000,-1,0,0,0,100,100,0,0,3,14,0,2,72,72,500,1", "",
         "[Events]",
         "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
         progress_bar_event(total, 1080, 1266, 4),
@@ -978,6 +978,7 @@ def build_audio_filter(total, has_music, has_whoosh, reveal_at=3.5, cut_times=()
 def assemble_pass1_16x9(tmp, scenes, total, cut_times, is_breaking=False):
     """Pass 1: Master 1920x1080 widescreen broadcast video (body only saved cleanly before outro concat)."""
     (tmp / "list.txt").write_text("".join(f"file '{n}'\n" for n in scenes))
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "clean.mp4"], cwd=tmp)
     music = Path(__file__).with_name("music.mp3")
     has_music = music.exists()
     has_whoosh = bool(cut_times)
@@ -1097,8 +1098,8 @@ def build_pass2_9x16(tmp, article, total, stock, voice):
         run(
             [
                 "ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-filter_complex_threads", "1",
-                "-threads", "1", "-i", "body_16x9.mp4", "-i", "overlay_9x16.png",
-                "-filter_complex", fc, "-map", "[vout]", "-map", "0:a",
+                "-threads", "1", "-i", "clean.mp4", "-i", "overlay_9x16.png", "-i", "body_16x9.mp4",
+                "-filter_complex", fc, "-map", "[vout]", "-map", "2:a",
                 *x264_flags(), "-maxrate", "3M", "-bufsize", "2M",
                 "-c:a", "copy", "-t", f"{total:.3f}", "-movflags", "+faststart", "body_9x16.mp4",
             ],
