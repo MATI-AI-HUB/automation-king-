@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,7 +52,7 @@ LOCK = threading.Lock()  # 512 MB fallback instance must never run two encodes c
 SITE = "https://www.banglarvoice24news.com"
 FB_DAILY_CARD_LIMIT = 12
 FB_MIN_SPACING_MINUTES = 45
-MAX_CLIP_BYTES = 24_000_000
+MAX_CLIP_BYTES = int(os.environ.get("MAX_CLIP_BYTES", "48000000")) if os.environ.get("RENDER_PROFILE") == "hq_studio" else 24_000_000
 MAX_IMG_BYTES = 6_000_000
 SLOTS = ("08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "19:30", "20:30", "21:30", "22:30")
 HQ_SLOTS = ("08:00", "12:00", "16:00", "19:30", "21:30")  # 5 peak-hour daily BDT broadcasts (GitHub Actions only)
@@ -150,14 +151,22 @@ def http(url, method="GET", data=None, headers=None, timeout=60, raw=False, max_
         data = json.dumps(data).encode()
         h.setdefault("Content-Type", "application/json")
     req = urllib.request.Request(url, data=data, headers=h, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        if raw:
-            blob = r.read(max_bytes + 1)
-            if len(blob) > max_bytes:
-                raise RuntimeError(f"download exceeded {max_bytes} byte cap")
-            return r.headers, blob
-        body = r.read()
-        return json.loads(body) if body else None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if raw:
+                blob = r.read(max_bytes + 1)
+                if len(blob) > max_bytes:
+                    raise RuntimeError(f"download exceeded {max_bytes} byte cap")
+                return r.headers, blob
+            body = r.read()
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", errors="ignore")[:500]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {e.code} {e.reason} on {url[:90]}: {detail}") from e
 
 
 def db(path, method="GET", data=None, prefer="return=representation"):
@@ -318,40 +327,49 @@ def extractive(article, max_words=72):
 
 
 def llm(prompt):
-    """Primary: gemini-2.5-flash -> Failover: Groq llama-3.3-70b-versatile."""
+    """Multi-model failover: Gemini (configured -> 2.5-flash -> 2.0-flash -> 1.5-flash) -> Groq."""
     if env("GEMINI_API_KEY"):
-        try:
-            model = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
-            r = http(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                "POST",
-                {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
-                },
-                {"x-goog-api-key": env("GEMINI_API_KEY")},
-                timeout=45,
-            )
-            return r["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception as e:
-            log("gemini script failed, failing over to groq:", str(e)[:180])
+        gemini_models = []
+        for m in (env("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
+            if m and m not in gemini_models:
+                gemini_models.append(m)
+        for model in gemini_models:
+            try:
+                r = http(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    "POST",
+                    {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
+                    },
+                    {"x-goog-api-key": env("GEMINI_API_KEY")},
+                    timeout=45,
+                )
+                return r["candidates"][0]["content"]["parts"][0]["text"]
+            except Exception as e:
+                log(f"gemini script ({model}) failed:", str(e)[:200])
     if env("GROQ_API_KEY"):
-        try:
-            r = http(
-                "https://api.groq.com/openai/v1/chat/completions",
-                "POST",
-                {
-                    "model": env("GROQ_MODEL", "openai/gpt-oss-120b"),
-                    "temperature": 0.25,
-                    "response_format": {"type": "json_object"},
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-                {"Authorization": f"Bearer {env('GROQ_API_KEY')}"},
-                timeout=45,
-            )
-            return r["choices"][0]["message"]["content"]
-        except Exception as e:
-            log("groq script failed:", str(e)[:180])
+        groq_models = []
+        for m in (env("GROQ_MODEL", "llama-3.3-70b-versatile"), "llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+            if m and m not in groq_models:
+                groq_models.append(m)
+        for model in groq_models:
+            try:
+                r = http(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    "POST",
+                    {
+                        "model": model,
+                        "temperature": 0.25,
+                        "response_format": {"type": "json_object"},
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                    {"Authorization": f"Bearer {env('GROQ_API_KEY')}"},
+                    timeout=45,
+                )
+                return r["choices"][0]["message"]["content"]
+            except Exception as e:
+                log(f"groq script ({model}) failed:", str(e)[:200])
     return ""
 
 
@@ -1305,7 +1323,7 @@ def youtube_upload(path, title, description):
     )["access_token"]
     meta = {
         "snippet": {
-            "title": title.replace("<", "").replace(">", "")[:100],
+            "title": re.sub(r"[\x00-\x1f<>]", " ", title).strip()[:98] or "Banglar Voice News",
             "description": description.replace("<", "").replace(">", "")[:4500],
             "categoryId": "25",
             "defaultLanguage": "bn",
@@ -1327,8 +1345,16 @@ def youtube_upload(path, title, description):
             "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(size),
         },
     )
-    with urllib.request.urlopen(req, timeout=60) as r:
-        session = r.headers["Location"]
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            session = r.headers["Location"]
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", errors="ignore")[:500]
+        except Exception:
+            pass
+        raise RuntimeError(f"YouTube upload init failed HTTP {e.code}: {detail}") from e
     with path.open("rb") as f:
         return http(session, "PUT", f, {"Content-Type": "video/mp4", "Content-Length": str(size)}, timeout=600)["id"]
 
