@@ -330,7 +330,7 @@ def llm(prompt):
     """Multi-model failover: Gemini (configured -> 2.5-flash -> 2.0-flash -> 1.5-flash) -> Groq."""
     if env("GEMINI_API_KEY"):
         gemini_models = []
-        for m in (env("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
+        for m in ("gemini-3.5-flash-lite", env("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-2.5-flash", "gemini-2.0-flash"):
             if m and m not in gemini_models:
                 gemini_models.append(m)
         for model in gemini_models:
@@ -350,7 +350,7 @@ def llm(prompt):
                 log(f"gemini script ({model}) failed:", str(e)[:200])
     if env("GROQ_API_KEY"):
         groq_models = []
-        for m in (env("GROQ_MODEL", "llama-3.3-70b-versatile"), "llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+        for m in ("openai/gpt-oss-120b", env("GROQ_MODEL", "llama-3.3-70b-versatile"), "llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
             if m and m not in groq_models:
                 groq_models.append(m)
         for model in groq_models:
@@ -1704,29 +1704,37 @@ def render_one():
             # Post-render ffprobe verification gate before publishing Pass 1
             probe_16x9 = verify_rendered_mp4(tmp / "out_16x9.mp4", W, H)
             log("ffprobe 16:9 verified:", probe_16x9)
-            # Pass 1 publish: YouTube 16:9 + banglarvoice24news.com
+            # Pass 1 publish: YouTube 16:9 + banglarvoice24news.com (graceful fallback on daily YouTube upload cap)
             title, desc = youtube_meta(article, script, credits)
-            yt = youtube_upload(tmp / "out_16x9.mp4", title, desc)
-            log("uploaded 16:9 youtube", yt, f"{total_16x9:.1f}s {W}x{H}")
-            set_job(job, render_path=f"youtube:{yt}")
-            # record immediately: the vertical pass below is memory heavy and may be killed
-            video = db(
-                "videos", "POST",
-                {
-                    "title_bn": article["title_bn"], "title_en": article.get("title_en") or "",
-                    "description_bn": script, "category_key": article.get("category_key") or "national",
-                    "youtube_id": yt, "youtube_video_id": yt,
-                    "video_url": f"https://www.youtube.com/watch?v={yt}",
-                    "embed_url": f"https://www.youtube.com/embed/{yt}",
-                    "thumbnail_url": f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg",
-                    "duration_sec": round(total_16x9), "status": "published",
-                    "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                    "slot_date_bdt": today, "slot_index": slot,
-                },
-            )[0]["id"]
-            set_job(job, status="publishing", video_id=video)
-            set_job(job, status="published")
-            update_slot_lock(today, slot, "published", article["id"])
+            yt = None
+            try:
+                yt = youtube_upload(tmp / "out_16x9.mp4", title, desc)
+                log("uploaded 16:9 youtube", yt, f"{total_16x9:.1f}s {W}x{H}")
+                set_job(job, render_path=f"youtube:{yt}")
+                video = db(
+                    "videos", "POST",
+                    {
+                        "title_bn": article["title_bn"], "title_en": article.get("title_en") or "",
+                        "description_bn": script, "category_key": article.get("category_key") or "national",
+                        "youtube_id": yt, "youtube_video_id": yt,
+                        "video_url": f"https://www.youtube.com/watch?v={yt}",
+                        "embed_url": f"https://www.youtube.com/embed/{yt}",
+                        "thumbnail_url": f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg",
+                        "duration_sec": round(total_16x9), "status": "published",
+                        "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                        "slot_date_bdt": today, "slot_index": slot,
+                    },
+                )[0]["id"]
+                set_job(job, status="publishing", video_id=video)
+                set_job(job, status="published")
+                update_slot_lock(today, slot, "published", article["id"])
+            except Exception as yt_err:
+                err_txt = str(yt_err)
+                if "exceeded the number of videos" in err_txt.lower() or "uploadlimitexceeded" in err_txt.lower():
+                    log("youtube daily upload limit reached; continuing Pass 2 (FB Reels + Telegram):", err_txt[:220])
+                    set_job(job, render_path="youtube:rate_limited", error_log=err_txt[:500])
+                else:
+                    raise
             (tmp / "out_16x9.mp4").unlink(missing_ok=True)
             gc.collect()
 
