@@ -284,7 +284,7 @@ def llm(prompt):
     """Primary: gemini-2.5-flash -> Failover: Groq llama-3.3-70b-versatile."""
     if env("GEMINI_API_KEY"):
         try:
-            model = env("GEMINI_MODEL", "gemini-2.5-flash")
+            model = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
             r = http(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 "POST",
@@ -304,7 +304,7 @@ def llm(prompt):
                 "https://api.groq.com/openai/v1/chat/completions",
                 "POST",
                 {
-                    "model": env("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                    "model": env("GROQ_MODEL", "openai/gpt-oss-120b"),
                     "temperature": 0.25,
                     "response_format": {"type": "json_object"},
                     "messages": [{"role": "user", "content": prompt}],
@@ -483,7 +483,7 @@ def edge_speak(script, voice, tmp, rate):
 
 
 def speak(script, voice, tmp, rate=0):
-    gemini_tts_model = env("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts")
+    gemini_tts_model = env("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
     services = {
         "gemini": ("GEMINI_API_KEY", lambda: gemini_speak(gemini_tts_model, script, voice, tmp, rate)),
         "edge": (None, lambda: edge_speak(script, voice, tmp, rate)),
@@ -1534,10 +1534,10 @@ def render_one():
             set_job(job, render_path=f"youtube:{yt}")
             # record immediately: the vertical pass below is memory heavy and may be killed
             video = db(
-                "videos?on_conflict=youtube_id", "POST",
+                "videos", "POST",
                 {
-                    "title_bn": article["title_bn"], "title_en": article.get("title_en"),
-                    "description_bn": script, "category_key": article.get("category_key"),
+                    "title_bn": article["title_bn"], "title_en": article.get("title_en") or "",
+                    "description_bn": script, "category_key": article.get("category_key") or "national",
                     "youtube_id": yt, "youtube_video_id": yt,
                     "video_url": f"https://www.youtube.com/watch?v={yt}",
                     "embed_url": f"https://www.youtube.com/embed/{yt}",
@@ -1546,7 +1546,6 @@ def render_one():
                     "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                     "slot_date_bdt": today, "slot_index": slot,
                 },
-                prefer="resolution=merge-duplicates,return=representation",
             )[0]["id"]
             set_job(job, status="publishing", video_id=video)
             set_job(job, status="published")
@@ -1578,7 +1577,11 @@ def render_one():
         log("job failed:", str(e)[:300])
         update_slot_lock(today, slot, "failed", article["id"])
         try:
-            set_job(job, status="failed", error_log=str(e)[:900])
+            try:
+                set_job(job, status="failed", error_log=str(e)[:900])
+            except Exception:  # from needs_review the guard only allows going back to rendering first
+                set_job(job, status="rendering")
+                set_job(job, status="failed", error_log=str(e)[:900])
         except Exception as e2:
             log("could not record failure:", str(e2)[:160])
         return "failed"
