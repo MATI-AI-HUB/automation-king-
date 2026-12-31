@@ -358,7 +358,7 @@ export async function mirrorUpsertToCloud(
     });
     const placeholders = columns.map((_, idx) => `$${idx + 1}`).join(', ');
     const updates = columns
-      .filter((c) => !conflictSet.has(c))
+      .filter((c) => !conflictSet.has(c) && !(table === 'videos' && conflictSet.has('youtube_id') && c === 'id'))
       .map((c) => `${c} = EXCLUDED.${c}`)
       .join(', ');
 
@@ -398,6 +398,34 @@ export async function mirrorUpsertToCloud(
       );
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
+        // Cross-worker video insert already owns a different UUID for this youtube_id: update in place without overwriting id.
+        if (
+          table === 'videos' &&
+          (res.status === 409 || errBody.includes('23505') || errBody.includes('23503')) &&
+          typeof scopedRow.youtube_id === 'string' &&
+          scopedRow.youtube_id.trim()
+        ) {
+          const { id: _ignoreId, ...patchBody } = scopedRow;
+          const patchRes = await fetch(
+            `${baseUrl}/rest/v1/${table}?youtube_id=eq.${encodeURIComponent(scopedRow.youtube_id)}`,
+            {
+              method: 'PATCH',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: serviceKey,
+                Authorization: `Bearer ${serviceKey}`,
+                'Content-Profile': pgSchema(),
+                Prefer: 'return=minimal',
+              },
+              body: JSON.stringify(patchBody),
+              signal: AbortSignal.timeout(6000),
+            },
+          );
+          if (patchRes.ok) {
+            markCloudWriteSuccess();
+            return;
+          }
+        }
         const hint = errBody.includes('PGRST204')
           ? ' [Run migration 20261225000001_sync_videos_schema_cache.sql + NOTIFY pgrst, reload schema]'
           : '';

@@ -40,36 +40,8 @@ AS $$
   END;
 $$;
 
--- 3. Check whether a photo was already attached to a published article in the last N days
-CREATE OR REPLACE FUNCTION public.is_image_recently_used(raw_url text, lookback_days integer DEFAULT 7)
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.articles a
-    WHERE a.status = 'published'
-      AND a.published_at >= now() - make_interval(days => GREATEST(1, lookback_days))
-      AND public.normalize_media_url(a.featured_image) <> ''
-      AND public.normalize_media_url(a.featured_image) NOT LIKE '%brand-fallback%'
-      AND public.normalize_media_url(a.featured_image) = public.normalize_media_url(raw_url)
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.media_asset_registry m
-    WHERE m.normalized_url = public.normalize_media_url(raw_url)
-      AND m.normalized_url <> ''
-      AND m.normalized_url NOT LIKE '%brand-fallback%'
-      AND m.created_at >= now() - make_interval(days => GREATEST(1, lookback_days))
-  );
-$$;
-
-REVOKE ALL ON FUNCTION public.is_image_recently_used(text, integer) FROM public, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.is_image_recently_used(text, integer) TO service_role;
-
--- 4. Media asset registry: DB-level UNIQUE enforcement on normalized URLs and optional SHA-256 content hashes
+-- 3. Media asset registry: DB-level UNIQUE enforcement on normalized URLs and optional SHA-256 content hashes
+-- (Must be created BEFORE is_image_recently_used() so SQL-language validation succeeds on fresh databases.)
 CREATE TABLE IF NOT EXISTS public.media_asset_registry (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   normalized_url text NOT NULL UNIQUE,
@@ -115,6 +87,35 @@ $$;
 
 REVOKE ALL ON FUNCTION public.register_media_asset(text, text, uuid, text, boolean) FROM public, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.register_media_asset(text, text, uuid, text, boolean) TO service_role;
+
+-- 4. Check whether a photo was already attached to a published article or media registry in the last N days
+CREATE OR REPLACE FUNCTION public.is_image_recently_used(raw_url text, lookback_days integer DEFAULT 7)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.articles a
+    WHERE a.status = 'published'
+      AND a.published_at >= now() - make_interval(days => GREATEST(1, lookback_days))
+      AND public.normalize_media_url(a.featured_image) <> ''
+      AND public.normalize_media_url(a.featured_image) NOT LIKE '%brand-fallback%'
+      AND public.normalize_media_url(a.featured_image) = public.normalize_media_url(raw_url)
+  ) OR EXISTS (
+    SELECT 1
+    FROM public.media_asset_registry m
+    WHERE m.normalized_url = public.normalize_media_url(raw_url)
+      AND m.normalized_url <> ''
+      AND m.normalized_url NOT LIKE '%brand-fallback%'
+      AND m.created_at >= now() - make_interval(days => GREATEST(1, lookback_days))
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_image_recently_used(text, integer) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.is_image_recently_used(text, integer) TO service_role;
 
 -- 5. Conflict-free 14-minute article publish slot locking (advisory lock + ON CONFLICT DO NOTHING)
 CREATE TABLE IF NOT EXISTS public.article_publish_slots (

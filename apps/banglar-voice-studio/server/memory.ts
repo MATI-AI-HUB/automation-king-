@@ -2366,7 +2366,7 @@ export function upsertYouTubeVideo(
 
   void mirrorUpsertToCloud(
     'videos',
-    'id',
+    'youtube_id',
     {
       id: cloudVideoId,
       tenant_id: safeTenantId,

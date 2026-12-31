@@ -123,13 +123,13 @@ def http(url, method="GET", data=None, headers=None, timeout=60, raw=False, max_
         return json.loads(body) if body else None
 
 
-def db(path, method="GET", data=None):
+def db(path, method="GET", data=None, prefer="return=representation"):
     key = env("SUPABASE_SERVICE_ROLE_KEY")
     return http(
         f"{env('SUPABASE_URL').rstrip('/')}/rest/v1/{path}",
         method,
         data,
-        {"apikey": key, "Authorization": f"Bearer {key}", "Prefer": "return=representation"},
+        {"apikey": key, "Authorization": f"Bearer {key}", "Prefer": prefer},
     )
 
 
@@ -1547,7 +1547,7 @@ def render_one():
                 (tmp / "body_16x9.mp4").unlink(missing_ok=True)
 
         video = db(
-            "videos", "POST",
+            "videos?on_conflict=youtube_id", "POST",
             {
                 "title_bn": article["title_bn"], "title_en": article.get("title_en"),
                 "description_bn": script, "category_key": article.get("category_key"),
@@ -1559,6 +1559,7 @@ def render_one():
                 "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                 "slot_date_bdt": today, "slot_index": slot,
             },
+            prefer="resolution=merge-duplicates,return=representation",
         )[0]["id"]
         set_job(job, status="publishing", video_id=video)
         set_job(job, status="published")
