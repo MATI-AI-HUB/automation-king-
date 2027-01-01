@@ -34,12 +34,15 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import brand
+import studio_compositor
+import two_act_engine
 
 W, H, FPS = 1920, 1080, 24
 BDT = dt.timezone(dt.timedelta(hours=6))
@@ -49,13 +52,31 @@ LOCK = threading.Lock()  # 512 MB fallback instance must never run two encodes c
 SITE = "https://www.banglarvoice24news.com"
 FB_DAILY_CARD_LIMIT = 12
 FB_MIN_SPACING_MINUTES = 45
-MAX_CLIP_BYTES = 24_000_000
+MAX_CLIP_BYTES = int(os.environ.get("MAX_CLIP_BYTES", "48000000")) if os.environ.get("RENDER_PROFILE") == "hq_studio" else 24_000_000
 MAX_IMG_BYTES = 6_000_000
 SLOTS = ("08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "19:30", "20:30", "21:30", "22:30")
+HQ_SLOTS = ("08:00", "12:00", "16:00", "19:30", "21:30")  # 5 peak-hour daily BDT broadcasts (GitHub Actions only)
 
 
 def env(name, default=""):
     return os.environ.get(name, default).strip()
+
+
+def render_profile():
+    return (env("RENDER_PROFILE", "legacy_lowmem") or "legacy_lowmem").lower()
+
+
+def is_hq_studio():
+    return render_profile() == "hq_studio" and not env("RENDER")
+
+
+def active_slots():
+    return HQ_SLOTS if is_hq_studio() else SLOTS
+
+
+def audio_bitrate():
+    default_br = "192k" if is_hq_studio() else "128k"
+    return env("AUDIO_BITRATE", default_br) or default_br
 
 
 def fb_graph_base():
@@ -67,16 +88,33 @@ def render_owner():
 
 
 def set_size(size="1080"):
-    """Master Pass 1 widescreen size (1920x1080 default, optional 1280x720)."""
-    global W, H
-    if str(size) == "720":
+    """Master Pass 1 widescreen size & FPS (1920x1080@30fps for hq_studio)."""
+    global W, H, FPS
+    if str(size) == "720" and not is_hq_studio():
         W, H = 1280, 720
     else:
         W, H = 1920, 1080
+    default_fps = "30" if is_hq_studio() else "24"
+    try:
+        FPS = max(24, min(60, int(env("VIDEO_FPS", default_fps) or default_fps)))
+    except ValueError:
+        FPS = 30 if is_hq_studio() else 24
 
 
 def x264_flags():
-    """Strict low-RAM FFmpeg encoder flags: safe on 512 MB Render fallback, sharp at 1080p."""
+    """Broadcast H.264 flags: HQ multi-threaded CRF 18 on GitHub Actions, low-RAM on Render."""
+    if is_hq_studio():
+        preset = env("X264_PRESET", "medium") or "medium"
+        crf = env("X264_CRF", "18") or "18"
+        return [
+            "-c:v", "libx264",
+            "-preset", preset,
+            "-crf", crf,
+            "-profile:v", "high",
+            "-level", "4.1",
+            "-threads", env("FFMPEG_THREADS", "0") or "0",
+            "-pix_fmt", "yuv420p",
+        ]
     preset = env("X264_PRESET", "veryfast") or "veryfast"
     return [
         "-c:v", "libx264",
@@ -113,14 +151,22 @@ def http(url, method="GET", data=None, headers=None, timeout=60, raw=False, max_
         data = json.dumps(data).encode()
         h.setdefault("Content-Type", "application/json")
     req = urllib.request.Request(url, data=data, headers=h, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        if raw:
-            blob = r.read(max_bytes + 1)
-            if len(blob) > max_bytes:
-                raise RuntimeError(f"download exceeded {max_bytes} byte cap")
-            return r.headers, blob
-        body = r.read()
-        return json.loads(body) if body else None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if raw:
+                blob = r.read(max_bytes + 1)
+                if len(blob) > max_bytes:
+                    raise RuntimeError(f"download exceeded {max_bytes} byte cap")
+                return r.headers, blob
+            body = r.read()
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", errors="ignore")[:500]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {e.code} {e.reason} on {url[:90]}: {detail}") from e
 
 
 def db(path, method="GET", data=None, prefer="return=representation"):
@@ -281,40 +327,49 @@ def extractive(article, max_words=72):
 
 
 def llm(prompt):
-    """Primary: gemini-2.5-flash -> Failover: Groq llama-3.3-70b-versatile."""
+    """Multi-model failover: Gemini (configured -> 2.5-flash -> 2.0-flash -> 1.5-flash) -> Groq."""
     if env("GEMINI_API_KEY"):
-        try:
-            model = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
-            r = http(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                "POST",
-                {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
-                },
-                {"x-goog-api-key": env("GEMINI_API_KEY")},
-                timeout=45,
-            )
-            return r["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception as e:
-            log("gemini script failed, failing over to groq:", str(e)[:180])
+        gemini_models = []
+        for m in ("gemini-3.5-flash-lite", env("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-2.5-flash", "gemini-2.0-flash"):
+            if m and m not in gemini_models:
+                gemini_models.append(m)
+        for model in gemini_models:
+            try:
+                r = http(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    "POST",
+                    {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
+                    },
+                    {"x-goog-api-key": env("GEMINI_API_KEY")},
+                    timeout=45,
+                )
+                return r["candidates"][0]["content"]["parts"][0]["text"]
+            except Exception as e:
+                log(f"gemini script ({model}) failed:", str(e)[:200])
     if env("GROQ_API_KEY"):
-        try:
-            r = http(
-                "https://api.groq.com/openai/v1/chat/completions",
-                "POST",
-                {
-                    "model": env("GROQ_MODEL", "openai/gpt-oss-120b"),
-                    "temperature": 0.25,
-                    "response_format": {"type": "json_object"},
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-                {"Authorization": f"Bearer {env('GROQ_API_KEY')}"},
-                timeout=45,
-            )
-            return r["choices"][0]["message"]["content"]
-        except Exception as e:
-            log("groq script failed:", str(e)[:180])
+        groq_models = []
+        for m in ("openai/gpt-oss-120b", env("GROQ_MODEL", "llama-3.3-70b-versatile"), "llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+            if m and m not in groq_models:
+                groq_models.append(m)
+        for model in groq_models:
+            try:
+                r = http(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    "POST",
+                    {
+                        "model": model,
+                        "temperature": 0.25,
+                        "response_format": {"type": "json_object"},
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                    {"Authorization": f"Bearer {env('GROQ_API_KEY')}"},
+                    timeout=45,
+                )
+                return r["choices"][0]["message"]["content"]
+            except Exception as e:
+                log(f"groq script ({model}) failed:", str(e)[:200])
     return ""
 
 
@@ -358,6 +413,36 @@ def run(cmd, cwd=None, timeout=1800):
 
 def duration(path):
     return float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)]))
+
+
+def verify_rendered_mp4(path, expected_w, expected_h, min_dur=1.0):
+    """Post-render ffprobe gate: verify resolution, non-zero audio stream, and duration."""
+    out = run([
+        "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration,size",
+        "-of", "json", str(path),
+    ])
+    info = json.loads(out or "{}")
+    streams = info.get("streams") or []
+    vstreams = [s for s in streams if s.get("codec_type") == "video"]
+    astreams = [s for s in streams if s.get("codec_type") == "audio"]
+    fmt = info.get("format") or {}
+    dur = float(fmt.get("duration") or 0.0)
+    size_bytes = int(fmt.get("size") or 0)
+    if not vstreams:
+        raise RuntimeError(f"ffprobe gate failed: no video stream in {path}")
+    if not astreams:
+        raise RuntimeError(f"ffprobe gate failed: no audio stream in {path}")
+    vw, vh = int(vstreams[0].get("width") or 0), int(vstreams[0].get("height") or 0)
+    if (vw, vh) != (expected_w, expected_h):
+        raise RuntimeError(f"ffprobe gate failed: got {vw}x{vh}, expected {expected_w}x{expected_h}")
+    if dur < min_dur:
+        raise RuntimeError(f"ffprobe gate failed: duration {dur:.2f}s < {min_dur:.2f}s")
+    if size_bytes < 10_000:
+        raise RuntimeError(f"ffprobe gate failed: suspiciously small MP4 ({size_bytes} bytes)")
+    return {"width": vw, "height": vh, "duration_sec": round(dur, 2), "size_bytes": size_bytes,
+            "vcodec": vstreams[0].get("codec_name"), "acodec": astreams[0].get("codec_name"),
+            "fps": vstreams[0].get("r_frame_rate")}
 
 
 def write_pcm_or_wav(path, raw_bytes, mime_type=""):
@@ -674,7 +759,7 @@ def linear_motion_filter(index, length, is_breaking=False):
     if is_breaking and index == 0:
         bx = f"max(0,min({dx},{bx}+if(lt(t,0.2),14*sin(t*160),0)))"
         by = f"max(0,min({dy},{by}+if(lt(t,0.2),10*cos(t*180),0)))"
-    return f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase,crop={W}:{H}:x='{bx}':y='{by}'"
+    return f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H}:x='{bx}':y='{by}'"
 
 
 def render_single_scene(tmp, candidate, index, length, is_breaking=False):
@@ -860,6 +945,18 @@ def build_graphics(article, tmp, stock):
     ImageDraw.Draw(label).text((110, 33), "সর্বশেষ:", font=f(34), fill=WHITE, anchor="mm")
     label.save(tmp / "label.png")
     label.close()
+
+    if is_hq_studio():
+        studio_compositor.build_studio_layers_16x9(
+            tmp / "studio_bg_16x9.png",
+            tmp / "studio_fg_16x9.png",
+            headline=headline,
+            category_label=category,
+            source_name=source,
+            illustrative=stock,
+            is_breaking=bool(article.get("is_breaking")),
+            anchor_path=env("ANCHOR_ASSET_PATH") or None,
+        )
     gc.collect()
 
 
@@ -994,12 +1091,37 @@ def assemble_pass1_16x9(tmp, scenes, total, cut_times, is_breaking=False):
     next_v = inputs.count("-i")
     k = W / 1920
     video_fc = "[0:v]ass=cap_16x9.ass,format=yuv420p[vout]"
-    if (tmp / "base.png").exists():
+    use_hq = is_hq_studio() and (tmp / "studio_bg_16x9.png").exists() and (tmp / "studio_fg_16x9.png").exists()
+    if use_hq:
+        mx, my, mw, mh = studio_compositor.MON_16X9
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-i", "studio_bg_16x9.png",
+                   "-i", "studio_fg_16x9.png", "-i", "ticker.png", "-i", "label.png"]
+        chain = [
+            f"[{next_v}:v]scale={W}:{H}:flags=lanczos[sbg]",
+            f"[0:v]scale={mw}:{mh}:force_original_aspect_ratio=increase:flags=lanczos,crop={mw}:{mh}[broll]",
+            f"[sbg][broll]overlay={mx}:{my}:shortest=1[stage]",
+            f"[{next_v + 1}:v]scale={W}:{H}:flags=lanczos[sfg]",
+            "[stage][sfg]overlay=0:0[comp]",
+            f"[{next_v + 2}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g1]",
+            f"[{next_v + 3}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g2]",
+            f"[comp][g1]overlay=x='main_w-mod(t*{165 * k:.1f},main_w+overlay_w)':y={int(994 * k)}[v2]",
+            f"[v2][g2]overlay=0:{int(994 * k)}[v3]",
+        ]
+        last = "[v3]"
+        if is_breaking and (tmp / "breaking.png").exists():
+            brk_idx = next_v + 4
+            inputs += ["-i", "breaking.png"]
+            chain.append(f"[{brk_idx}:v]scale=iw*{k:.4f}:-1:flags=lanczos[brk]")
+            chain.append(f"{last}[brk]overlay={int(mx + mw - 286)}:{int(my + 16)}:enable='lt(mod(t,1.2),0.9)'[v4]")
+            last = "[v4]"
+        chain.append(f"{last}ass=cap_16x9.ass,format=yuv420p[vout]")
+        video_fc = ";".join(chain)
+    elif (tmp / "base.png").exists():
         inputs += ["-i", "base.png", "-i", "ticker.png", "-i", "label.png"]
         chain = [
-            f"[{next_v}:v]scale={W}:{H}[g0]",
-            f"[{next_v + 1}:v]scale=iw*{k:.4f}:-1[g1]",
-            f"[{next_v + 2}:v]scale=iw*{k:.4f}:-1[g2]",
+            f"[{next_v}:v]scale={W}:{H}:flags=lanczos[g0]",
+            f"[{next_v + 1}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g1]",
+            f"[{next_v + 2}:v]scale=iw*{k:.4f}:-1:flags=lanczos[g2]",
             "[0:v][g0]overlay=0:0[v1]",
             f"[v1][g1]overlay=x='main_w-mod(t*{165 * k:.1f},main_w+overlay_w)':y={int(994 * k)}[v2]",
             f"[v2][g2]overlay=0:{int(994 * k)}[v3]",
@@ -1008,20 +1130,22 @@ def assemble_pass1_16x9(tmp, scenes, total, cut_times, is_breaking=False):
         if is_breaking and (tmp / "breaking.png").exists():
             brk_idx = next_v + 3
             inputs += ["-i", "breaking.png"]
-            chain.append(f"[{brk_idx}:v]scale=iw*{k:.4f}:-1[brk]")
+            chain.append(f"[{brk_idx}:v]scale=iw*{k:.4f}:-1:flags=lanczos[brk]")
             # Animated pulsing BREAKING badge (visible on/off beat during first 15s hook + every cycle)
             chain.append(f"{last}[brk]overlay={int(60 * k)}:{int(108 * k)}:enable='lt(mod(t,1.2),0.9)'[v4]")
             last = "[v4]"
         chain.append(f"{last}ass=cap_16x9.ass,format=yuv420p[vout]")
         video_fc = ";".join(chain)
 
+    rate_flags = ["-maxrate", "8M", "-bufsize", "16M"] if is_hq_studio() else ["-maxrate", "3M", "-bufsize", "2M"]
+    thread_flags = [] if is_hq_studio() else ["-filter_threads", "1", "-filter_complex_threads", "1"]
     try:
         run(
             [
-                "ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-filter_complex_threads", "1",
+                "ffmpeg", "-y", "-v", "error", *thread_flags,
                 *inputs, "-filter_complex", f"{video_fc};{audio_fc}", "-map", "[vout]", "-map", "[a]",
-                *x264_flags(), "-maxrate", "3M", "-bufsize", "2M",
-                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                *x264_flags(), *rate_flags,
+                "-c:a", "aac", "-b:a", audio_bitrate(), "-ar", "48000", "-ac", "2",
                 "-t", f"{total:.3f}", "-movflags", "+faststart", "body_16x9.mp4",
             ],
             cwd=tmp,
@@ -1029,7 +1153,8 @@ def assemble_pass1_16x9(tmp, scenes, total, cut_times, is_breaking=False):
     finally:
         for n in scenes:
             (tmp / n).unlink(missing_ok=True)
-        for extra in ("list.txt", "base.png", "ticker.png", "label.png", "breaking.png", "cap_16x9.ass"):
+        for extra in ("list.txt", "base.png", "ticker.png", "label.png", "breaking.png",
+                      "studio_bg_16x9.png", "studio_fg_16x9.png", "cap_16x9.ass"):
             (tmp / extra).unlink(missing_ok=True)
         gc.collect()
 
@@ -1057,7 +1182,7 @@ def append_outro(tmp, body_name, out_name, voice, vertical=False):
                 "ffmpeg", "-y", "-v", "error", "-threads", "1", "-filter_threads", "1",
                 "-loop", "1", "-framerate", str(FPS), "-i", outro_png, "-i", str(d / "voice.mp3"),
                 "-vf", f"scale={tw}:{th},format=yuv420p", "-af", "apad", "-t", f"{secs:.3f}",
-                *x264_flags(), "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", outro_mp4,
+                *x264_flags(), "-c:a", "aac", "-b:a", audio_bitrate(), "-ar", "48000", "-ac", "2", outro_mp4,
             ],
             cwd=tmp,
         )
@@ -1075,38 +1200,78 @@ def append_outro(tmp, body_name, out_name, voice, vertical=False):
 
 
 def build_pass2_9x16(tmp, article, total, stock, voice):
-    """Pass 2: Blurred-canvas 1080x1920 vertical video for Facebook Reels & Telegram.
-    Centered uncropped 16:9 frame over boxblur=20:5 background + top headline card + bottom Bengali captions."""
-    overlay_path = tmp / "overlay_9x16.png"
+    """Pass 2: 1080x1920 vertical video for Facebook Reels, YouTube Shorts & Telegram.
+    In hq_studio mode: full virtual studio with LED monitor, anchor behind desk & lower third."""
     cat_bn = CATEGORY_BN.get((article.get("category_key") or "").lower(), "সর্বশেষ")
-    brand.vertical_overlay(
-        overlay_path,
-        fix_names(plain(article["title_bn"])),
-        category_label=cat_bn,
-        source_name=plain(article.get("source_name") or ""),
-        illustrative=stock,
-        is_breaking=bool(article.get("is_breaking")),
-    )
+    headline_bn = fix_names(plain(article["title_bn"]))
+    source_bn = plain(article.get("source_name") or "")
+    overlay_path = tmp / "overlay_9x16.png"
     write_vertical_ass(tmp, total)
+    rate_flags = ["-maxrate", "8M", "-bufsize", "16M"] if is_hq_studio() else ["-maxrate", "3M", "-bufsize", "2M"]
+    thread_flags = [] if is_hq_studio() else ["-filter_threads", "1", "-filter_complex_threads", "1", "-threads", "1"]
     try:
-        fc = (
-            "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920,eq=brightness=-0.16[bg];"
-            "[0:v]scale=1080:608:force_original_aspect_ratio=decrease[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2[comp];"
-            "[comp][1:v]overlay=0:0,ass=cap_9x16.ass,format=yuv420p[vout]"
-        )
-        run(
-            [
-                "ffmpeg", "-y", "-v", "error", "-filter_threads", "1", "-filter_complex_threads", "1",
-                "-threads", "1", "-i", "clean.mp4", "-i", "overlay_9x16.png", "-i", "body_16x9.mp4",
-                "-filter_complex", fc, "-map", "[vout]", "-map", "2:a",
-                *x264_flags(), "-maxrate", "3M", "-bufsize", "2M",
-                "-c:a", "copy", "-t", f"{total:.3f}", "-movflags", "+faststart", "body_9x16.mp4",
-            ],
-            cwd=tmp,
-        )
+        if is_hq_studio():
+            bg_p = tmp / "studio_bg_9x16.png"
+            fg_p = tmp / "studio_fg_9x16.png"
+            studio_compositor.build_studio_layers_9x16(
+                bg_p, fg_p,
+                headline=headline_bn,
+                category_label=cat_bn,
+                source_name=source_bn,
+                illustrative=stock,
+                is_breaking=bool(article.get("is_breaking")),
+                anchor_path=env("ANCHOR_ASSET_PATH") or None,
+            )
+            mx, my, mw, mh = studio_compositor.MON_9X16
+            fc = (
+                f"[1:v]scale=1080:1920:flags=lanczos[sbg];"
+                f"[0:v]scale={mw}:{mh}:force_original_aspect_ratio=increase:flags=lanczos,crop={mw}:{mh}[broll];"
+                f"[sbg][broll]overlay={mx}:{my}:shortest=1[stage];"
+                f"[2:v]scale=1080:1920:flags=lanczos[sfg];"
+                f"[stage][sfg]overlay=0:0,ass=cap_9x16.ass,format=yuv420p[vout]"
+            )
+            run(
+                [
+                    "ffmpeg", "-y", "-v", "error", *thread_flags,
+                    "-i", "clean.mp4",
+                    "-loop", "1", "-framerate", str(FPS), "-i", bg_p.name,
+                    "-i", fg_p.name,
+                    "-i", "body_16x9.mp4",
+                    "-filter_complex", fc, "-map", "[vout]", "-map", "3:a",
+                    *x264_flags(), *rate_flags,
+                    "-c:a", "copy", "-t", f"{total:.3f}", "-movflags", "+faststart", "body_9x16.mp4",
+                ],
+                cwd=tmp,
+            )
+        else:
+            brand.vertical_overlay(
+                overlay_path,
+                headline_bn,
+                category_label=cat_bn,
+                source_name=source_bn,
+                illustrative=stock,
+                is_breaking=bool(article.get("is_breaking")),
+            )
+            fc = (
+                "[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,scale=1080:1920,eq=brightness=-0.16[bg];"
+                "[0:v]scale=1080:608:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+                "[bg][fg]overlay=(W-w)/2:(H-h)/2[comp];"
+                "[comp][1:v]overlay=0:0,ass=cap_9x16.ass,format=yuv420p[vout]"
+            )
+            run(
+                [
+                    "ffmpeg", "-y", "-v", "error", *thread_flags,
+                    "-i", "clean.mp4", "-i", "overlay_9x16.png", "-i", "body_16x9.mp4",
+                    "-filter_complex", fc, "-map", "[vout]", "-map", "2:a",
+                    *x264_flags(), *rate_flags,
+                    "-c:a", "copy", "-t", f"{total:.3f}", "-movflags", "+faststart", "body_9x16.mp4",
+                ],
+                cwd=tmp,
+            )
     finally:
         overlay_path.unlink(missing_ok=True)
+        (tmp / "studio_bg_9x16.png").unlink(missing_ok=True)
+        (tmp / "studio_fg_9x16.png").unlink(missing_ok=True)
         (tmp / "cap_9x16.ass").unlink(missing_ok=True)
         gc.collect()
 
@@ -1158,7 +1323,7 @@ def youtube_upload(path, title, description):
     )["access_token"]
     meta = {
         "snippet": {
-            "title": title.replace("<", "").replace(">", "")[:100],
+            "title": re.sub(r"[\x00-\x1f<>]", " ", title).strip()[:98] or "Banglar Voice News",
             "description": description.replace("<", "").replace(">", "")[:4500],
             "categoryId": "25",
             "defaultLanguage": "bn",
@@ -1180,8 +1345,16 @@ def youtube_upload(path, title, description):
             "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(size),
         },
     )
-    with urllib.request.urlopen(req, timeout=60) as r:
-        session = r.headers["Location"]
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            session = r.headers["Location"]
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", errors="ignore")[:500]
+        except Exception:
+            pass
+        raise RuntimeError(f"YouTube upload init failed HTTP {e.code}: {detail}") from e
     with path.open("rb") as f:
         return http(session, "PUT", f, {"Content-Type": "video/mp4", "Content-Length": str(size)}, timeout=600)["id"]
 
@@ -1459,7 +1632,6 @@ PREVIEWED = set()
 
 
 def heavy_render_blocked():
-    """The 512 MB Render tier only posts cards; video encoding belongs to GitHub Actions."""
     return bool(env("RENDER")) and env("ALLOW_RENDER_VIDEO") != "true"
 
 
@@ -1534,32 +1706,43 @@ def render_one():
                     "script": script, "keywords": keywords,
                     "used_media_keys": used_imgs, "used_pexels_ids": used_clips,
                     "formats": ["1920x1080", "1080x1920"], "duration_sec": round(total_16x9, 1),
-                    "owner": owner,
+                    "owner": owner, "render_profile": render_profile(), "fps": FPS,
                 },
             )
-            # Pass 1 publish: YouTube 16:9 + banglarvoice24news.com
+            # Post-render ffprobe verification gate before publishing Pass 1
+            probe_16x9 = verify_rendered_mp4(tmp / "out_16x9.mp4", W, H)
+            log("ffprobe 16:9 verified:", probe_16x9)
+            # Pass 1 publish: YouTube 16:9 + banglarvoice24news.com (graceful fallback on daily YouTube upload cap)
             title, desc = youtube_meta(article, script, credits)
-            yt = youtube_upload(tmp / "out_16x9.mp4", title, desc)
-            log("uploaded 16:9 youtube", yt, f"{total_16x9:.1f}s {W}x{H}")
-            set_job(job, render_path=f"youtube:{yt}")
-            # record immediately: the vertical pass below is memory heavy and may be killed
-            video = db(
-                "videos", "POST",
-                {
-                    "title_bn": article["title_bn"], "title_en": article.get("title_en") or "",
-                    "description_bn": script, "category_key": article.get("category_key") or "national",
-                    "youtube_id": yt, "youtube_video_id": yt,
-                    "video_url": f"https://www.youtube.com/watch?v={yt}",
-                    "embed_url": f"https://www.youtube.com/embed/{yt}",
-                    "thumbnail_url": f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg",
-                    "duration_sec": round(total_16x9), "status": "published",
-                    "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                    "slot_date_bdt": today, "slot_index": slot,
-                },
-            )[0]["id"]
-            set_job(job, status="publishing", video_id=video)
-            set_job(job, status="published")
-            update_slot_lock(today, slot, "published", article["id"])
+            yt = None
+            try:
+                yt = youtube_upload(tmp / "out_16x9.mp4", title, desc)
+                log("uploaded 16:9 youtube", yt, f"{total_16x9:.1f}s {W}x{H}")
+                set_job(job, render_path=f"youtube:{yt}")
+                video = db(
+                    "videos", "POST",
+                    {
+                        "title_bn": article["title_bn"], "title_en": article.get("title_en") or "",
+                        "description_bn": script, "category_key": article.get("category_key") or "national",
+                        "youtube_id": yt, "youtube_video_id": yt,
+                        "video_url": f"https://www.youtube.com/watch?v={yt}",
+                        "embed_url": f"https://www.youtube.com/embed/{yt}",
+                        "thumbnail_url": f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg",
+                        "duration_sec": round(total_16x9), "status": "published",
+                        "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                        "slot_date_bdt": today, "slot_index": slot,
+                    },
+                )[0]["id"]
+                set_job(job, status="publishing", video_id=video)
+                set_job(job, status="published")
+                update_slot_lock(today, slot, "published", article["id"])
+            except Exception as yt_err:
+                err_txt = str(yt_err)
+                if "exceeded the number of videos" in err_txt.lower() or "uploadlimitexceeded" in err_txt.lower():
+                    log("youtube daily upload limit reached; continuing Pass 2 (FB Reels + Telegram):", err_txt[:220])
+                    set_job(job, render_path="youtube:rate_limited", error_log=err_txt[:500])
+                else:
+                    raise
             (tmp / "out_16x9.mp4").unlink(missing_ok=True)
             gc.collect()
 
@@ -1567,6 +1750,8 @@ def render_one():
             if env("YOUTUBE_PRIVACY", "public") == "public":
                 try:
                     total_9x16 = build_pass2_9x16(tmp, article, body_dur, has_real_media, voice)
+                    probe_9x16 = verify_rendered_mp4(tmp / "out_9x16.mp4", 1080, 1920)
+                    log("ffprobe 9:16 verified:", probe_9x16)
                     log("rendered 9:16 vertical", f"{total_9x16:.1f}s 1080x1920")
                     (tmp / "body_16x9.mp4").unlink(missing_ok=True)
                     gc.collect()
@@ -1667,7 +1852,7 @@ class Handler(BaseHTTPRequestHandler):
 def run_once():
     if env("FORCE") != "true":
         now = dt.datetime.now(BDT)
-        due = [t for t in (dt.datetime.combine(now.date(), dt.time.fromisoformat(s), BDT) for s in SLOTS) if t <= now]
+        due = [t for t in (dt.datetime.combine(now.date(), dt.time.fromisoformat(s), BDT) for s in active_slots()) if t <= now]
         if not due:
             log("no slot due")
             return 0
@@ -1684,7 +1869,291 @@ def run_once():
     return 1 if result == "failed" else 0
 
 
+
+
+# ---------- Two-Act HQ Broadcast Helpers & Automated Quality Gate ----------
+def voice_for_role(voice_role="anchor"):
+    """Distinct broadcast voices: authoritative male anchor vs crisp female field reporter."""
+    if voice_role == "reporter":
+        return env("REPORTER_VOICE", "bn-BD-NabanitaNeural"), int(env("REPORTER_RATE", "6") or "6")
+    return env("ANCHOR_VOICE", "bn-BD-PradeepNeural"), int(env("ANCHOR_RATE", "0") or "0")
+
+
+def speak_role(script, tmp_dir, voice_role="anchor"):
+    voice, rate = voice_for_role(voice_role)
+    return speak(script, voice, Path(tmp_dir), rate=rate)
+
+
+def recent_media_asset_keys(limit=50):
+    """Query Supabase media_asset_registry for last 50 published videos (graceful fallback)."""
+    keys = set()
+    if not (env("SUPABASE_URL") and env("SUPABASE_SERVICE_ROLE_KEY")):
+        return keys
+    try:
+        rows = db(
+            f"media_asset_registry?select=asset_url,asset_sha256&order=created_at.desc&limit={int(limit)}"
+        ) or []
+        for r in rows:
+            for field in ("asset_url", "asset_sha256"):
+                val = r.get(field)
+                if isinstance(val, str) and val.strip():
+                    keys.add(normalize_media_key(val) if field == "asset_url" else val.strip())
+    except Exception as e:
+        log("media_asset_registry unavailable, falling back to video_generation_jobs:", str(e)[:120])
+        used_imgs, used_clips = recent_used_media(days=14)
+        keys.update(used_imgs)
+        keys.update(used_clips)
+    return keys
+
+
+def verify_broadcast_quality(mp4_path, expected_w, expected_h, **kwargs):
+    """Pre-publish automated freshness & visual/audio integrity quality gate."""
+    return two_act_engine.verify_broadcast_quality(
+        mp4_path, expected_w, expected_h, **kwargs
+    )
+
+
+def _generate_smoke_audio(out_wav, duration_sec, base_freq=220.0):
+    """Generate clean speech-band test audio normalized near -14 LUFS for offline smoke tests."""
+    run([
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "lavfi",
+        "-i", f"sine=frequency={base_freq}:sample_rate=48000",
+        "-af", f"tremolo=f=4.5:d=0.6,lowpass=f=2200,highpass=f=180,volume=0.35,loudnorm=I=-14:TP=-1.5:LRA=11",
+        "-t", f"{duration_sec:.3f}", "-ar", "48000", "-ac", "2", str(out_wav),
+    ])
+    return out_wav
+
+
+def _generate_smoke_photo(out_png, theme="city", size=(1920, 1080)):
+    """Create distinct photographic-style editorial visual scenes for offline --smoke-test."""
+    from PIL import Image, ImageDraw, ImageFilter
+    w, h = size
+    im = Image.new("RGB", (w, h), (16, 28, 48))
+    d = ImageDraw.Draw(im)
+    if theme == "metro":
+        # Cool dawn horizon + elevated metro viaduct silhouette
+        for y in range(h):
+            t = y / h
+            d.line([(0, y), (w, y)], fill=(int(18 + 38 * t), int(34 + 62 * t), int(64 + 88 * (1 - t))))
+        d.rectangle((0, int(h * 0.62), w, int(h * 0.68)), fill=(28, 38, 54))
+        for px in range(120, w, 260):
+            d.rectangle((px, int(h * 0.68), px + 44, h), fill=(20, 28, 42))
+        # Sleek train body
+        d.rounded_rectangle((int(w * 0.14), int(h * 0.50), int(w * 0.86), int(h * 0.62)), 18, fill=(225, 232, 240))
+        d.rectangle((int(w * 0.14), int(h * 0.58), int(w * 0.86), int(h * 0.60)), fill=(220, 38, 38))
+        for wx in range(int(w * 0.18), int(w * 0.82), 86):
+            d.rounded_rectangle((wx, int(h * 0.525), wx + 58, int(h * 0.568)), 6, fill=(17, 24, 39))
+    elif theme == "bridge":
+        # Golden-hour dusk sky + steel arch river bridge
+        for y in range(h):
+            t = y / h
+            d.line([(0, y), (w, y)], fill=(int(24 + 92 * (1 - t)), int(32 + 44 * (1 - t)), int(62 + 30 * t)))
+        d.rectangle((0, int(h * 0.72), w, h), fill=(11, 20, 36))
+        d.arc((int(w * 0.08), int(h * 0.36), int(w * 0.92), int(h * 1.12)), 180, 360, fill=(212, 175, 55), width=12)
+        d.line([(0, int(h * 0.70)), (w, int(h * 0.70))], fill=(248, 250, 252), width=8)
+        for sx in range(int(w * 0.18), int(w * 0.83), 72):
+            d.line([(sx, int(h * 0.50)), (sx, int(h * 0.70))], fill=(203, 213, 225), width=3)
+    else:
+        # Aerial Dhaka evening lights bokeh
+        for y in range(h):
+            t = y / h
+            d.line([(0, y), (w, y)], fill=(int(10 + 22 * t), int(16 + 32 * t), int(34 + 44 * t)))
+        for idx in range(0, w, 110):
+            bh = 190 + ((idx * 53) % 360)
+            d.rectangle((idx, h - bh, idx + 82, h), fill=(18, 26, 44))
+            for wy in range(h - bh + 26, h - 20, 34):
+                for wx in range(idx + 14, idx + 68, 24):
+                    if (wx + wy) % 3 != 0:
+                        d.rectangle((wx, wy, wx + 10, wy + 16), fill=(245, 208, 112))
+    im = im.filter(ImageFilter.GaussianBlur(radius=0.8))
+    im.save(out_png)
+    im.close()
+    return out_png
+
+
+def run_smoke_test(out_dir=None):
+    """Render a 15-second Two-Act sample (5s anchor intro + 0.35s wipe + 10s full-screen B-roll
+    with second voice & synced Bengali NYT captions) and print verify_broadcast_quality() JSON."""
+    os.environ["RENDER_PROFILE"] = "hq_studio"
+    set_size("1080")
+    out_root = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="bv_smoke_"))
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    headline = "ঢাকায় মেট্রোরেল ও নতুন সড়ক সংযোগ প্রকল্পে বড় ঘোষণা"
+    act1_dur = 5.35  # 5.00s visible before 0.35s smoothleft xfade wipe
+    act2_dur = 10.00
+    location = "ঢাকা | বাংলার ভয়েস"
+
+    # Build 3 distinct visual scenes (Act 1 monitor + 2 full-screen Act 2 cuts)
+    lead_img = _generate_smoke_photo(out_root / "scene_lead_metro.png", theme="metro")
+    broll1_img = _generate_smoke_photo(out_root / "scene_broll_bridge.png", theme="bridge")
+    broll2_img = _generate_smoke_photo(out_root / "scene_broll_city.png", theme="city")
+
+    # Distinct voices (anchor vs reporter) normalized to -14 LUFS
+    act1_wav = _generate_smoke_audio(out_root / "act1_anchor.wav", act1_dur, base_freq=185.0)
+    act2_wav = _generate_smoke_audio(out_root / "act2_reporter.wav", act2_dur, base_freq=275.0)
+
+    # Synced Bengali NYT editorial captions for Act 2 reporter narration
+    caption_segments = [
+        (0.0, 3.3, "নতুন এই সংযোগ প্রকল্পের মাধ্যমে\\Nযাতায়াত সময় অর্ধেকে নেমে আসবে"),
+        (3.3, 6.6, "রাজধানীসহ আশপাশের এলাকায়\\Nযুক্ত হবে আধুনিক পরিবহন সেবা"),
+        (6.6, 10.0, "প্রাথমিক ধাপে চলতি বছরেই\\Nকাজ শুরুর ঘোষণা দিয়েছে কর্তৃপক্ষ"),
+    ]
+
+    reports = {}
+    for fmt_name, w, h, vertical in (("16x9", 1920, 1080, False), ("9x16", 1080, 1920, True)):
+        studio_png = out_root / f"act1_studio_{fmt_name}.png"
+        studio_compositor.build_act1_studio_composite(
+            studio_png,
+            headline=headline,
+            category_label="জাতীয়",
+            source_name="বাংলার ভয়েস ডেস্ক",
+            lead_photo_path=str(lead_img),
+            illustrative=True,
+            is_breaking=True,
+            anchor_path=env("ANCHOR_ASSET_PATH") or None,
+            vertical=vertical,
+        )
+        act1_mp4 = out_root / f"act1_{fmt_name}.mp4"
+        two_act_engine.render_act1_video(studio_png, act1_mp4, act1_dur, w, h, fps=30, preset="medium", crf="18")
+
+        s1_mp4 = out_root / f"act2_s1_{fmt_name}.mp4"
+        s2_mp4 = out_root / f"act2_s2_{fmt_name}.mp4"
+        two_act_engine.render_act2_scene(broll1_img, s1_mp4, 5.0, w, h, scene_idx=0, fps=30, preset="medium", crf="18")
+        two_act_engine.render_act2_scene(broll2_img, s2_mp4, 5.0, w, h, scene_idx=1, fps=30, preset="medium", crf="18")
+
+        final_mp4 = out_root / f"smoke_two_act_{fmt_name}.mp4"
+        two_act_engine.assemble_two_act_video(
+            out_root, act1_mp4, act1_wav, act1_dur,
+            [s1_mp4, s2_mp4], act2_wav, act2_dur,
+            caption_segments, final_mp4, w, h,
+            location_label=location, illustrative=True, vertical=vertical,
+            fps=30, preset="medium", crf="18", audio_bitrate="192k",
+        )
+        asset_keys = [
+            two_act_engine.sha256_file(lead_img),
+            two_act_engine.sha256_file(broll1_img),
+            two_act_engine.sha256_file(broll2_img),
+        ]
+        rep = verify_broadcast_quality(
+            final_mp4, w, h, expected_fps=30,
+            min_dur=13.0, max_dur=18.0,
+            act2_scene_count=2,
+            asset_keys=asset_keys,
+            recent_asset_keys=frozenset(),
+            sample_times=(2.5, 8.0, 12.5),
+            strict=True,
+        )
+        reports[fmt_name] = rep
+
+    print(json.dumps({"output_dir": str(out_root), "reports": reports}, indent=2, ensure_ascii=False))
+    return 0
+
+
+
+
+# ---------- Layer 1 & 2: Atomic Broadcast Locks, Freshness RPC & Telegram Approval ----------
+def claim_broadcast_job_atomic(slot_key, worker_id=None):
+    """Call Postgres RPC claim_broadcast_slot (INSERT ... ON CONFLICT + FOR UPDATE SKIP LOCKED)."""
+    wid = worker_id or render_owner()
+    try:
+        rows = db("rpc/claim_broadcast_slot", "POST", {"p_slot_key": str(slot_key), "p_worker_id": str(wid)})
+        return rows[0] if isinstance(rows, list) and rows else None
+    except Exception as e:
+        log("claim_broadcast_slot RPC unavailable:", str(e)[:160])
+        return None
+
+
+def filter_fresh_hashes(hashes, lookback_days=14):
+    """Filter candidate SHA-256 media hashes against Supabase media_asset_registry."""
+    clean = [str(h).strip() for h in (hashes or []) if str(h).strip()]
+    if not clean or not (env("SUPABASE_URL") and env("SUPABASE_SERVICE_ROLE_KEY")):
+        return clean
+    try:
+        res = db(
+            "rpc/filter_fresh_media_assets",
+            "POST",
+            {"p_hashes": clean, "p_lookback_days": int(lookback_days)},
+        )
+        return list(res) if isinstance(res, list) else clean
+    except Exception as e:
+        log("filter_fresh_media_assets RPC unavailable:", str(e)[:140])
+        return clean
+
+
+def register_used_media(asset_entries, article_id=None, slot_key=None):
+    """Persist used asset hashes into media_asset_registry (ON CONFLICT ignore)."""
+    if not asset_entries or not (env("SUPABASE_URL") and env("SUPABASE_SERVICE_ROLE_KEY")):
+        return
+    rows = []
+    for entry in asset_entries:
+        if isinstance(entry, str):
+            h, u = entry, ""
+        else:
+            h, u = entry.get("hash", ""), entry.get("url", "")
+        if h:
+            rows.append({
+                "asset_hash": str(h),
+                "source_url": str(u or ""),
+                "article_id": str(article_id) if article_id else None,
+                "used_in_video_slot": str(slot_key or ""),
+            })
+    if not rows:
+        return
+    try:
+        db("media_asset_registry", "POST", rows, prefer="resolution=ignore-duplicates,return=minimal")
+    except Exception as e:
+        log("media_asset_registry insert warning:", str(e)[:140])
+
+
+def send_telegram_approval_card(slot_key, title_bn, yt_16x9_id, yt_9x16_id="", qa_report=None):
+    """Send Telegram newsroom preview card with inline Approve/Reject buttons."""
+    token = env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN")
+    chat_id = env("TELEGRAM_ADMIN_CHAT_ID") or env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID")
+    if not token or not chat_id:
+        log("telegram approval card skipped: missing credentials")
+        return None
+    qa = qa_report or {}
+    lines = [
+        f"🎬 Broadcast QA Passed: {slot_key}",
+        fix_names(plain(title_bn))[:160],
+        f"16:9 YouTube: https://youtu.be/{yt_16x9_id}" if yt_16x9_id else "16:9 YouTube: pending",
+    ]
+    if yt_9x16_id:
+        lines.append(f"9:16 Shorts: https://youtube.com/shorts/{yt_9x16_id}")
+    if qa:
+        lines.append(
+            f"QA: {qa.get('width')}x{qa.get('height')} @ {qa.get('fps')} | "
+            f"{qa.get('duration_sec')}s | audio {qa.get('audio_mean_db')} dB | "
+            f"scenes={qa.get('act2_scene_count')}"
+        )
+    payload = {
+        "chat_id": str(chat_id).strip(),
+        "text": "\n".join(lines)[:4000],
+        "disable_web_page_preview": False,
+        "reply_markup": {
+            "inline_keyboard": [[
+                {"text": "✅ Publish Public", "callback_data": f"approve:{slot_key}"},
+                {"text": "❌ Reject & Re-render", "callback_data": f"reject:{slot_key}"},
+            ]]
+        },
+    }
+    try:
+        res = http(
+            f"https://api.telegram.org/bot{str(token).strip()}/sendMessage",
+            "POST", payload, timeout=30,
+        )
+        return str(((res or {}).get("result") or {}).get("message_id") or "")
+    except Exception as e:
+        log("telegram approval card failed:", str(e)[:180])
+        return None
+
+
 if __name__ == "__main__":
+    if "--smoke-test" in sys.argv:
+        out_arg = env("SMOKE_OUT_DIR") or None
+        sys.exit(run_smoke_test(out_arg))
     if "--once" in sys.argv:
         sys.exit(run_once())
     ThreadingHTTPServer(("0.0.0.0", int(env("PORT", "10000"))), Handler).serve_forever()
