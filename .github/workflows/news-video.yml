@@ -1,11 +1,7 @@
-name: News video (LEGACY manual-only — replaced by bv-hq-studio-video.yml)
+name: News video (legacy, manual only)
 
 on:
-  # Schedule DISABLED to prevent duplicate uploads and 23505 slot conflicts.
-  # Active 5 peak-hour daily BDT broadcasts run in .github/workflows/bv-hq-studio-video.yml.
-  # schedule:
-  #   - cron: '2 2,4,6,8,10,12 * * *'
-  #   - cron: '32 13,14,15,16 * * *'
+  # Schedule moved to bv-hq-studio-video.yml; kept for manual legacy runs only.
   workflow_dispatch:
     inputs:
       privacy:
