@@ -19,6 +19,10 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps  # noqa: E40
 
 import app  # noqa: E402
 import brand  # noqa: E402
+import anchor_motion  # noqa: E402
+
+# The presenter is male: every spoken line uses the male voice (Edge Pradeep / Gemini Charon).
+app.VOICES = ("bn-BD-PradeepNeural",) * 2
 
 FPS = 30
 SLOTS = ("08:00", "12:00", "18:00", "20:00", "22:00")  # BDT
@@ -63,7 +67,7 @@ def gradient(size, top, bottom):
 
 
 def studio_plate(vertical):
-    """Background set plus the lit anchor, as one still so both move together."""
+    """Background set; the presenter is animated over it by anchor_motion."""
     cfg = LAYOUT[vertical]
     w, h = cfg["size"]
     img = gradient((w, h), (9, 20, 52), (3, 6, 18)).convert("RGBA")
@@ -82,25 +86,6 @@ def studio_plate(vertical):
         d.line((0, y, w, y), fill=(130, 180, 255, 28), width=2)
     img.alpha_composite(wall.filter(ImageFilter.GaussianBlur(3)))
 
-    path = anchor_path()
-    if path:
-        with Image.open(path) as src:
-            a = src.convert("RGBA")
-        scale = cfg["anchor_h"] / a.height
-        a = a.resize((round(a.width * scale), cfg["anchor_h"]), Image.LANCZOS)
-        alpha = a.getchannel("A")
-        # key light from the left, falloff to the right and downwards
-        side = Image.linear_gradient("L").rotate(90).resize(a.size).point(lambda v: 255 - v * 70 // 255)
-        down = Image.linear_gradient("L").resize(a.size).point(lambda v: 255 - v * 60 // 255)
-        rgb = ImageChops.multiply(a.convert("RGB"), ImageChops.multiply(side, down).convert("RGB"))
-        rim = ImageChops.subtract(alpha, ImageChops.offset(alpha, -7, 4)).filter(ImageFilter.GaussianBlur(2))
-        rgb = Image.composite(Image.new("RGB", a.size, (120, 180, 255)), rgb, rim.point(lambda v: v * 3 // 5))
-        rgb.putalpha(alpha)
-        x, y = cx - a.width // 2, cfg["anchor_y"]
-        shadow = Image.new("RGBA", (w, h))
-        shadow.paste((0, 0, 0, 170), (x + 30, y + 20), alpha)
-        img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(28)))
-        img.alpha_composite(rgb, (x, y))
     return img.convert("RGB")
 
 
@@ -244,9 +229,10 @@ def render(tmp, article, total, photos, vertical, out):
     brand.ticker_strip(tmp / "ticker.png", height=66, text=app.graphics_text(article)[3])
     caps = write_captions(tmp, vertical)
     frames = int(total * FPS) + 1
+    anchor_motion.render(tmp, anchor_path(), cfg, frames, FPS, app.run)
     wx, wy, ww, wh = cfg["wave"]
     still = lambda n: ["-loop", "1", "-framerate", str(FPS), "-i", n]
-    inputs = [*still("plate.png"), *still("front.png"), *still("ticker.png"), "-i", "voice.mp3"]
+    inputs = ["-i", "set.mp4", *still("front.png"), *still("ticker.png"), "-i", "voice.mp3"]
     # smooth sub-pixel push-in 1.00 -> 1.04 on the set and anchor
     inx = f"{w}/2*(1-1/(1+0.04*in/{frames}))"
     iny = f"{h}/2*(1-1/(1+0.04*in/{frames}))"

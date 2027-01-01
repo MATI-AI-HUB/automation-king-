@@ -40,7 +40,7 @@ jobs:
           pip install --no-cache-dir edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
       - name: Preflight (shaping support and fonts)
         run: |
-          python -m py_compile video-render/app.py video-render/brand.py video-render/hq_studio.py
+          python -m py_compile video-render/app.py video-render/brand.py video-render/hq_studio.py video-render/anchor_motion.py
           python -c "from PIL import features; assert features.check('raqm')"
           test -s scripts/pipeline/fonts/NotoSansBengali-Bold.ttf
           fc-list | grep -q NotoSans-Bold
@@ -66,7 +66,7 @@ jobs:
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
           YOUTUBE_PRIVACY: ${{ inputs.privacy || 'public' }}
           RENDER_OWNER: 'github-actions'
-          TTS_ORDER: 'gemini,edge,azure'
+          TTS_ORDER: 'edge,gemini,azure'
           GEMINI_MODEL: 'gemini-2.5-flash'
           GEMINI_TTS_MODEL: 'gemini-2.5-flash-preview-tts'
           GROQ_MODEL: 'llama-3.3-70b-versatile'
