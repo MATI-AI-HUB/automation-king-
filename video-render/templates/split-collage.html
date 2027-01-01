@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1080, height=1350, initial-scale=1" />
+  <title>Banglar Voice Split Collage Card</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=Noto+Sans+Bengali:wght@500;600;700&family=Noto+Serif+Bengali:wght@600;700&family=Playfair+Display:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px;
+      height: 1350px;
+      overflow: hidden;
+      background: #ffffff;
+      color: #ffffff;
+      -webkit-font-smoothing: antialiased;
+    }
+    .canvas {
+      position: relative;
+      width: 1080px;
+      height: 1350px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    /* Crisp 4px white editorial dividers between 2 or 3 vertical slices */
+    .collage-grid {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: row;
+      gap: 4px;
+      background: #ffffff;
+    }
+    .slice {
+      flex: 1 1 0;
+      height: 100%;
+      overflow: hidden;
+      background: #0b132b;
+    }
+    .slice img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 20%;
+      filter: contrast(1.05) saturate(1.06);
+    }
+    .top-scrim {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 220px;
+      background: linear-gradient(180deg, rgba(5, 9, 20, 0.65) 0%, rgba(5, 9, 20, 0) 100%);
+      pointer-events: none;
+      z-index: 2;
+    }
+    .bottom-scrim {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 620px;
+      background: linear-gradient(
+        0deg,
+        rgba(5, 9, 20, 0.95) 0%,
+        rgba(5, 9, 20, 0.82) 34%,
+        rgba(5, 9, 20, 0.42) 64%,
+        rgba(5, 9, 20, 0) 100%
+      );
+      pointer-events: none;
+      z-index: 2;
+    }
+    .top-bar {
+      position: absolute;
+      top: 60px; left: 60px; right: 60px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      z-index: 4;
+    }
+    .masthead-pill {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 10px 20px 9px;
+      background: rgba(11, 19, 43, 0.86);
+      border: 1px solid rgba(212, 175, 55, 0.60);
+      border-radius: 10px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.30);
+    }
+    .masthead-main {
+      font-family: 'Noto Serif Bengali', serif;
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.15;
+    }
+    .masthead-sub {
+      margin-top: 4px;
+      padding: 2px 12px;
+      background: #c81e2b;
+      border-radius: 999px;
+      font-family: 'Noto Sans Bengali', sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .right-badges {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+    .timestamp-pill {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 6px;
+      background: rgba(11, 19, 43, 0.80);
+      border: 1px solid rgba(212, 175, 55, 0.48);
+      backdrop-filter: blur(6px);
+      font-family: 'Inter', 'Noto Sans Bengali', sans-serif;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: #f8fafc;
+    }
+    .symbolic-badge {
+      display: {{SYMBOLIC_DISPLAY}};
+      padding: 7px 15px;
+      border-radius: 6px;
+      background: rgba(7, 11, 20, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      font-family: 'Noto Sans Bengali', sans-serif;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .editorial-bottom {
+      position: absolute;
+      left: 60px; right: 60px; bottom: 60px;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .meta-row { display: flex; align-items: center; gap: 12px; }
+    .breaking-pill {
+      display: {{BREAKING_DISPLAY}};
+      padding: 5px 14px;
+      border-radius: 4px;
+      background: #c81e2b;
+      font-family: 'Inter', sans-serif;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    .category-pill {
+      display: {{CATEGORY_DISPLAY}};
+      padding: 5px 14px;
+      border-radius: 4px;
+      background: rgba(7, 11, 20, 0.78);
+      border-left: 3px solid #d4af37;
+      font-family: 'Noto Sans Bengali', sans-serif;
+      font-size: 19px;
+      font-weight: 600;
+    }
+    .headline {
+      font-family: 'Noto Serif Bengali', 'Playfair Display', serif;
+      font-size: 54px;
+      font-weight: 700;
+      line-height: 1.28;
+      text-shadow: 0 3px 18px rgba(0, 0, 0, 0.58);
+      max-width: 920px;
+    }
+    .footer-row {
+      margin-top: 4px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.24);
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .credits { display: flex; flex-direction: column; gap: 4px; max-width: 820px; }
+    .source-line { font-family: 'Noto Sans Bengali', 'Inter', sans-serif; font-size: 18px; color: rgba(241, 245, 249, 0.88); }
+    .domain-line { font-family: 'Inter', 'Noto Sans Bengali', sans-serif; font-size: 17px; font-weight: 600; color: #f3d27a; }
+    .mandatory-credit { font-family: 'Noto Sans Bengali', sans-serif; font-size: 13.5px; line-height: 1.35; color: rgba(226, 232, 240, 0.72); }
+    .monogram {
+      flex-shrink: 0;
+      width: 52px; height: 52px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.40);
+      background: rgba(11, 19, 43, 0.58);
+      display: flex; align-items: center; justify-content: center;
+      font-family: 'Noto Serif Bengali', serif;
+      font-size: 26px; font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="collage-grid">
+      {{SLICES_HTML}}
+    </div>
+    <div class="top-scrim"></div>
+    <div class="bottom-scrim"></div>
+
+    <div class="top-bar">
+      <div class="masthead-pill">
+        <span class="masthead-main">বাংলার ভয়েস</span>
+        <span class="masthead-sub">২৪ নিউজ</span>
+      </div>
+      <div class="right-badges">
+        <span class="timestamp-pill">{{TIMESTAMP_BDT}}</span>
+        <span class="symbolic-badge">প্রতীকী ছবি</span>
+      </div>
+    </div>
+
+    <div class="editorial-bottom">
+      <div class="meta-row">
+        <span class="breaking-pill">BREAKING</span>
+        <span class="category-pill">{{CATEGORY}}</span>
+      </div>
+      <h1 class="headline" id="headline">{{HEADLINE}}</h1>
+      <div class="footer-row">
+        <div class="credits">
+          <div class="source-line">{{SOURCE_LINE}}</div>
+          <div class="domain-line">banglarvoice24news.com &nbsp;|&nbsp; বিস্তারিত প্রথম কমেন্টে</div>
+          <div class="mandatory-credit">{{CREDIT_LINE}}</div>
+        </div>
+        <div class="monogram">বা</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var h = document.getElementById('headline');
+      if (!h) return;
+      var textLen = (h.textContent || '').trim().length;
+      var size = textLen > 90 ? 38 : textLen > 65 ? 44 : textLen > 45 ? 50 : 54;
+      h.style.fontSize = size + 'px';
+      var maxBlockH = 260;
+      while (size > 32 && h.getBoundingClientRect().height > maxBlockH) {
+        size -= 2;
+        h.style.fontSize = size + 'px';
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+name: Luxury Editorial Cards (Playwright HTML-to-Image -> Meta Graph API + Telegram)
+
+on:
+  schedule:
+    - cron: '12,57 1-16 * * *'   # Every 45 min between 07:12 and 22:57 BDT (respects <=12/day cap)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Render sample card to artifact without posting to Facebook or Telegram'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editorial-cards
+  cancel-in-progress: false
+
+jobs:
+  publish-card:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Bengali/Latin fonts, shaping libs, and Playwright Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-noto-core fonts-dejavu-core fontconfig libharfbuzz0b libraqm0 libfribidi0
+          sudo fc-cache -fv
+          pip install --no-cache-dir pillow==11.3.0 requests==2.32.3 playwright==1.51.0 boto3==1.37.0
+          python -m playwright install --with-deps chromium
+      - name: Verify Python modules & templates
+        run: |
+          python -m py_compile video-render/publish_editorial_card.py video-render/brand.py video-render/editorial_card.py
+          test -f video-render/templates/overlay-single.html
+          test -f video-render/templates/split-collage.html
+          test -f video-render/templates/solid-quiz.html
+      - name: Render retina HTML-to-Image editorial card (dry-run QA)
+        if: ${{ inputs.dry_run == true }}
+        working-directory: video-render
+        run: python -u publish_editorial_card.py --dry-run --output /tmp/test_card.png
+        env:
+          ENABLE_EDITORIAL_HTML: 'true'
+          BV_FONT: /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf
+          BV_LATIN_FONT: /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf
+      - name: Upload dry-run card preview artifact
+        if: ${{ inputs.dry_run == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: editorial-card-dry-run
+          path: /tmp/test_card.png
+          retention-days: 3
+      - name: Render retina HTML-to-Image editorial card and publish to Facebook & Telegram
+        if: ${{ inputs.dry_run != true }}
+        working-directory: video-render
+        run: python -u publish_editorial_card.py
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          ENABLE_EDITORIAL_HTML: 'true'
+          FACEBOOK_CARDS: 'true'
+          FB_GRAPH_VERSION: 'v21.0'
+          BV_FONT: /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf
+          BV_LATIN_FONT: /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET || 'banglar-voice-media' }}
+          FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
+          FACEBOOK_PAGE_TOKEN: ${{ secrets.FACEBOOK_PAGE_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          S3_REGION: 'auto'
+          S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+          STORAGE_PUBLIC_BASE_URL: ${{ secrets.STORAGE_PUBLIC_BASE_URL }}
