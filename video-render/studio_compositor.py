@@ -287,7 +287,7 @@ def _draw_broadcast_desk_9x16(canvas, desk_top_y=1246):
     trim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     td = ImageDraw.Draw(trim)
     td.rectangle((0, y_front - 3, w, y_front + 2), fill=CRIMSON + (255,))
-    td.text((w // 2, y_front + 46), "BANGLAR VOICE · ২৪ নিউজ", font=brand.font(28), fill=CRISP_WHITE + (240,), anchor="mm")
+    td.text((w // 2, y_front + 46), "BANGLAR VOICE · 24 NEWS", font=brand.latin_font(26), fill=CRISP_WHITE + (240,), anchor="mm")
     canvas.alpha_composite(trim)
     trim.close()
 

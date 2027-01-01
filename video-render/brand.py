@@ -30,12 +30,25 @@ UA = "Mozilla/5.0 (compatible; BanglarVoiceBot/1.0; +https://banglarvoice24news.
 MAX_IMAGE_BYTES = 6 * 1024 * 1024  # 6 MB cap keeps peak RAM safe on 512 MB free tier
 
 MASTHEAD = "বাংলার ভয়েস"
-MASTHEAD_SUB = "২৪ নিউজ"
+MASTHEAD_SUB = "24 NEWS"
 DOMAIN = "banglarvoice24news.com"
+MONOGRAM_CHAR = "ব"
+CTA_LABEL_BN = "বিস্তারিত প্রথম কমেন্টে"
 CREDIT_LINE = (
-    "বাংলার ভয়েস প্রোডাকশন হাউস থেকে পরিচালিত "
-    "জিয়া আর্টিফিশিয়াল ইন্টেলিজেন্স রিসার্চ সেন্টার কর্তৃক প্রকাশিত"
+    "বাংলার ভয়েস প্রোডাকশন হাউস ও জিয়া এআই রিসার্চ সেন্টার কর্তৃক প্রকাশিত"
 )
+
+
+def clean_source_label(source_name=""):
+    """Return strictly 'বাংলার ভয়েস' for desk/default stories; strip 'সূত্র:' and 'ডেস্ক'."""
+    raw = re.sub(r"\s+", " ", str(source_name or "")).strip()
+    if not raw:
+        return MASTHEAD
+    cleaned = re.sub(r"^(?:সূত্র|সুত্র|Source)\s*[:ঃ\-–—]?\s*", "", raw, flags=re.I)
+    cleaned = re.sub(r"\s*(?:ডেস্ক|Desk)\s*$", "", cleaned, flags=re.I).strip()
+    if not cleaned or "বাংলার ভয়েস" in cleaned or "বাংলার ভয়েস" in cleaned or "banglar voice" in cleaned.lower():
+        return MASTHEAD
+    return cleaned[:40]
 TICKER = (
     "এআই প্রযুক্তিতে বাংলাদেশের প্রথম ২৪/৭ পূর্ণাঙ্গ ডিজিটাল গণমাধ্যম 'বাংলার ভয়েস'-এর "
     "সম্প্রচার চলছে। আপনার মূল্যবান মতামত ও পরামর্শ পাঠান: Info@banglarvoice24news.com"
@@ -296,10 +309,10 @@ def channel_bug(out, now=None):
     """Transparent PNG for the video's top-right corner (1920x1080 frame)."""
     img = Image.new("RGBA", (380, 196))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((0, 0, 379, 142), 14, fill=NAVY + (240,), outline=GOLD + (200,), width=2)
-    d.text((190, 44), MASTHEAD, font=font(44), fill=WHITE, anchor="mm")
-    d.rounded_rectangle((100, 80, 280, 130), 25, fill=RED)
-    d.text((190, 105), MASTHEAD_SUB, font=font(30), fill=WHITE, anchor="mm")
+    d.rounded_rectangle((0, 0, 379, 142), 6, fill=NAVY + (242,), outline=GOLD + (210,), width=2)
+    d.text((190, 46), MASTHEAD, font=font(44), fill=WHITE, anchor="mm")
+    d.rounded_rectangle((96, 82, 284, 128), 4, fill=RED)
+    d.text((190, 105), MASTHEAD_SUB, font=latin_font(26), fill=WHITE, anchor="mm")
     stamp = _bdt_stamp(now)
     d.rounded_rectangle((0, 150, 379, 195), 8, fill=(0, 0, 0, 200))
     d.text((190, 173), stamp, font=latin_font(23), fill=WHITE, anchor="mm")
@@ -342,10 +355,10 @@ def outro_card(out, vertical=False):
 
     if vertical:
         d.text((cx, 620), MASTHEAD, font=font(86), fill=WHITE, anchor="mm")
-        d.rounded_rectangle((cx - 135, 690, cx + 135, 760), 35, fill=RED)
-        d.text((cx, 725), MASTHEAD_SUB, font=font(40), fill=WHITE, anchor="mm")
+        d.rounded_rectangle((cx - 140, 690, cx + 140, 756), 6, fill=RED)
+        d.text((cx, 723), MASTHEAD_SUB, font=latin_font(36), fill=WHITE, anchor="mm")
         d.text((cx, 830), "BANGLAR VOICE", font=latin_font(52), fill=GOLD, anchor="mm")
-        d.rectangle((cx - 200, 900, cx + 200, 908), fill=GOLD)
+        d.rectangle((cx - 200, 900, cx + 200, 906), fill=GOLD)
         d.text((cx, 990), f"https://{DOMAIN}", font=latin_font(44), fill=WHITE, anchor="mm")
         d.text((cx, 1070), f"Info@{DOMAIN}", font=latin_font(38), fill=(203, 213, 225), anchor="mm")
         cf = font(30)
@@ -355,10 +368,10 @@ def outro_card(out, vertical=False):
         d.text((cx, 1520), "AI কণ্ঠস্বর ও সম্পাদনা সহায়তা ব্যবহৃত হয়েছে", font=font(26), fill=(148, 163, 184), anchor="mm")
     else:
         d.text((cx, 330), MASTHEAD, font=font(96), fill=WHITE, anchor="mm")
-        d.rounded_rectangle((cx - 130, 410, cx + 130, 476), 33, fill=RED)
-        d.text((cx, 443), MASTHEAD_SUB, font=font(38), fill=WHITE, anchor="mm")
+        d.rounded_rectangle((cx - 140, 410, cx + 140, 474), 6, fill=RED)
+        d.text((cx, 442), MASTHEAD_SUB, font=latin_font(34), fill=WHITE, anchor="mm")
         d.text((cx, 540), "BANGLAR VOICE", font=latin_font(54), fill=GOLD, anchor="mm")
-        d.rectangle((cx - 220, 600, cx + 220, 608), fill=GOLD)
+        d.rectangle((cx - 220, 600, cx + 220, 606), fill=GOLD)
         d.text((cx, 675), f"https://{DOMAIN}", font=latin_font(48), fill=WHITE, anchor="mm")
         d.text((cx, 748), f"Info@{DOMAIN}", font=latin_font(40), fill=(203, 213, 225), anchor="mm")
         cf = font(28)
@@ -391,8 +404,8 @@ def vertical_overlay(
     d.rectangle((0, 0, W, 178), fill=NAVY + (225,))
     d.rectangle((0, 0, W, 8), fill=RED + (255,))
     d.text((54, 62), MASTHEAD, font=font(52), fill=WHITE, anchor="lm")
-    d.rounded_rectangle((54, 108, 220, 154), 23, fill=RED + (255,))
-    d.text((137, 131), MASTHEAD_SUB, font=font(28), fill=WHITE, anchor="mm")
+    d.rounded_rectangle((54, 108, 228, 152), 4, fill=RED + (255,))
+    d.text((141, 130), MASTHEAD_SUB, font=latin_font(24), fill=WHITE, anchor="mm")
 
     stamp = _bdt_stamp(now)
     d.rounded_rectangle((W - 390, 48, W - 44, 102), 8, fill=(0, 0, 0, 190))
@@ -494,69 +507,158 @@ def _download(url):
     return img
 
 
-def news_photo(url, rights_verified, category, fallback_dir="assets/fallback"):
-    """Verified source photo, else our own category picture, else a plain brand card."""
+def news_photo(url, rights_verified, category, fallback_dir="assets/fallback", used_keys=None):
+    """Verified source photo, else our own category picture, else a luxury dark editorial canvas."""
     if url and rights_verified:
         try:
             return _download(url), False
         except Exception as e:
             log.warning("source image failed: %s", e)
+    used = used_keys or set()
     for name in (category or "general", "general"):
         path = os.path.join(fallback_dir, f"{name}.jpg")
-        if os.path.isfile(path):
+        if os.path.isfile(path) and f"local:{os.path.realpath(path)}" not in used:
             with Image.open(path) as src:
                 return src.convert("RGB"), True
-    card = Image.new("RGB", (1080, 810), NAVY)
+    # Luxury obsidian broadcast canvas (never flat bright yellow)
+    card = Image.new("RGB", (1080, 1350), OBSIDIAN)
     d = ImageDraw.Draw(card)
-    d.text((540, 350), MASTHEAD, font=font(96), fill=WHITE, anchor="mm")
-    d.rounded_rectangle((415, 420, 665, 482), 31, fill=RED)
-    d.text((540, 451), MASTHEAD_SUB, font=font(34), fill=WHITE, anchor="mm")
+    for y in range(1350):
+        t = y / 1349.0
+        r = int(10 + 10 * (1 - t))
+        g = int(14 + 18 * (1 - t))
+        b = int(26 + 26 * (1 - t))
+        d.line((0, y, 1080, y), fill=(r, g, b))
+    # Subtle architectural hairline grid
+    for x in range(0, 1080, 90):
+        d.line((x, 0, x, 1350), fill=(255, 255, 255, 10) if card.mode == "RGBA" else (24, 32, 48), width=1)
+    for y in range(0, 1350, 90):
+        d.line((0, y, 1080, y), fill=(24, 32, 48), width=1)
+    d.ellipse((280, 290, 800, 810), outline=(58, 66, 86), width=2)
+    d.text((540, 520), MONOGRAM_CHAR, font=font(240), fill=(36, 46, 68), anchor="mm")
     return card, True
 
 
-def photocard(headline, photo, illustrative=False, category_label="", source_name=""):
-    """1080x1350 JPEG bytes: photo on top, masthead 'বাংলার ভয়েস' / '২৪ নিউজ', headline,
-    domain + first-comment CTA, and mandatory full credit line."""
-    W, H, PH = 1080, 1350, 770
-    img = Image.new("RGB", (W, H), NAVY)
+def photocard(
+    headline,
+    photo,
+    illustrative=False,
+    category_label="",
+    source_name="",
+    is_breaking=False,
+    when=None,
+):
+    """Luxury NYT/Reuters/BBC Bangla 1080x1350 JPEG bytes:
+    - Top-left masthead: 'বাংলার ভয়েস' / uppercase '24 NEWS'
+    - Top-right dynamic BDT publication timestamp + optional 'প্রতীকী ছবি'
+    - Full-bleed crisp central photo with deep high-contrast editorial scrim
+    - Dynamic category eyebrow + monumental headline
+    - High-contrast luxury gold 'বিস্তারিত প্রথম কমেন্টে →' CTA + banglarvoice24news.com
+    - Strictly 'বাংলার ভয়েস' source line (no 'সূত্র:', no 'ডেস্ক')
+    - Circular bottom-right monogram 'ব'
+    - Mobile-friendly readable attribution footer line
+    """
+    W, H = 1080, 1350
+    img = Image.new("RGB", (W, H), (5, 8, 15))
     try:
-        fitted = ImageOps.fit(photo, (W, PH), method=Image.Resampling.LANCZOS)
+        # Full-bleed hero photograph (central area unobstructed & crisp)
+        fitted = ImageOps.fit(photo, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.25))
         img.paste(fitted, (0, 0))
         fitted.close()
-        grad = Image.new("L", (1, 280))
-        grad.putdata([int(255 * (i / 279) ** 1.4) for i in range(280)])
-        grad_full = grad.resize((W, 280))
-        overlay_navy = Image.new("RGB", (W, 280), NAVY)
-        img.paste(overlay_navy, (0, PH - 280), grad_full)
-        grad.close()
-        grad_full.close()
-        overlay_navy.close()
+
+        # Subtle top scrim for crisp masthead & dateline legibility
+        top_h = 220
+        top_mask = Image.new("L", (1, top_h))
+        top_mask.putdata([int(175 * (1 - i / (top_h - 1)) ** 1.6) for i in range(top_h)])
+        top_full = top_mask.resize((W, top_h))
+        top_veil = Image.new("RGB", (W, top_h), (5, 8, 15))
+        img.paste(top_veil, (0, 0), top_full)
+        top_mask.close()
+        top_full.close()
+        top_veil.close()
+
+        # Deep velvety luxury bottom scrim for effortless contrast over any photo
+        bot_h = 680
+        bot_mask = Image.new("L", (1, bot_h))
+        bot_mask.putdata([int(248 * min(1.0, (i / (bot_h - 1)) ** 1.45 * 1.12)) for i in range(bot_h)])
+        bot_full = bot_mask.resize((W, bot_h))
+        bot_veil = Image.new("RGB", (W, bot_h), (5, 8, 15))
+        img.paste(bot_veil, (0, H - bot_h), bot_full)
+        bot_mask.close()
+        bot_full.close()
+        bot_veil.close()
 
         d = ImageDraw.Draw(img)
-        # Masthead with "২৪ নিউজ" subtly underneath
-        d.rounded_rectangle((36, 34, 322, 146), 14, fill=NAVY + (238,), outline=GOLD, width=2)
-        d.text((179, 72), MASTHEAD, font=font(38), fill=WHITE, anchor="mm")
-        d.rounded_rectangle((104, 102, 254, 138), 18, fill=RED)
-        d.text((179, 120), MASTHEAD_SUB, font=font(22), fill=WHITE, anchor="mm")
 
-        if category_label:
-            cf = font(26)
-            cw = int(cf.getlength(category_label)) + 36
-            d.rounded_rectangle((36, PH - 66, 36 + cw, PH - 18), 6, fill=GOLD)
-            d.text((36 + cw // 2, PH - 42), category_label, font=cf, fill=NAVY, anchor="mm")
+        # Top luxury crimson + antique gold accent hairline
+        d.rectangle((0, 0, W, 6), fill=CRIMSON)
+        d.rectangle((0, 6, W, 8), fill=GOLD)
+
+        # Top-Left Masthead Plate: বাংলার ভয়েস / 24 NEWS
+        d.rectangle((56, 48, 344, 154), fill=(9, 14, 24), outline=GOLD, width=2)
+        d.rectangle((56, 48, 63, 154), fill=CRIMSON)
+        d.text((204, 86), MASTHEAD, font=font(36), fill=WHITE, anchor="mm")
+        d.rectangle((108, 114, 300, 144), fill=CRIMSON)
+        d.text((204, 129), MASTHEAD_SUB, font=latin_font(19), fill=WHITE, anchor="mm")
+
+        # Top-Right Dynamic BDT Timestamp + optional illustrative tag
+        stamp = _bdt_stamp(when)
+        tf = latin_font(18)
+        tw = int(tf.getlength(stamp)) + 34
+        d.rectangle((W - 56 - tw, 50, W - 56, 94), fill=(9, 14, 24), outline=(140, 120, 62), width=1)
+        d.rectangle((W - 56 - tw, 50, W - 56 - tw + 4, 94), fill=GOLD)
+        d.text((W - 56 - tw // 2 + 2, 72), stamp, font=tf, fill=WHITE, anchor="mm")
 
         if illustrative:
-            lf = font(28)
-            lw = int(lf.getlength("প্রতীকী ছবি")) + 32
-            d.rounded_rectangle((W - 36 - lw, 40, W - 36, 94), 8, fill=(11, 22, 48), outline=WHITE, width=2)
-            d.text((W - 36 - lw // 2, 67), "প্রতীকী ছবি", font=lf, fill=WHITE, anchor="mm")
+            lf = font(21)
+            lw = int(lf.getlength("প্রতীকী ছবি")) + 30
+            d.rectangle((W - 56 - lw, 106, W - 56, 146), fill=(9, 14, 24), outline=(226, 232, 240), width=1)
+            d.text((W - 56 - lw // 2, 126), "প্রতীকী ছবি", font=lf, fill=WHITE, anchor="mm")
 
+        # Measure bottom layout from bottom upward for exact breathing room
+        bottom_margin = 52
+        credit_font = font_regular(21)
+        credit_lines = _wrap_truncate(CREDIT_LINE, credit_font, W - 210, max_lines=2)
+        credit_h = len(credit_lines) * 30
+        footer_top = H - bottom_margin - credit_h - 46
+
+        # Hairline gold divider above footer
+        d.rectangle((56, footer_top - 18, W - 56, footer_top - 16), fill=(168, 138, 62))
+
+        # Source line: strictly 'বাংলার ভয়েস' (or cleaned non-desk source)
+        src_clean = clean_source_label(source_name)
+        sf = font(23)
+        d.text((56, footer_top + 10), src_clean, font=sf, fill=WHITE, anchor="lm")
+
+        # Readable mobile-friendly attribution line
+        for i, line in enumerate(credit_lines):
+            d.text((56, footer_top + 42 + i * 30), line, font=credit_font, fill=(226, 232, 240), anchor="lm")
+
+        # Bottom-right circular monogram seal: strictly 'ব'
+        mono_cx, mono_cy, mono_r = W - 88, footer_top + 38, 34
+        d.ellipse((mono_cx - mono_r, mono_cy - mono_r, mono_cx + mono_r, mono_cy + mono_r), fill=(10, 16, 28), outline=GOLD, width=2)
+        d.ellipse((mono_cx - mono_r + 5, mono_cy - mono_r + 5, mono_cx + mono_r - 5, mono_cy + mono_r - 5), outline=(140, 118, 56), width=1)
+        d.text((mono_cx, mono_cy - 1), MONOGRAM_CHAR, font=font(34), fill=(243, 217, 126), anchor="mm")
+
+        # Enhanced luxury CTA bar: 'বিস্তারিত প্রথম কমেন্টে →' + domain
+        cta_y = footer_top - 84
+        cta_font = font(24)
+        cta_label = f"{CTA_LABEL_BN}  →"
+        cta_w = int(cta_font.getlength(cta_label)) + 48
+        d.rectangle((56, cta_y, 56 + cta_w, cta_y + 50), fill=(229, 193, 88))
+        d.rectangle((56, cta_y, 62, cta_y + 50), fill=CRIMSON)
+        d.text((56 + cta_w // 2 + 2, cta_y + 25), cta_label, font=cta_font, fill=(7, 11, 20), anchor="mm")
+
+        dom_font = latin_font(22)
+        d.text((56 + cta_w + 26, cta_y + 25), DOMAIN, font=dom_font, fill=(241, 245, 249), anchor="lm")
+
+        # Headline (dynamically scaled bold Bengali typography)
         lines = None
         hf = None
-        chosen_size = 36
-        for size in range(64, 35, -4):
+        chosen_size = 40
+        for size in range(62, 34, -4):
             trial_font = font(size)
-            wrapped = _wrap(headline, trial_font, W - 120)
+            wrapped = _wrap(headline, trial_font, W - 120, max_lines=3)
             if wrapped:
                 lines, hf, chosen_size = wrapped, trial_font, size
                 break
@@ -565,31 +667,36 @@ def photocard(headline, photo, illustrative=False, category_label="", source_nam
             hf = font(chosen_size)
             lines = _wrap_truncate(headline, hf, W - 120, max_lines=3)
 
-        d.rectangle((60, 795, 180, 803), fill=RED)
+        line_h = int(chosen_size * 1.38)
+        headline_top = cta_y - 28 - len(lines) * line_h
         for i, line in enumerate(lines):
-            d.text((60, 834 + i * int(chosen_size * 1.42)), line, font=hf, fill=WHITE)
+            # Subtle crisp shadow for maximum legibility
+            d.text((58, headline_top + i * line_h + 3), line, font=hf, fill=(0, 0, 0))
+            d.text((56, headline_top + i * line_h), line, font=hf, fill=WHITE)
 
-        if source_name:
-            sf = font(24)
-            d.text((60, H - 182), f"সূত্র: {source_name[:40]}", font=sf, fill=(203, 213, 225), anchor="lm")
+        # Eyebrow metadata row: optional BREAKING + dynamic Category
+        chip_y = headline_top - 58
+        cx = 56
+        if is_breaking:
+            bf = latin_font(20)
+            bw = int(bf.getlength("BREAKING")) + 46
+            d.rectangle((cx, chip_y, cx + bw, chip_y + 40), fill=CRIMSON)
+            d.ellipse((cx + 12, chip_y + 15, cx + 22, chip_y + 25), fill=WHITE)
+            d.text((cx + 30 + (bw - 42) // 2, chip_y + 20), "BREAKING", font=bf, fill=WHITE, anchor="mm")
+            cx += bw + 14
 
-        # Footer: domain + CTA + mandatory full credit line
-        d.rectangle((0, H - 152, W, H), fill=NAVY_DARK)
-        d.rectangle((0, H - 152, W, H - 147), fill=RED)
-        d.text(
-            (W // 2, H - 114),
-            f"{DOMAIN} | বিস্তারিত প্রথম কমেন্টে",
-            font=font(30),
-            fill=WHITE,
-            anchor="mm",
-        )
-        cf_bot = font(22)
-        credit_lines = _wrap_truncate(CREDIT_LINE, cf_bot, W - 80, max_lines=2)
-        for i, line in enumerate(credit_lines):
-            d.text((W // 2, H - 64 + i * 30), line, font=cf_bot, fill=(203, 213, 225), anchor="mm")
+        if category_label:
+            cf = font(22)
+            cw = int(cf.getlength(category_label)) + 36
+            d.rectangle((cx, chip_y, cx + cw, chip_y + 40), fill=(11, 16, 28), outline=(196, 168, 84), width=1)
+            d.rectangle((cx, chip_y, cx + 4, chip_y + 40), fill=GOLD)
+            d.text((cx + cw // 2 + 2, chip_y + 20), category_label, font=cf, fill=WHITE, anchor="mm")
+
+        # Bottom crimson hairline completes the editorial frame
+        d.rectangle((0, H - 6, W, H), fill=CRIMSON)
 
         buf = io.BytesIO()
-        img.save(buf, "JPEG", quality=90, optimize=True)
+        img.save(buf, "JPEG", quality=93, optimize=True)
         return buf.getvalue()
     finally:
         img.close()

@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1080, height=1350, initial-scale=1" />
-  <title>Banglar Voice Editorial Quiz / Cutout Card</title>
+  <title>Banglar Voice — Editorial Quiz / Feature Card</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=Noto+Sans+Bengali:wght@500;600;700&family=Noto+Serif+Bengali:wght@600;700&family=Playfair+Display:wght@600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@600;700;800&family=Playfair+Display:wght@600;700&display=swap"
     rel="stylesheet"
   />
   <style>
@@ -17,18 +17,21 @@
       height: 1350px;
       overflow: hidden;
       background: {{BG_COLOR}};
-      color: #111827;
+      color: #0b132b;
       -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
     .canvas {
       position: relative;
       width: 1080px;
       height: 1350px;
-      padding: 60px;
+      padding: 56px 56px 48px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       background: {{BG_COLOR}};
+      border-top: 6px solid #c81e2b;
+      border-bottom: 6px solid #0b132b;
     }
     .header {
       text-align: center;
@@ -38,58 +41,86 @@
       gap: 16px;
       z-index: 3;
     }
-    .kicker {
+    .masthead-plate {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
-      padding: 6px 18px;
-      border-radius: 999px;
+      gap: 14px;
+      padding: 10px 24px;
+      border-radius: 2px;
       background: #0b132b;
+      border-left: 5px solid #c81e2b;
       color: #ffffff;
-      font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
-      font-size: 18px;
+      box-shadow: 0 10px 24px rgba(11, 19, 43, 0.18);
+    }
+    .masthead-main {
+      font-family: 'Noto Serif Bengali', 'Noto Sans Bengali', serif;
+      font-size: 26px;
       font-weight: 700;
-      letter-spacing: 0.03em;
+      line-height: 1.15;
     }
-    .kicker-sub {
-      padding: 1px 10px;
-      border-radius: 999px;
-      background: #c81e2b;
-      font-size: 14px;
-    }
-    .kicker-breaking {
-      display: {{BREAKING_DISPLAY}};
-      padding: 1px 10px;
-      border-radius: 999px;
+    .masthead-sub {
+      padding: 3px 12px;
+      border-radius: 2px;
       background: #c81e2b;
       font-family: 'Inter', sans-serif;
       font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #ffffff;
+    }
+    .kicker-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .breaking-badge {
+      display: {{BREAKING_DISPLAY}};
+      align-items: center;
+      padding: 4px 12px;
+      border-radius: 2px;
+      background: #c81e2b;
+      color: #ffffff;
+      font-family: 'Inter', sans-serif;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.10em;
+    }
+    .category-badge {
+      display: {{CATEGORY_DISPLAY}};
+      align-items: center;
+      padding: 4px 14px;
+      border-radius: 2px;
+      background: rgba(11, 19, 43, 0.08);
+      border-left: 3px solid #c81e2b;
+      font-family: 'Noto Sans Bengali', sans-serif;
+      font-size: 18px;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      color: #0b132b;
     }
     .timestamp-meta {
       font-family: 'Inter', 'Noto Sans Bengali', sans-serif;
       font-size: 15px;
-      font-weight: 600;
-      letter-spacing: 0.04em;
-      color: rgba(17, 24, 39, 0.72);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: rgba(11, 19, 43, 0.78);
+      font-variant-numeric: tabular-nums;
     }
     .headline {
       font-family: 'Noto Serif Bengali', 'Playfair Display', serif;
-      font-size: 62px;
+      font-size: 58px;
       font-weight: 700;
       line-height: 1.24;
-      color: #111827;
-      max-width: 900px;
-      letter-spacing: -0.01em;
+      color: #0b132b;
+      max-width: 920px;
     }
     .stage {
       position: relative;
       flex: 1 1 auto;
       display: flex;
-      align-items: flex-end;
+      align-items: center;
       justify-content: center;
-      margin: 24px 0 20px;
+      margin: 22px 0 20px;
       z-index: 2;
     }
     .cutout-grid {
@@ -97,68 +128,117 @@
       width: 100%;
       height: 100%;
       display: flex;
-      align-items: flex-end;
+      align-items: center;
       justify-content: center;
       flex-wrap: wrap;
-      gap: 18px;
+      gap: 20px;
     }
     .cutout-item {
-      height: 540px;
+      height: 520px;
       max-width: 460px;
       object-fit: contain;
-      filter: drop-shadow(0 18px 28px rgba(17, 24, 39, 0.22));
+      filter: drop-shadow(0 18px 28px rgba(11, 19, 43, 0.24));
     }
     .framed-item {
       width: 310px;
       height: 410px;
       object-fit: cover;
       object-position: center 18%;
-      border-radius: 160px 160px 24px 24px;
-      border: 6px solid rgba(255, 255, 255, 0.92);
-      box-shadow: 0 20px 38px rgba(17, 24, 39, 0.20);
+      border-radius: 160px 160px 18px 18px;
+      border: 6px solid rgba(255, 255, 255, 0.96);
+      box-shadow: 0 20px 38px rgba(11, 19, 43, 0.22);
     }
-    .footer {
-      border-top: 1.5px solid rgba(17, 24, 39, 0.16);
-      padding-top: 16px;
+    .cta-row {
       display: flex;
-      align-items: flex-end;
+      align-items: center;
       justify-content: space-between;
-      gap: 20px;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-bottom: 14px;
       z-index: 3;
     }
-    .credits { display: flex; flex-direction: column; gap: 3px; max-width: 820px; }
-    .domain-line {
-      font-family: 'Inter', 'Noto Sans Bengali', sans-serif;
-      font-size: 18px;
+    .cta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 22px 10px 18px;
+      border-radius: 3px;
+      border-left: 5px solid #c81e2b;
+      background: #0b132b;
+      color: #f6de8a;
+      font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+      font-size: 21px;
+      font-weight: 700;
+      box-shadow: 0 8px 22px rgba(11, 19, 43, 0.20);
+    }
+    .cta-arrow {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #d4af37;
+      color: #0b132b;
+    }
+    .domain-mark {
+      font-family: 'Inter', sans-serif;
+      font-size: 19px;
+      font-weight: 700;
+      color: #0b132b;
+      letter-spacing: 0.03em;
+    }
+    .footer {
+      border-top: 1.5px solid rgba(11, 19, 43, 0.24);
+      padding-top: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      z-index: 3;
+    }
+    .credits { display: flex; flex-direction: column; gap: 5px; max-width: 840px; }
+    .source-line {
+      font-family: 'Noto Serif Bengali', 'Noto Sans Bengali', serif;
+      font-size: 22px;
       font-weight: 700;
       color: #0b132b;
     }
     .mandatory-credit {
       font-family: 'Noto Sans Bengali', sans-serif;
-      font-size: 13.5px;
+      font-size: 18px;
       font-weight: 500;
-      line-height: 1.35;
-      color: rgba(17, 24, 39, 0.68);
+      line-height: 1.4;
+      color: rgba(11, 19, 43, 0.86);
     }
     .monogram {
       flex-shrink: 0;
-      width: 52px; height: 52px;
+      width: 60px;
+      height: 60px;
       border-radius: 50%;
-      border: 1.5px solid rgba(17, 24, 39, 0.35);
-      display: flex; align-items: center; justify-content: center;
+      border: 2px solid #0b132b;
+      background: #0b132b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       font-family: 'Noto Serif Bengali', serif;
-      font-size: 26px; font-weight: 700;
-      color: rgba(17, 24, 39, 0.65);
+      font-size: 30px;
+      font-weight: 700;
+      color: #f6de8a;
+      box-shadow: inset 0 0 0 4px rgba(212, 175, 55, 0.35);
     }
   </style>
 </head>
 <body>
   <div class="canvas">
     <div class="header">
-      <div class="kicker">
-        <span>বাংলার ভয়েস</span>
-        <span class="kicker-sub">২৪ নিউজ</span>
-        <span class="kicker-breaking">BREAKING</span>
+      <div class="masthead-plate">
+        <span class="masthead-main">{{MASTHEAD}}</span>
+        <span class="masthead-sub">{{MASTHEAD_SUB}}</span>
+      </div>
+      <div class="kicker-row">
+        <span class="breaking-badge">BREAKING</span>
+        <span class="category-badge">{{CATEGORY}}</span>
       </div>
       <div class="timestamp-meta">{{TIMESTAMP_BDT}}</div>
       <h1 class="headline" id="headline">{{HEADLINE}}</h1>
@@ -170,12 +250,27 @@
       </div>
     </div>
 
-    <div class="footer">
-      <div class="credits">
-        <div class="domain-line">banglarvoice24news.com &nbsp;|&nbsp; {{FOOTER_META}}</div>
-        <div class="mandatory-credit">{{CREDIT_LINE}}</div>
+    <div>
+      <div class="cta-row">
+        <div class="cta-pill">
+          <span>{{CTA_TEXT}}</span>
+          <span class="cta-arrow" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14"></path>
+              <path d="m12 5 7 7-7 7"></path>
+            </svg>
+          </span>
+        </div>
+        <span class="domain-mark">{{DOMAIN}}</span>
       </div>
-      <div class="monogram">বা</div>
+
+      <div class="footer">
+        <div class="credits">
+          <div class="source-line">{{SOURCE_LINE}}</div>
+          <div class="mandatory-credit">{{CREDIT_LINE}}</div>
+        </div>
+        <div class="monogram">{{MONOGRAM}}</div>
+      </div>
     </div>
   </div>
   <script>
@@ -183,7 +278,7 @@
       var h = document.getElementById('headline');
       if (!h) return;
       var textLen = (h.textContent || '').trim().length;
-      var size = textLen > 85 ? 42 : textLen > 60 ? 48 : textLen > 40 ? 56 : 62;
+      var size = textLen > 90 ? 40 : textLen > 65 ? 46 : textLen > 42 ? 52 : 58;
       h.style.fontSize = size + 'px';
       var maxBlockH = 260;
       while (size > 34 && h.getBoundingClientRect().height > maxBlockH) {
