@@ -2161,7 +2161,6 @@ export async function checkVideoDailyQuota(): Promise<VideoQuotaStatusRecord> {
 export function getYouTubeLiveState(
   tenantId: string = DEFAULT_DB_TENANT_ID,
 ): YouTubeLiveStateRecord | null {
-  const db = getDb();
   const row = db
     .prepare(
       `SELECT youtube_live_video_id, youtube_broadcast_status, is_live_now, vod_url,
@@ -2190,7 +2189,6 @@ export function saveYouTubeLiveState(
   entry: Omit<YouTubeLiveStateRecord, 'updatedAtUtc'> & { updatedAtUtc?: string },
   tenantId: string = DEFAULT_DB_TENANT_ID,
 ): YouTubeLiveStateRecord {
-  const db = getDb();
   const updatedAtUtc = entry.updatedAtUtc ?? new Date().toISOString();
   db.prepare(
     `INSERT OR REPLACE INTO youtube_live_state

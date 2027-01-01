@@ -1935,10 +1935,10 @@ async function startServer() {
     const switches = getKillSwitchMap(tenantId);
     const liveState = getYouTubeLiveState(tenantId);
     const frozen = Boolean(switches.emergency_broadcast_freeze);
+    const latestVideoId = listYouTubeVideos(1, tenantId)[0]?.youtubeVideoId;
     const latestVod =
       liveState?.vodUrl ||
-      listYouTubeVideos(1, tenantId)[0]?.youtubeUrl ||
-      null;
+      (latestVideoId ? `https://www.youtube.com/watch?v=${latestVideoId}` : null);
     const isLiveNow = Boolean(liveState?.isLiveNow && !frozen);
     res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=60');
     return res.json({
@@ -1977,7 +1977,10 @@ async function startServer() {
       }
 
       const switches = getKillSwitchMap(tenantId);
-      const latestVodFallback = listYouTubeVideos(1, tenantId)[0]?.youtubeUrl ?? null;
+      const latestVideoId = listYouTubeVideos(1, tenantId)[0]?.youtubeVideoId;
+      const latestVodFallback = latestVideoId
+        ? `https://www.youtube.com/watch?v=${latestVideoId}`
+        : null;
 
       const lookup = await fetchYouTubeVideoLiveDetails(rawId, tenantId);
       if (!lookup.ok || !lookup.details) {
