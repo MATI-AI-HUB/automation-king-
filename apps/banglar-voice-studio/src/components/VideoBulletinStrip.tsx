@@ -8,6 +8,9 @@ export interface BroadcastBulletinItem {
   youtube16x9Id?: string | null;
   youtube9x16Id?: string | null;
   publishedAt?: string | null;
+  isLiveNow?: boolean;
+  youtubeBroadcastStatus?: 'upcoming' | 'live' | 'ended_vod' | null;
+  vodUrl?: string | null;
 }
 
 interface VideoBulletinStripProps {
@@ -84,8 +87,18 @@ export function VideoBulletinStrip({ items, lang = 'bn' }: VideoBulletinStripPro
                         <Play className="ml-0.5 h-5 w-5 fill-current" aria-hidden="true" />
                       </span>
                     </div>
-                    <span className="absolute left-2 top-2 rounded bg-[#0B0F19]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#F8FAFC]">
-                      {isVertical ? '9:16 REEL' : '16:9 HD'}
+                    <span
+                      className={`absolute left-2 top-2 rounded px-1.5 py-0.5 text-[10px] font-semibold text-[#F8FAFC] ${
+                        item.isLiveNow ? 'bg-[#DC2626]' : 'bg-[#0B0F19]/85'
+                      }`}
+                    >
+                      {item.isLiveNow
+                        ? 'LIVE NOW'
+                        : item.youtubeBroadcastStatus === 'ended_vod'
+                          ? 'VOD ARCHIVE'
+                          : isVertical
+                            ? '9:16 REEL'
+                            : '16:9 HD'}
                     </span>
                   </button>
                 )}

@@ -36,9 +36,15 @@ import { DEFAULT_SEMANTIC_ENTITIES } from './normalizerCore.ts';
 import { DEFAULT_RBAC_ROLES } from './policyGate.ts';
 import type {
   AdminRoleName,
+  AgentAutonomyTier,
+  AiAgentConfigRecord,
+  AiAgentRunRecord,
   AiProviderKeyMetadata,
   BroadcastPackageRecord,
   CadenceType,
+  ChannelCircuitBreakerRecord,
+  CircuitBreakerChannel,
+  CircuitBreakerState,
   ComplianceAuditLogRecord,
   DbBackendMode,
   EpaperEditionRecord,
@@ -50,7 +56,10 @@ import type {
   PublicArticleRecord,
   RbacRoleRecord,
   SocialPublishLogRecord,
+  VideoQuotaStatusRecord,
   VisualType,
+  YouTubeBroadcastStatus,
+  YouTubeLiveStateRecord,
   YouTubeVideoRecord,
 } from './types.ts';
 
@@ -191,6 +200,22 @@ function createFreshMultiTenantSqliteSchema(): void {
       reviewed_by_role TEXT,
       reviewed_at_utc INTEGER,
       review_note TEXT,
+      ai_missing_fields_json TEXT NOT NULL DEFAULT '[]',
+      ai_feedback_bn TEXT,
+      ai_score INTEGER,
+      needs_info_at_utc INTEGER,
+      supabase_report_id TEXT,
+      requires_authority_approval INTEGER NOT NULL DEFAULT 0,
+      media_kind TEXT NOT NULL DEFAULT 'image',
+      video_url TEXT,
+      video_storage_path TEXT,
+      video_mime_type TEXT,
+      video_size_bytes INTEGER,
+      video_duration_sec INTEGER,
+      is_breaking INTEGER NOT NULL DEFAULT 0,
+      parent_ref TEXT,
+      update_seq INTEGER NOT NULL DEFAULT 1,
+      public_media_url TEXT,
       created_at_utc INTEGER NOT NULL
     );
 
@@ -342,6 +367,54 @@ function createFreshMultiTenantSqliteSchema(): void {
       passcode_salt TEXT NOT NULL,
       claimed_by_role TEXT NOT NULL,
       claimed_at_utc INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_agent_config (
+      tenant_id TEXT PRIMARY KEY DEFAULT 'banglarvoice-main',
+      autonomy_tier TEXT NOT NULL DEFAULT 'assisted_hitl',
+      fast_track_min_score INTEGER NOT NULL DEFAULT 92,
+      max_retry_attempts INTEGER NOT NULL DEFAULT 3,
+      updated_by_role TEXT NOT NULL DEFAULT 'system',
+      updated_at_utc INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS channel_circuit_breakers (
+      tenant_id TEXT NOT NULL DEFAULT 'banglarvoice-main',
+      channel TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'closed',
+      failure_count INTEGER NOT NULL DEFAULT 0,
+      failure_threshold INTEGER NOT NULL DEFAULT 3,
+      cooldown_seconds INTEGER NOT NULL DEFAULT 300,
+      opened_until_utc INTEGER,
+      last_error TEXT,
+      updated_at_utc INTEGER NOT NULL,
+      PRIMARY KEY (tenant_id, channel)
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_agent_runs (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL DEFAULT 'banglarvoice-main',
+      idempotency_key TEXT NOT NULL,
+      submission_id TEXT,
+      decision TEXT NOT NULL,
+      status TEXT NOT NULL,
+      attempt_count INTEGER NOT NULL DEFAULT 1,
+      channels_json TEXT NOT NULL DEFAULT '[]',
+      last_error TEXT,
+      created_at_utc INTEGER NOT NULL,
+      UNIQUE (tenant_id, idempotency_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS youtube_live_state (
+      tenant_id TEXT PRIMARY KEY DEFAULT 'banglarvoice-main',
+      youtube_live_video_id TEXT NOT NULL,
+      youtube_broadcast_status TEXT NOT NULL DEFAULT 'upcoming',
+      is_live_now INTEGER NOT NULL DEFAULT 0,
+      vod_url TEXT,
+      title_bn TEXT NOT NULL DEFAULT '',
+      article_id TEXT,
+      thumbnail_url TEXT,
+      updated_at_utc TEXT NOT NULL
     );
   `);
 }
@@ -557,6 +630,22 @@ function migrateLegacySqliteTablesIfNeeded(): void {
         ['reviewed_by_role', 'TEXT'],
         ['reviewed_at_utc', 'INTEGER'],
         ['review_note', 'TEXT'],
+        ['ai_missing_fields_json', "TEXT NOT NULL DEFAULT '[]'"],
+        ['ai_feedback_bn', 'TEXT'],
+        ['ai_score', 'INTEGER'],
+        ['needs_info_at_utc', 'INTEGER'],
+        ['supabase_report_id', 'TEXT'],
+        ['requires_authority_approval', 'INTEGER NOT NULL DEFAULT 0'],
+        ['media_kind', "TEXT NOT NULL DEFAULT 'image'"],
+        ['video_url', 'TEXT'],
+        ['video_storage_path', 'TEXT'],
+        ['video_mime_type', 'TEXT'],
+        ['video_size_bytes', 'INTEGER'],
+        ['video_duration_sec', 'INTEGER'],
+        ['is_breaking', 'INTEGER NOT NULL DEFAULT 0'],
+        ['parent_ref', 'TEXT'],
+        ['update_seq', 'INTEGER NOT NULL DEFAULT 1'],
+        ['public_media_url', 'TEXT'],
       ]) {
         if (!tableHasColumn('field_submissions', col)) {
           db.exec(`ALTER TABLE field_submissions ADD COLUMN ${col} ${def};`);
@@ -715,6 +804,20 @@ export function ensureTenantBootstrapped(tenantId: string = DEFAULT_DB_TENANT_ID
       nowUtc,
     );
   }
+
+  db.prepare(
+    `INSERT OR IGNORE INTO ai_agent_config (tenant_id, autonomy_tier, fast_track_min_score, max_retry_attempts, updated_by_role, updated_at_utc)
+     VALUES (?, 'assisted_hitl', 92, 3, 'system', ?)`,
+  ).run(safeTenantId, nowUtc);
+
+  const seedBreakerStmt = db.prepare(
+    `INSERT OR IGNORE INTO channel_circuit_breakers (tenant_id, channel, state, failure_count, failure_threshold, cooldown_seconds, opened_until_utc, last_error, updated_at_utc)
+     VALUES (?, ?, 'closed', 0, ?, ?, NULL, NULL, ?)`,
+  );
+  seedBreakerStmt.run(safeTenantId, 'facebook', 3, 900, nowUtc);
+  seedBreakerStmt.run(safeTenantId, 'telegram', 3, 300, nowUtc);
+  seedBreakerStmt.run(safeTenantId, 'supabase', 5, 120, nowUtc);
+  seedBreakerStmt.run(safeTenantId, 'video_queue', 3, 300, nowUtc);
 
   bootstrappedTenants.add(safeTenantId);
   return safeTenantId;
@@ -1477,6 +1580,1011 @@ export function setKillSwitchState(
   }
 }
 
+type UnifiedReviewStatus = FieldSubmissionRecord['reviewStatus'];
+
+export async function uploadReporterImageToPublicStorage(
+  imageBuffer: Buffer,
+  filename: string,
+  contentType = 'image/jpeg',
+): Promise<{ uploaded: boolean; publicUrl?: string; reason?: string }> {
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  const bucket = (process.env.SUPABASE_STORAGE_BUCKET ?? 'banglar-voice-media').trim() || 'banglar-voice-media';
+  if (!supabaseUrl || !serviceKey) {
+    return { uploaded: false, reason: 'supabase_unconfigured' };
+  }
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 80);
+  const objectKey = `reporter-verified/${safeName}`;
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/storage/v1/object/${encodeURIComponent(bucket)}/${objectKey}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': contentType,
+          'x-upsert': 'true',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        },
+        body: new Uint8Array(imageBuffer),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!res.ok) {
+      return { uploaded: false, reason: `http_${res.status}` };
+    }
+    return {
+      uploaded: true,
+      publicUrl: `${supabaseUrl}/storage/v1/object/public/${encodeURIComponent(bucket)}/${objectKey}`,
+    };
+  } catch (err) {
+    return { uploaded: false, reason: err instanceof Error ? err.message : 'upload_failed' };
+  }
+}
+
+export async function createSignedVideoUploadUrl(params: {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  draftId: string;
+}): Promise<{
+  ok: boolean;
+  signedUploadUrl?: string;
+  token?: string;
+  storagePath?: string;
+  bucket?: string;
+  reason?: string;
+}> {
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (!supabaseUrl || !serviceKey) {
+    return { ok: false, reason: 'supabase_unconfigured' };
+  }
+  const safeDraft = params.draftId.replace(/[^a-zA-Z0-9_-]+/g, '').slice(0, 40) || `v_${Date.now()}`;
+  const safeFile = params.filename.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64) || 'clip.mp4';
+  const objectPath = `staff/${safeDraft}/${Date.now()}-${safeFile}`;
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/storage/v1/object/upload/sign/field-media/${objectPath}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (!res.ok) {
+      return { ok: false, reason: `http_${res.status}` };
+    }
+    const data = (await res.json().catch(() => ({}))) as { url?: string; token?: string };
+    const signedPath = String(data.url ?? '');
+    if (!signedPath) {
+      return { ok: false, reason: 'missing_signed_url' };
+    }
+    const fullSignedUrl = signedPath.startsWith('http')
+      ? signedPath
+      : `${supabaseUrl}/storage/v1${signedPath.startsWith('/') ? '' : '/'}${signedPath}`;
+    return {
+      ok: true,
+      signedUploadUrl: fullSignedUrl,
+      token: data.token,
+      storagePath: objectPath,
+      bucket: 'field-media',
+    };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : 'sign_failed' };
+  }
+}
+
+export function getAiAgentConfig(tenantId: string = DEFAULT_DB_TENANT_ID): AiAgentConfigRecord {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const row = db
+    .prepare(
+      `SELECT autonomy_tier, fast_track_min_score, max_retry_attempts, updated_by_role, updated_at_utc
+       FROM ai_agent_config WHERE tenant_id = ?`,
+    )
+    .get(safeTenantId) as
+    | {
+        autonomy_tier: AgentAutonomyTier;
+        fast_track_min_score: number;
+        max_retry_attempts: number;
+        updated_by_role: string;
+        updated_at_utc: number;
+      }
+    | undefined;
+  return {
+    autonomyTier: row?.autonomy_tier === 'policy_fast_track' ? 'policy_fast_track' : 'assisted_hitl',
+    fastTrackMinScore: row?.fast_track_min_score ?? 92,
+    maxRetryAttempts: row?.max_retry_attempts ?? 3,
+    updatedByRole: row?.updated_by_role ?? 'system',
+    updatedAtUtc: new Date(row?.updated_at_utc ?? Date.now()).toISOString(),
+  };
+}
+
+export function setAiAgentConfig(
+  params: { autonomyTier: AgentAutonomyTier; fastTrackMinScore?: number; updatedByRole: string },
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): AiAgentConfigRecord {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const now = Date.now();
+  const minScore = Math.max(80, Math.min(100, Math.round(params.fastTrackMinScore ?? 92)));
+  db.prepare(
+    `UPDATE ai_agent_config
+     SET autonomy_tier = ?, fast_track_min_score = ?, updated_by_role = ?, updated_at_utc = ?
+     WHERE tenant_id = ?`,
+  ).run(params.autonomyTier, minScore, params.updatedByRole, now, safeTenantId);
+
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (supabaseUrl && serviceKey) {
+    void fetch(`${supabaseUrl}/rest/v1/ai_agent_config?key=eq.default`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Profile': 'public',
+      },
+      body: JSON.stringify({
+        autonomy_tier: params.autonomyTier,
+        fast_track_min_score: minScore,
+        updated_by: params.updatedByRole,
+        updated_at: new Date(now).toISOString(),
+      }),
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => undefined);
+  }
+  return getAiAgentConfig(safeTenantId);
+}
+
+export function listChannelCircuitBreakers(
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): ChannelCircuitBreakerRecord[] {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const rows = db
+    .prepare(
+      `SELECT channel, state, failure_count, failure_threshold, cooldown_seconds, opened_until_utc, last_error, updated_at_utc
+       FROM channel_circuit_breakers WHERE tenant_id = ? ORDER BY channel ASC`,
+    )
+    .all(safeTenantId) as Array<{
+    channel: CircuitBreakerChannel;
+    state: CircuitBreakerState;
+    failure_count: number;
+    failure_threshold: number;
+    cooldown_seconds: number;
+    opened_until_utc: number | null;
+    last_error: string | null;
+    updated_at_utc: number;
+  }>;
+  return rows.map((r) => ({
+    channel: r.channel,
+    state: r.state,
+    failureCount: r.failure_count,
+    failureThreshold: r.failure_threshold,
+    cooldownSeconds: r.cooldown_seconds,
+    openedUntilUtc: r.opened_until_utc ? new Date(r.opened_until_utc).toISOString() : null,
+    lastError: r.last_error ?? null,
+    updatedAtUtc: new Date(r.updated_at_utc).toISOString(),
+  }));
+}
+
+export function recordLocalCircuitOutcome(
+  channel: CircuitBreakerChannel,
+  ok: boolean,
+  errorText: string | null = null,
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): void {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const now = Date.now();
+  const row = db
+    .prepare(
+      `SELECT failure_count, failure_threshold, cooldown_seconds FROM channel_circuit_breakers WHERE tenant_id = ? AND channel = ?`,
+    )
+    .get(safeTenantId, channel) as
+    | { failure_count: number; failure_threshold: number; cooldown_seconds: number }
+    | undefined;
+  if (!row) return;
+  if (ok) {
+    db.prepare(
+      `UPDATE channel_circuit_breakers
+       SET state = 'closed', failure_count = 0, opened_until_utc = NULL, updated_at_utc = ?
+       WHERE tenant_id = ? AND channel = ?`,
+    ).run(now, safeTenantId, channel);
+    return;
+  }
+  const nextFailures = row.failure_count + 1;
+  const shouldOpen = nextFailures >= row.failure_threshold;
+  db.prepare(
+    `UPDATE channel_circuit_breakers
+     SET state = ?, failure_count = ?, opened_until_utc = ?, last_error = ?, updated_at_utc = ?
+     WHERE tenant_id = ? AND channel = ?`,
+  ).run(
+    shouldOpen ? 'open' : 'closed',
+    nextFailures,
+    shouldOpen ? now + row.cooldown_seconds * 1000 : null,
+    (errorText ?? 'unknown_error').slice(0, 300),
+    now,
+    safeTenantId,
+    channel,
+  );
+}
+
+export function resetChannelCircuitBreaker(
+  channel: CircuitBreakerChannel,
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): ChannelCircuitBreakerRecord[] {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  db.prepare(
+    `UPDATE channel_circuit_breakers
+     SET state = 'closed', failure_count = 0, opened_until_utc = NULL, last_error = NULL, updated_at_utc = ?
+     WHERE tenant_id = ? AND channel = ?`,
+  ).run(Date.now(), safeTenantId, channel);
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (supabaseUrl && serviceKey) {
+    void fetch(`${supabaseUrl}/rest/v1/rpc/record_channel_outcome`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({ p_channel: channel, p_ok: true }),
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => undefined);
+  }
+  return listChannelCircuitBreakers(safeTenantId);
+}
+
+export function recordLocalAgentRun(
+  entry: {
+    idempotencyKey: string;
+    submissionId: string | null;
+    decision: string;
+    status: AiAgentRunRecord['status'];
+    channels: string[];
+    lastError?: string | null;
+  },
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): void {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO ai_agent_runs (id, tenant_id, idempotency_key, submission_id, decision, status, attempt_count, channels_json, last_error, created_at_utc)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+     ON CONFLICT(tenant_id, idempotency_key) DO UPDATE SET
+       decision = excluded.decision,
+       status = excluded.status,
+       attempt_count = ai_agent_runs.attempt_count + 1,
+       channels_json = excluded.channels_json,
+       last_error = excluded.last_error`,
+  ).run(
+    `run_${now}_${crypto.randomBytes(3).toString('hex')}`,
+    safeTenantId,
+    entry.idempotencyKey,
+    entry.submissionId,
+    entry.decision,
+    entry.status,
+    JSON.stringify(entry.channels),
+    entry.lastError ?? null,
+    now,
+  );
+}
+
+export function listLocalAgentRuns(
+  limit = 20,
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): AiAgentRunRecord[] {
+  const safeTenantId = ensureTenantBootstrapped(tenantId);
+  const rows = db
+    .prepare(
+      `SELECT id, idempotency_key, submission_id, decision, status, attempt_count, channels_json, last_error, created_at_utc
+       FROM ai_agent_runs WHERE tenant_id = ? ORDER BY created_at_utc DESC LIMIT ?`,
+    )
+    .all(safeTenantId, limit) as Array<{
+    id: string;
+    idempotency_key: string;
+    submission_id: string | null;
+    decision: string;
+    status: AiAgentRunRecord['status'];
+    attempt_count: number;
+    channels_json: string;
+    last_error: string | null;
+    created_at_utc: number;
+  }>;
+  return rows.map((r) => {
+    let channels: string[] = [];
+    try {
+      const parsed = JSON.parse(r.channels_json);
+      if (Array.isArray(parsed)) channels = parsed.map(String);
+    } catch {
+      channels = [];
+    }
+    return {
+      id: r.id,
+      idempotencyKey: r.idempotency_key,
+      submissionId: r.submission_id,
+      decision: r.decision,
+      status: r.status,
+      attemptCount: r.attempt_count,
+      channels,
+      lastError: r.last_error,
+      createdAtUtc: new Date(r.created_at_utc).toISOString(),
+    };
+  });
+}
+
+function resolveDurablePublicImageUrl(record: FieldSubmissionRecord): string | null {
+  const candidates = [record.publicMediaUrl, record.imagePreviewUrl];
+  for (const raw of candidates) {
+    const u = String(raw ?? '').trim();
+    if (!u || !u.startsWith('https://')) continue;
+    // Never treat private/expiring signed Storage URLs as durable public article covers
+    if (u.includes('/storage/v1/object/sign/') || u.includes('/storage/v1/object/authenticated/')) {
+      continue;
+    }
+    return u;
+  }
+  return null;
+}
+
+export async function mirrorFieldSubmissionToCanonicalSupabase(
+  record: FieldSubmissionRecord,
+): Promise<{ synced: boolean; reportId?: string; reason?: string }> {
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (!supabaseUrl || !serviceKey) {
+    return { synced: false, reason: 'supabase_unconfigured' };
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Profile': 'public',
+    'Accept-Profile': 'public',
+  };
+  try {
+    let reporterId = (process.env.DEFAULT_REPORTER_PROFILE_ID ?? '').trim();
+    if (!reporterId) {
+      const profRes = await fetch(
+        `${supabaseUrl}/rest/v1/profiles?select=id&order=created_at.asc&limit=1`,
+        { headers, signal: AbortSignal.timeout(5000) },
+      );
+      if (profRes.ok) {
+        const profs = (await profRes.json().catch(() => [])) as Array<{ id?: string }>;
+        reporterId = profs[0]?.id ?? '';
+      }
+    }
+    if (!reporterId) {
+      return { synced: false, reason: 'no_profile_id' };
+    }
+
+    const canonicalStatus =
+      record.reviewStatus === 'needs_info'
+        ? 'needs_info'
+        : record.reviewStatus === 'ready_for_approval'
+          ? 'ready_for_approval'
+          : record.reviewStatus === 'approved'
+            ? 'approved_for_live'
+            : record.reviewStatus === 'rejected'
+              ? 'rejected'
+              : 'pending_review';
+
+    const durablePublicImg = resolveDurablePublicImageUrl(record);
+    const mediaUrls: string[] = [];
+    if (durablePublicImg) mediaUrls.push(durablePublicImg);
+    if (record.videoStoragePath) mediaUrls.push(record.videoStoragePath);
+    else if (record.videoUrl && /^https:\/\//i.test(record.videoUrl)) mediaUrls.push(record.videoUrl);
+
+    const payload: Record<string, unknown> = {
+      reporter_id: reporterId,
+      title: record.headlineBn,
+      description: record.summaryBn || record.headlineBn,
+      media_urls: mediaUrls,
+      location: record.locationBn,
+      captured_at: record.createdAtUtc,
+      status: canonicalStatus,
+      source_submission_id: record.id,
+      credit_attribution: record.taslCredit || record.reporterName,
+      is_breaking: Boolean(record.isBreaking),
+      parent_ref: record.parentRef ?? null,
+      update_seq: record.updateSeq ?? 1,
+      media_kind: record.mediaKind ?? 'image',
+      video_storage_path: record.videoStoragePath ?? null,
+      video_url: record.videoUrl ?? null,
+      video_duration_sec: record.videoDurationSec ?? null,
+      video_mime_type: record.videoMimeType ?? null,
+      video_size_bytes: record.videoSizeBytes ?? null,
+      public_media_url: durablePublicImg,
+    };
+
+    let res = await fetch(
+      `${supabaseUrl}/rest/v1/field_reports?on_conflict=source_submission_id`,
+      {
+        method: 'POST',
+        headers: {
+          ...headers,
+          Prefer: 'resolution=merge-duplicates,return=representation',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    // Graceful fallback if new columns migration hasn't been pushed yet
+    if (res.status === 400) {
+      const legacyPayload = {
+        reporter_id: payload.reporter_id,
+        title: payload.title,
+        description: payload.description,
+        media_urls: payload.media_urls,
+        location: payload.location,
+        captured_at: payload.captured_at,
+        status: payload.status,
+        source_submission_id: payload.source_submission_id,
+        credit_attribution: payload.credit_attribution,
+      };
+      res = await fetch(
+        `${supabaseUrl}/rest/v1/field_reports?on_conflict=source_submission_id`,
+        {
+          method: 'POST',
+          headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=representation' },
+          body: JSON.stringify(legacyPayload),
+          signal: AbortSignal.timeout(6000),
+        },
+      );
+    }
+    if (!res.ok) {
+      recordLocalCircuitOutcome('supabase', false, `field_reports_http_${res.status}`);
+      return { synced: false, reason: `http_${res.status}` };
+    }
+    recordLocalCircuitOutcome('supabase', true);
+    const rows = (await res.json().catch(() => [])) as Array<{ id?: string }>;
+    const reportId = rows[0]?.id;
+    if (reportId) {
+      db.prepare(`UPDATE field_submissions SET supabase_report_id = ? WHERE id = ?`).run(
+        reportId,
+        record.id,
+      );
+    }
+    return { synced: true, reportId };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'network_error';
+    recordLocalCircuitOutcome('supabase', false, msg);
+    return { synced: false, reason: msg };
+  }
+}
+
+const DEFAULT_VIDEO_DAILY_QUOTA_LIMIT = 5;
+
+export function getVideoDailyQuotaLimit(): number {
+  const parsed = Number.parseInt(String(process.env.VIDEO_DAILY_QUOTA_LIMIT ?? ''), 10);
+  if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 20) return parsed;
+  return DEFAULT_VIDEO_DAILY_QUOTA_LIMIT;
+}
+
+function getBdtDateParts(now: Date = new Date()): { bdtDate: string; dayStartIso: string; dayEndIso: string; nextMorningIso: string } {
+  const bdtMs = now.getTime() + 6 * 60 * 60 * 1000;
+  const bdt = new Date(bdtMs);
+  const y = bdt.getUTCFullYear();
+  const m = String(bdt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(bdt.getUTCDate()).padStart(2, '0');
+  const bdtDate = `${y}-${m}-${d}`;
+  const startUtcMs = Date.UTC(y, bdt.getUTCMonth(), bdt.getUTCDate(), 0, 0, 0) - 6 * 60 * 60 * 1000;
+  const endUtcMs = startUtcMs + 24 * 60 * 60 * 1000;
+  const nextMorningUtcMs = endUtcMs + 8 * 60 * 60 * 1000; // Next day 08:00 BDT slot
+  return {
+    bdtDate,
+    dayStartIso: new Date(startUtcMs).toISOString(),
+    dayEndIso: new Date(endUtcMs).toISOString(),
+    nextMorningIso: new Date(nextMorningUtcMs).toISOString(),
+  };
+}
+
+export async function checkVideoDailyQuota(): Promise<VideoQuotaStatusRecord> {
+  const dailyLimit = getVideoDailyQuotaLimit();
+  const { bdtDate, dayStartIso, dayEndIso } = getBdtDateParts();
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (!supabaseUrl || !serviceKey) {
+    return {
+      bdtDate,
+      dailyLimit,
+      usedToday: 0,
+      remaining: dailyLimit,
+      quotaAvailable: true,
+      articlesUncapped: true,
+    };
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Profile': 'public',
+    'Accept-Profile': 'public',
+  };
+  try {
+    const rpcRes = await fetch(`${supabaseUrl}/rest/v1/rpc/check_video_daily_quota`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ p_daily_limit: dailyLimit, p_bdt_date: bdtDate }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (rpcRes.ok) {
+      const data = (await rpcRes.json().catch(() => null)) as Record<string, unknown> | null;
+      if (data && typeof data.used_today === 'number') {
+        const usedToday = Math.max(0, Number(data.used_today));
+        return {
+          bdtDate: String(data.bdt_date ?? bdtDate),
+          dailyLimit: Number(data.daily_limit ?? dailyLimit),
+          usedToday,
+          remaining: Math.max(0, Number(data.remaining ?? dailyLimit - usedToday)),
+          quotaAvailable: Boolean(data.quota_available),
+          articlesUncapped: true,
+        };
+      }
+    }
+    // Fallback REST count if migration RPC is not pushed yet
+    const cntRes = await fetch(
+      `${supabaseUrl}/rest/v1/video_generation_jobs?select=id&status=in.(queued,scripting,rendering,needs_review,publishing,published)&created_at=gte.${encodeURIComponent(dayStartIso)}&created_at=lt.${encodeURIComponent(dayEndIso)}`,
+      { headers, signal: AbortSignal.timeout(5000) },
+    );
+    if (cntRes.ok) {
+      const rows = (await cntRes.json().catch(() => [])) as Array<{ id?: string }>;
+      const usedToday = rows.length;
+      return {
+        bdtDate,
+        dailyLimit,
+        usedToday,
+        remaining: Math.max(0, dailyLimit - usedToday),
+        quotaAvailable: usedToday < dailyLimit,
+        articlesUncapped: true,
+      };
+    }
+  } catch {
+    // Fail-open on read error so we don't halt articles; DB partial unique index guards dupes
+  }
+  return {
+    bdtDate,
+    dailyLimit,
+    usedToday: 0,
+    remaining: dailyLimit,
+    quotaAvailable: true,
+    articlesUncapped: true,
+  };
+}
+
+export function getYouTubeLiveState(
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): YouTubeLiveStateRecord | null {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT youtube_live_video_id, youtube_broadcast_status, is_live_now, vod_url,
+              title_bn, article_id, thumbnail_url, updated_at_utc
+         FROM youtube_live_state
+        WHERE tenant_id = ?`,
+    )
+    .get(tenantId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const statusRaw = String(row.youtube_broadcast_status ?? 'upcoming');
+  const youtubeBroadcastStatus: YouTubeBroadcastStatus =
+    statusRaw === 'live' || statusRaw === 'ended_vod' ? statusRaw : 'upcoming';
+  return {
+    youtubeLiveVideoId: String(row.youtube_live_video_id ?? ''),
+    youtubeBroadcastStatus,
+    isLiveNow: Boolean(row.is_live_now),
+    vodUrl: row.vod_url ? String(row.vod_url) : null,
+    titleBn: String(row.title_bn ?? ''),
+    articleId: row.article_id ? String(row.article_id) : null,
+    thumbnailUrl: row.thumbnail_url ? String(row.thumbnail_url) : null,
+    updatedAtUtc: String(row.updated_at_utc ?? ''),
+  };
+}
+
+export function saveYouTubeLiveState(
+  entry: Omit<YouTubeLiveStateRecord, 'updatedAtUtc'> & { updatedAtUtc?: string },
+  tenantId: string = DEFAULT_DB_TENANT_ID,
+): YouTubeLiveStateRecord {
+  const db = getDb();
+  const updatedAtUtc = entry.updatedAtUtc ?? new Date().toISOString();
+  db.prepare(
+    `INSERT OR REPLACE INTO youtube_live_state
+      (tenant_id, youtube_live_video_id, youtube_broadcast_status, is_live_now, vod_url, title_bn, article_id, thumbnail_url, updated_at_utc)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    tenantId,
+    entry.youtubeLiveVideoId,
+    entry.youtubeBroadcastStatus,
+    entry.isLiveNow ? 1 : 0,
+    entry.vodUrl ?? null,
+    entry.titleBn,
+    entry.articleId ?? null,
+    entry.thumbnailUrl ?? null,
+    updatedAtUtc,
+  );
+  return { ...entry, updatedAtUtc };
+}
+
+export async function syncYouTubeLiveBroadcastToCloud(params: {
+  youtubeLiveVideoId: string;
+  youtubeBroadcastStatus: YouTubeBroadcastStatus;
+  isLiveNow: boolean;
+  vodUrl: string | null;
+  titleBn: string;
+  thumbnailUrl?: string | null;
+  articleId?: string | null;
+  tenantId?: string;
+}): Promise<{ synced: boolean; videoRowId?: string; articlePatched?: boolean; reason?: string }> {
+  const tenantId = params.tenantId ?? DEFAULT_DB_TENANT_ID;
+  if (!isValidYoutubeVideoId(params.youtubeLiveVideoId)) {
+    return { synced: false, reason: 'invalid_youtube_video_id' };
+  }
+  const nowIso = new Date().toISOString();
+  const watchUrl = `https://www.youtube.com/watch?v=${params.youtubeLiveVideoId}`;
+  const embedUrl = `https://www.youtube-nocookie.com/embed/${params.youtubeLiveVideoId}?rel=0`;
+  const effectiveVodUrl = params.youtubeBroadcastStatus === 'ended_vod' ? (params.vodUrl || watchUrl) : null;
+
+  saveYouTubeLiveState(
+    {
+      youtubeLiveVideoId: params.youtubeLiveVideoId,
+      youtubeBroadcastStatus: params.youtubeBroadcastStatus,
+      isLiveNow: params.isLiveNow,
+      vodUrl: effectiveVodUrl,
+      titleBn: params.titleBn,
+      articleId: params.articleId ?? null,
+      thumbnailUrl: params.thumbnailUrl ?? null,
+      updatedAtUtc: nowIso,
+    },
+    tenantId,
+  );
+
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (!supabaseUrl || !serviceKey) {
+    return { synced: false, reason: 'supabase_unconfigured' };
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Profile': 'public',
+    'Accept-Profile': 'public',
+  };
+
+  try {
+    // Upsert live or ended VOD archive into public.videos using non-partial UNIQUE (youtube_id)
+    const videoBase = {
+      youtube_id: params.youtubeLiveVideoId,
+      title_bn: params.titleBn,
+      category_key: 'national',
+      thumbnail_url: params.thumbnailUrl || `https://i.ytimg.com/vi/${params.youtubeLiveVideoId}/hqdefault.jpg`,
+      video_url: effectiveVodUrl || watchUrl,
+      embed_url: embedUrl,
+      is_live: params.isLiveNow,
+      status: params.isLiveNow ? 'live' : 'published',
+      published_at: nowIso,
+      updated_at: nowIso,
+    };
+    const videoExtended = {
+      ...videoBase,
+      youtube_live_video_id: params.youtubeLiveVideoId,
+      youtube_broadcast_status: params.youtubeBroadcastStatus,
+      is_live_now: params.isLiveNow,
+      vod_url: effectiveVodUrl,
+    };
+    let vidRes = await fetch(`${supabaseUrl}/rest/v1/videos?on_conflict=youtube_id`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify(videoExtended),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (vidRes.status === 400) {
+      // Fallback if live/VOD columns migration is not pushed yet
+      vidRes = await fetch(`${supabaseUrl}/rest/v1/videos?on_conflict=youtube_id`, {
+        method: 'POST',
+        headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(videoBase),
+        signal: AbortSignal.timeout(6000),
+      });
+    }
+    let videoRowId: string | undefined;
+    if (vidRes.ok) {
+      const rows = (await vidRes.json().catch(() => [])) as Array<{ id?: string }>;
+      videoRowId = rows[0]?.id;
+      recordLocalCircuitOutcome('supabase', true);
+    } else {
+      recordLocalCircuitOutcome('supabase', false, `videos_live_http_${vidRes.status}`);
+    }
+
+    // Patch linked article(s) so Reader & TV apps flip is_live_now immediately
+    let articlePatched = false;
+    const artPatchFilter = params.articleId
+      ? `id=eq.${encodeURIComponent(params.articleId)}`
+      : `youtube_live_video_id=eq.${encodeURIComponent(params.youtubeLiveVideoId)}`;
+    const artRes = await fetch(`${supabaseUrl}/rest/v1/articles?${artPatchFilter}`, {
+      method: 'PATCH',
+      headers: { ...headers, Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        youtube_live_video_id: params.youtubeLiveVideoId,
+        youtube_broadcast_status: params.youtubeBroadcastStatus,
+        is_live_now: params.isLiveNow,
+        vod_url: effectiveVodUrl,
+        updated_at: nowIso,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    articlePatched = artRes.ok;
+
+    return { synced: vidRes.ok, videoRowId, articlePatched };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'network_error';
+    recordLocalCircuitOutcome('supabase', false, msg);
+    return { synced: false, reason: msg };
+  }
+}
+
+async function enqueueApprovedReporterVideoJob(
+  supabaseUrl: string,
+  headers: Record<string, string>,
+  articleId: string,
+  record: FieldSubmissionRecord,
+  actorRole: string,
+): Promise<{
+  queued: boolean;
+  jobId?: string;
+  jobStatus?: 'queued' | 'deferred_quota';
+  idempotencyKey?: string;
+  reason?: string;
+}> {
+  const hasVideo = record.mediaKind === 'video' || Boolean(record.videoStoragePath || record.videoUrl);
+  if (!hasVideo) return { queued: false, reason: 'not_video' };
+
+  const idempotencyKey = `vidjob:${articleId}:${record.id}:${record.updateSeq ?? 1}`;
+  const quota = await checkVideoDailyQuota();
+  const { bdtDate, nextMorningIso } = getBdtDateParts();
+  const targetStatus: 'queued' | 'deferred_quota' = quota.quotaAvailable ? 'queued' : 'deferred_quota';
+
+  const basePayload = {
+    article_id: articleId,
+    title: record.headlineBn,
+    status: targetStatus,
+    caption_bn: record.summaryBn || record.headlineBn,
+    next_attempt_at: targetStatus === 'deferred_quota' ? nextMorningIso : new Date().toISOString(),
+    script_json: {
+      source: 'reporter_video_hitl',
+      idempotency_key: idempotencyKey,
+      submission_id: record.id,
+      supabase_report_id: record.supabaseReportId ?? null,
+      video_storage_path: record.videoStoragePath ?? null,
+      video_url: record.videoUrl ?? null,
+      video_mime_type: record.videoMimeType ?? null,
+      video_duration_sec: record.videoDurationSec ?? null,
+      video_size_bytes: record.videoSizeBytes ?? null,
+      is_breaking: Boolean(record.isBreaking),
+      parent_ref: record.parentRef ?? null,
+      update_seq: record.updateSeq ?? 1,
+      approved_by: actorRole,
+      quota_status: quota,
+    },
+  };
+
+  try {
+    let res = await fetch(`${supabaseUrl}/rest/v1/video_generation_jobs`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=representation' },
+      body: JSON.stringify({
+        ...basePayload,
+        idempotency_key: idempotencyKey,
+        quota_slot_date: bdtDate,
+        scheduled_for: basePayload.next_attempt_at,
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.status === 400) {
+      // Fallback if deferred_quota / idempotency_key migration is pending
+      res = await fetch(`${supabaseUrl}/rest/v1/video_generation_jobs`, {
+        method: 'POST',
+        headers: { ...headers, Prefer: 'return=representation' },
+        body: JSON.stringify({
+          ...basePayload,
+          status: 'queued',
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+    }
+    if (res.status === 409) {
+      return { queued: true, jobStatus: targetStatus, idempotencyKey, reason: 'already_active_job' };
+    }
+    if (!res.ok) {
+      recordLocalCircuitOutcome('video_queue', false, `http_${res.status}`);
+      return { queued: false, idempotencyKey, reason: `http_${res.status}` };
+    }
+    recordLocalCircuitOutcome('video_queue', true);
+    const rows = (await res.json().catch(() => [])) as Array<{ id?: string; status?: string }>;
+    const resolvedStatus = rows[0]?.status === 'deferred_quota' ? 'deferred_quota' : targetStatus;
+    return {
+      queued: true,
+      jobId: rows[0]?.id,
+      jobStatus: resolvedStatus,
+      idempotencyKey,
+      reason: resolvedStatus === 'deferred_quota' ? `daily_video_quota_full:${quota.usedToday}/${quota.dailyLimit}` : 'queued_within_quota',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'network_error';
+    recordLocalCircuitOutcome('video_queue', false, msg);
+    return { queued: false, idempotencyKey, reason: msg };
+  }
+}
+
+export async function publishApprovedSubmissionToPublicArticles(
+  record: FieldSubmissionRecord,
+  actorRole: string,
+): Promise<{
+  published: boolean;
+  articleId?: string;
+  videoJobQueued?: boolean;
+  videoJobId?: string;
+  videoJobStatus?: 'queued' | 'deferred_quota';
+  videoIdempotencyKey?: string;
+  articlesUncapped?: boolean;
+  reason?: string;
+}> {
+  const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (!supabaseUrl || !serviceKey) {
+    return { published: false, reason: 'supabase_unconfigured' };
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Profile': 'public',
+    'Accept-Profile': 'public',
+  };
+  const slugBase = record.id.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 48);
+  const nowIso = new Date().toISOString();
+  const durablePublicImg = resolveDurablePublicImageUrl(record);
+  const isBreaking = Boolean(record.isBreaking);
+
+  const extendedFields = {
+    is_breaking: isBreaking,
+    ...(isBreaking ? { breaking_verified_at: nowIso } : {}),
+    parent_ref: record.parentRef ?? null,
+    update_seq: record.updateSeq ?? 1,
+    media_kind: record.mediaKind ?? 'image',
+    video_url: record.videoUrl ?? null,
+  };
+
+  try {
+    // 1. If linked to canonical public.field_reports, PATCH the pending article
+    if (record.supabaseReportId) {
+      const basePatch = {
+        title_bn: record.headlineBn,
+        content_bn: record.summaryBn || record.headlineBn,
+        excerpt_bn: (record.summaryBn || record.headlineBn).slice(0, 200),
+        featured_image: durablePublicImg,
+        image_rights_verified: Boolean(record.licenseVerified && durablePublicImg),
+        status: 'published',
+        workflow_status: 'published',
+        editorial_status: 'published',
+        verification_status: 'verified',
+        human_verified: true,
+        published_at: nowIso,
+        review_reason: `approved_by:${actorRole}`,
+        updated_at: nowIso,
+      };
+      let patchRes = await fetch(
+        `${supabaseUrl}/rest/v1/articles?field_report_id=eq.${encodeURIComponent(record.supabaseReportId)}`,
+        {
+          method: 'PATCH',
+          headers: { ...headers, Prefer: 'return=representation' },
+          body: JSON.stringify({ ...basePatch, ...extendedFields }),
+          signal: AbortSignal.timeout(6000),
+        },
+      );
+      if (patchRes.status === 400) {
+        patchRes = await fetch(
+          `${supabaseUrl}/rest/v1/articles?field_report_id=eq.${encodeURIComponent(record.supabaseReportId)}`,
+          {
+            method: 'PATCH',
+            headers: { ...headers, Prefer: 'return=representation' },
+            body: JSON.stringify({ ...basePatch, is_breaking: isBreaking }),
+            signal: AbortSignal.timeout(6000),
+          },
+        );
+      }
+      if (patchRes.ok) {
+        const updated = (await patchRes.json().catch(() => [])) as Array<{ id?: string }>;
+        if (updated[0]?.id) {
+          recordLocalCircuitOutcome('supabase', true);
+          const vJob = await enqueueApprovedReporterVideoJob(supabaseUrl, headers, updated[0].id, record, actorRole);
+          return {
+            published: true,
+            articleId: updated[0].id,
+            videoJobQueued: vJob.queued,
+            videoJobId: vJob.jobId,
+            videoJobStatus: vJob.jobStatus,
+            videoIdempotencyKey: vJob.idempotencyKey,
+            articlesUncapped: true,
+          };
+        }
+      }
+    }
+
+    // 2. Otherwise upsert directly into public.articles so Web, Cards, Video & TV Playout see it immediately
+    const baseInsert = {
+      slug: `field-${slugBase}`,
+      field_report_id: record.supabaseReportId ?? null,
+      title_bn: record.headlineBn,
+      content_bn: record.summaryBn || record.headlineBn,
+      excerpt_bn: (record.summaryBn || record.headlineBn).slice(0, 200),
+      category_key: 'national',
+      category: 'national',
+      featured_image: durablePublicImg,
+      image_rights_verified: Boolean(record.licenseVerified && durablePublicImg),
+      source_name: record.reporterName || 'Field Reporter',
+      source_url: record.sourceCitation || null,
+      status: 'published',
+      workflow_status: 'published',
+      editorial_status: 'published',
+      verification_status: 'verified',
+      human_verified: true,
+      origin: 'manual',
+      source_type: 'editorial',
+      published_at: nowIso,
+      review_reason: `approved_by:${actorRole}`,
+    };
+    let insertRes = await fetch(
+      `${supabaseUrl}/rest/v1/articles?on_conflict=slug`,
+      {
+        method: 'POST',
+        headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify({ ...baseInsert, ...extendedFields }),
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (insertRes.status === 400) {
+      insertRes = await fetch(
+        `${supabaseUrl}/rest/v1/articles?on_conflict=slug`,
+        {
+          method: 'POST',
+          headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=representation' },
+          body: JSON.stringify({ ...baseInsert, is_breaking: isBreaking }),
+          signal: AbortSignal.timeout(6000),
+        },
+      );
+    }
+    if (!insertRes.ok) {
+      recordLocalCircuitOutcome('supabase', false, `articles_http_${insertRes.status}`);
+      return { published: false, reason: `http_${insertRes.status}` };
+    }
+    recordLocalCircuitOutcome('supabase', true);
+    const inserted = (await insertRes.json().catch(() => [])) as Array<{ id?: string }>;
+    const articleId = inserted[0]?.id;
+    const vJob = articleId
+      ? await enqueueApprovedReporterVideoJob(supabaseUrl, headers, articleId, record, actorRole)
+      : { queued: false };
+    return {
+      published: true,
+      articleId,
+      videoJobQueued: vJob.queued,
+      videoJobId: vJob.jobId,
+      videoJobStatus: vJob.jobStatus,
+      videoIdempotencyKey: vJob.idempotencyKey,
+      articlesUncapped: true,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'network_error';
+    recordLocalCircuitOutcome('supabase', false, msg);
+    return { published: false, reason: msg };
+  }
+}
+
 export function saveFieldSubmission(
   entry: {
     id: string;
@@ -1497,25 +2605,63 @@ export function saveFieldSubmission(
     imagePreviewUrl: string;
     policyPassed: boolean;
     policyViolations: string[];
-    reviewStatus?: 'pending_human_approval' | 'approved' | 'rejected';
+    reviewStatus?: UnifiedReviewStatus;
     reviewedByRole?: string | null;
     reviewedAtUtc?: number | null;
     reviewNote?: string | null;
+    aiMissingFields?: string[];
+    aiFeedbackBn?: string | null;
+    aiScore?: number | null;
+    needsInfoAtUtc?: number | null;
+    supabaseReportId?: string | null;
+    requiresAuthorityApproval?: boolean;
+    mediaKind?: 'image' | 'video' | 'mixed';
+    videoUrl?: string | null;
+    videoStoragePath?: string | null;
+    videoMimeType?: string | null;
+    videoSizeBytes?: number | null;
+    videoDurationSec?: number | null;
+    isBreaking?: boolean;
+    parentRef?: string | null;
+    updateSeq?: number;
+    publicMediaUrl?: string | null;
   },
   tenantId: string = DEFAULT_DB_TENANT_ID,
 ): FieldSubmissionRecord {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const now = Date.now();
-  const reviewStatus = entry.reviewStatus ?? 'pending_human_approval';
+  const reviewStatus: UnifiedReviewStatus = entry.reviewStatus ?? 'pending_review';
   const reviewedByRole = entry.reviewedByRole ?? null;
   const reviewedAtUtc = entry.reviewedAtUtc ?? null;
   const reviewNote = entry.reviewNote ?? null;
+  const aiMissingFields = entry.aiMissingFields ?? [];
+  const aiFeedbackBn = entry.aiFeedbackBn ?? null;
+  const aiScore = entry.aiScore ?? null;
+  const needsInfoAtUtc = entry.needsInfoAtUtc ?? null;
+  const supabaseReportId = entry.supabaseReportId ?? null;
+  const requiresAuthorityApproval = Boolean(entry.requiresAuthorityApproval);
+  const mediaKind = entry.mediaKind ?? 'image';
+  const videoUrl = entry.videoUrl ?? null;
+  const videoStoragePath = entry.videoStoragePath ?? null;
+  const videoMimeType = entry.videoMimeType ?? null;
+  const videoSizeBytes = entry.videoSizeBytes ?? null;
+  const videoDurationSec = entry.videoDurationSec ?? null;
+  const isBreaking = Boolean(entry.isBreaking);
+  const parentRef = entry.parentRef?.trim() || null;
+  const updateSeq = Math.max(1, Math.round(entry.updateSeq ?? 1));
+  const publicMediaUrl =
+    entry.publicMediaUrl?.trim() ||
+    (entry.imagePreviewUrl.startsWith('https://') ? entry.imagePreviewUrl : null);
+
   db.prepare(
     `INSERT OR REPLACE INTO field_submissions
      (id, tenant_id, reporter_name, location_bn, headline_bn, summary_bn, source_citation, visual_type, mandatory_screen_label_bn,
       license_verified, license_proof_url, tasl_credit, exif_verified, exif_summary, c2pa_status, phash_hex, image_preview_url,
-      policy_passed, policy_violations_json, review_status, reviewed_by_role, reviewed_at_utc, review_note, created_at_utc)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      policy_passed, policy_violations_json, review_status, reviewed_by_role, reviewed_at_utc, review_note,
+      ai_missing_fields_json, ai_feedback_bn, ai_score, needs_info_at_utc, supabase_report_id, requires_authority_approval,
+      media_kind, video_url, video_storage_path, video_mime_type, video_size_bytes, video_duration_sec,
+      is_breaking, parent_ref, update_seq, public_media_url, created_at_utc)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     entry.id,
     safeTenantId,
@@ -1540,6 +2686,22 @@ export function saveFieldSubmission(
     reviewedByRole,
     reviewedAtUtc,
     reviewNote,
+    JSON.stringify(aiMissingFields),
+    aiFeedbackBn,
+    aiScore,
+    needsInfoAtUtc,
+    supabaseReportId,
+    requiresAuthorityApproval ? 1 : 0,
+    mediaKind,
+    videoUrl,
+    videoStoragePath,
+    videoMimeType,
+    videoSizeBytes,
+    videoDurationSec,
+    isBreaking ? 1 : 0,
+    parentRef,
+    updateSeq,
+    publicMediaUrl,
     now,
   );
 
@@ -1581,6 +2743,22 @@ export function saveFieldSubmission(
     reviewedByRole,
     reviewedAtUtc: reviewedAtUtc ? new Date(reviewedAtUtc).toISOString() : null,
     reviewNote,
+    aiMissingFields,
+    aiFeedbackBn,
+    aiScore,
+    needsInfoAtUtc: needsInfoAtUtc ? new Date(needsInfoAtUtc).toISOString() : null,
+    supabaseReportId,
+    requiresAuthorityApproval,
+    mediaKind,
+    videoUrl,
+    videoStoragePath,
+    videoMimeType,
+    videoSizeBytes,
+    videoDurationSec,
+    isBreaking,
+    parentRef,
+    updateSeq,
+    publicMediaUrl,
     syncStatus: 'synced',
     createdAtUtc: new Date(now).toISOString(),
   };
@@ -1588,21 +2766,26 @@ export function saveFieldSubmission(
 
 export function setFieldSubmissionReviewStatus(
   id: string,
-  reviewStatus: 'pending_human_approval' | 'approved' | 'rejected',
+  reviewStatus: UnifiedReviewStatus,
   reviewedByRole: string,
   reviewNote: string = '',
   tenantId: string = DEFAULT_DB_TENANT_ID,
+  options: { requireUnlocked?: boolean } = {},
 ): FieldSubmissionRecord | null {
   const safeTenantId = ensureTenantBootstrapped(tenantId);
   const cleanId = id.trim();
   if (!cleanId) return null;
   const now = Date.now();
-  const res = db
-    .prepare(
-      `UPDATE field_submissions
+  // Optimistic lock prevents double-publish / conflicting approval between Studio and Admin.
+  const sql = options.requireUnlocked
+    ? `UPDATE field_submissions
        SET review_status = ?, reviewed_by_role = ?, reviewed_at_utc = ?, review_note = ?
-       WHERE id = ? AND tenant_id = ?`,
-    )
+       WHERE id = ? AND tenant_id = ? AND review_status NOT IN ('approved', 'rejected')`
+    : `UPDATE field_submissions
+       SET review_status = ?, reviewed_by_role = ?, reviewed_at_utc = ?, review_note = ?
+       WHERE id = ? AND tenant_id = ?`;
+  const res = db
+    .prepare(sql)
     .run(reviewStatus, reviewedByRole, now, reviewNote.trim().slice(0, 500), cleanId, safeTenantId);
   if (!res.changes) return null;
   const updated = listFieldSubmissions(200, safeTenantId).find((item) => item.id === cleanId) ?? null;
@@ -1651,10 +2834,13 @@ export function listFieldSubmissions(
     .prepare(
       `SELECT id, reporter_name, location_bn, headline_bn, summary_bn, source_citation, visual_type, mandatory_screen_label_bn,
               license_verified, license_proof_url, tasl_credit, exif_verified, exif_summary, c2pa_status, phash_hex, image_preview_url,
-              policy_passed, policy_violations_json, review_status, reviewed_by_role, reviewed_at_utc, review_note, created_at_utc
+              policy_passed, policy_violations_json, review_status, reviewed_by_role, reviewed_at_utc, review_note,
+              ai_missing_fields_json, ai_feedback_bn, ai_score, needs_info_at_utc, supabase_report_id, requires_authority_approval,
+              media_kind, video_url, video_storage_path, video_mime_type, video_size_bytes, video_duration_sec,
+              is_breaking, parent_ref, update_seq, public_media_url, created_at_utc
        FROM field_submissions
        WHERE tenant_id = ?
-       ORDER BY created_at_utc DESC
+       ORDER BY is_breaking DESC, created_at_utc DESC
        LIMIT ?`,
     )
     .all(safeTenantId, limit) as Array<{
@@ -1676,39 +2862,80 @@ export function listFieldSubmissions(
     image_preview_url: string;
     policy_passed: number;
     policy_violations_json: string;
-    review_status: 'pending_human_approval' | 'approved' | 'rejected' | null;
+    review_status: UnifiedReviewStatus | null;
     reviewed_by_role: string | null;
     reviewed_at_utc: number | null;
     review_note: string | null;
+    ai_missing_fields_json: string | null;
+    ai_feedback_bn: string | null;
+    ai_score: number | null;
+    needs_info_at_utc: number | null;
+    supabase_report_id: string | null;
+    requires_authority_approval: number | null;
+    media_kind: 'image' | 'video' | 'mixed' | null;
+    video_url: string | null;
+    video_storage_path: string | null;
+    video_mime_type: string | null;
+    video_size_bytes: number | null;
+    video_duration_sec: number | null;
+    is_breaking: number | null;
+    parent_ref: string | null;
+    update_seq: number | null;
+    public_media_url: string | null;
     created_at_utc: number;
   }>;
 
-  return rows.map((r) => ({
-    id: r.id,
-    reporterName: r.reporter_name,
-    locationBn: r.location_bn,
-    headlineBn: r.headline_bn,
-    summaryBn: r.summary_bn,
-    sourceCitation: r.source_citation,
-    visualType: r.visual_type,
-    mandatoryScreenLabelBn: r.mandatory_screen_label_bn,
-    licenseVerified: Boolean(r.license_verified),
-    licenseProofUrl: r.license_proof_url,
-    taslCredit: r.tasl_credit,
-    exifVerified: Boolean(r.exif_verified),
-    exifSummary: r.exif_summary,
-    c2paStatus: r.c2pa_status,
-    phashHex: r.phash_hex,
-    imagePreviewUrl: r.image_preview_url,
-    policyPassed: Boolean(r.policy_passed),
-    policyViolations: JSON.parse(r.policy_violations_json),
-    reviewStatus: r.review_status ?? 'pending_human_approval',
-    reviewedByRole: r.reviewed_by_role,
-    reviewedAtUtc: r.reviewed_at_utc ? new Date(r.reviewed_at_utc).toISOString() : null,
-    reviewNote: r.review_note,
-    syncStatus: 'synced',
-    createdAtUtc: new Date(r.created_at_utc).toISOString(),
-  }));
+  return rows.map((r) => {
+    let parsedMissing: string[] = [];
+    try {
+      const raw = JSON.parse(r.ai_missing_fields_json ?? '[]');
+      if (Array.isArray(raw)) parsedMissing = raw.map((x) => String(x));
+    } catch {
+      parsedMissing = [];
+    }
+    return {
+      id: r.id,
+      reporterName: r.reporter_name,
+      locationBn: r.location_bn,
+      headlineBn: r.headline_bn,
+      summaryBn: r.summary_bn,
+      sourceCitation: r.source_citation,
+      visualType: r.visual_type,
+      mandatoryScreenLabelBn: r.mandatory_screen_label_bn,
+      licenseVerified: Boolean(r.license_verified),
+      licenseProofUrl: r.license_proof_url,
+      taslCredit: r.tasl_credit,
+      exifVerified: Boolean(r.exif_verified),
+      exifSummary: r.exif_summary,
+      c2paStatus: r.c2pa_status,
+      phashHex: r.phash_hex,
+      imagePreviewUrl: r.image_preview_url,
+      policyPassed: Boolean(r.policy_passed),
+      policyViolations: JSON.parse(r.policy_violations_json),
+      reviewStatus: r.review_status ?? 'pending_human_approval',
+      reviewedByRole: r.reviewed_by_role,
+      reviewedAtUtc: r.reviewed_at_utc ? new Date(r.reviewed_at_utc).toISOString() : null,
+      reviewNote: r.review_note,
+      aiMissingFields: parsedMissing,
+      aiFeedbackBn: r.ai_feedback_bn ?? null,
+      aiScore: r.ai_score ?? null,
+      needsInfoAtUtc: r.needs_info_at_utc ? new Date(r.needs_info_at_utc).toISOString() : null,
+      supabaseReportId: r.supabase_report_id ?? null,
+      requiresAuthorityApproval: Boolean(r.requires_authority_approval),
+      mediaKind: r.media_kind ?? 'image',
+      videoUrl: r.video_url ?? null,
+      videoStoragePath: r.video_storage_path ?? null,
+      videoMimeType: r.video_mime_type ?? null,
+      videoSizeBytes: r.video_size_bytes ?? null,
+      videoDurationSec: r.video_duration_sec ?? null,
+      isBreaking: Boolean(r.is_breaking),
+      parentRef: r.parent_ref ?? null,
+      updateSeq: r.update_seq ?? 1,
+      publicMediaUrl: r.public_media_url ?? null,
+      syncStatus: 'synced',
+      createdAtUtc: new Date(r.created_at_utc).toISOString(),
+    };
+  });
 }
 
 // Seed initial field desk assets on disk + flagship DB if empty

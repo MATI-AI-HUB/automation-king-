@@ -1,6 +1,7 @@
 import {
   fetchChannelVideosFromYouTube,
   fetchLiveStreamInfo,
+  fetchYouTubeVideoLiveDetails,
   type YouTubeLiveStreamInfo,
 } from './server/youtubeUploader.ts';
 import 'dotenv/config';
@@ -36,21 +37,27 @@ import {
   appendComplianceAuditLog,
   BANGLADESH_PEAK_SLOTS_BDT,
   bootstrapDatabaseBridge,
+  checkVideoDailyQuota,
   compileDailyEpaperEdition,
+  createSignedVideoUploadUrl,
   deleteSemanticEntity,
+  getAiAgentConfig,
   getClaimedStaffPasscode,
   getDecryptedAiProviderKey,
   getKillSwitchMap,
   getPublicArticleBySlug,
   getSchedulerStatus,
+  getYouTubeLiveState,
   listAiProviderKeyMetadata,
   listAutopilotEnabledTenants,
   listBroadcastPackages,
+  listChannelCircuitBreakers,
   listComplianceAuditLogs,
   listEpaperEditions,
   listEpisodicMemory,
   listFieldSubmissions,
   listKillSwitches,
+  listLocalAgentRuns,
   listNewsletterSubscribers,
   listPublicArticles,
   listPublicArticleTimestamps,
@@ -60,10 +67,16 @@ import {
   listVisualPhashMemory,
   listYouTubeVideos,
   MEDIA_DIR,
+  mirrorFieldSubmissionToCanonicalSupabase,
+  publishApprovedSubmissionToPublicArticles,
+  recordLocalAgentRun,
   recordSocialPublishLog,
+  resetChannelCircuitBreaker,
   saveArticleEnglishTranslation,
   saveAiProviderKey,
+  setAiAgentConfig,
   syncArticlesFromCloud,
+  syncYouTubeLiveBroadcastToCloud,
   saveClaimedStaffPasscode,
   saveFieldSubmission,
   setAutopilotEnabled,
@@ -71,6 +84,7 @@ import {
   setKillSwitchState,
   tryClaimVideoSlotLocal,
   updateSchedulerRun,
+  uploadReporterImageToPublicStorage,
   upsertNewsletterSubscriber,
   upsertSemanticEntity,
   upsertYouTubeVideo,
@@ -86,7 +100,9 @@ import {
 } from './server/studioHealthCheck.ts';
 import type {
   AdminRoleName,
+  AgentAutonomyTier,
   CadenceType,
+  CircuitBreakerChannel,
   KillSwitchKey,
   MandatoryScreenLabelBn,
   PublicArticleRecord,
@@ -716,11 +732,22 @@ async function startServer() {
         authors: [{ name: a.sourceName }],
       };
     });
+    const liveState = getYouTubeLiveState(tenantId);
+    const switches = getKillSwitchMap(tenantId);
     const payload = {
       version: 'https://jsonfeed.org/version/1.1',
       title: 'বাংলার ভয়েস (Banglar Voice 24News)',
       home_page_url: base,
       feed_url: `${base}/api/public/feed.json?limit=${limit}&offset=${offset}`,
+      articles_uncapped: true,
+      live: liveState
+        ? {
+            youtube_live_video_id: liveState.youtubeLiveVideoId,
+            youtube_broadcast_status: liveState.youtubeBroadcastStatus,
+            is_live_now: Boolean(liveState.isLiveNow && !switches.emergency_broadcast_freeze),
+            vod_url: liveState.vodUrl,
+          }
+        : null,
       items,
       pagination: { limit, offset, count: items.length, has_more: items.length === limit },
     };
@@ -1528,12 +1555,62 @@ async function startServer() {
         }
 
         const inspection = await inspectReporterMediaBuffer(buffer, 'reporter');
-        return res.json(inspection);
+        // Promote verified photo buffer directly to public Supabase Storage so cards/portal never get broken local /api/media/ URLs
+        const localFile = path.basename(inspection.previewUrl);
+        const localPath = path.join(MEDIA_DIR, localFile);
+        const storageBytes = fs.existsSync(localPath) ? fs.readFileSync(localPath) : buffer;
+        const upload = await uploadReporterImageToPublicStorage(storageBytes, localFile, 'image/jpeg');
+        return res.json({
+          ...inspection,
+          localFallbackUrl: inspection.previewUrl,
+          publicMediaUrl: upload.uploaded && upload.publicUrl ? upload.publicUrl : null,
+          previewUrl: upload.uploaded && upload.publicUrl ? upload.publicUrl : inspection.previewUrl,
+          storageUploaded: upload.uploaded,
+          storageReason: upload.reason ?? null,
+        });
       } catch {
         return res.status(422).json({
           error: 'Failed to inspect media EXIF/C2PA metadata.',
         });
       }
+    },
+  );
+
+  // Direct-to-Supabase Storage signed upload URL for reporter video clips (0 bytes buffered on Render 512 MB RAM!)
+  app.post(
+    '/api/reporter/video-upload-url',
+    requireStaffAuth('canSubmitField'),
+    async (req: AuthenticatedRequest, res) => {
+      const filename = String(req.body?.filename ?? 'clip.mp4').trim();
+      const contentType = String(req.body?.contentType ?? 'video/mp4').trim().toLowerCase();
+      const sizeBytes = Number(req.body?.sizeBytes ?? 0);
+      const maxBytes = Number(process.env.MAX_REPORTER_VIDEO_BYTES) || 50 * 1024 * 1024;
+      const allowedMimes = new Set(['video/mp4', 'video/quicktime', 'video/webm']);
+      if (!allowedMimes.has(contentType)) {
+        return res.status(400).json({ error: 'Only MP4, MOV (QuickTime), or WebM videos are supported.' });
+      }
+      if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > maxBytes) {
+        return res.status(413).json({
+          error: `Video size must be between 1 byte and ${Math.round(maxBytes / (1024 * 1024))} MB (free-tier safe cap).`,
+        });
+      }
+      const draftId = `vid_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const signed = await createSignedVideoUploadUrl({ filename, contentType, sizeBytes, draftId });
+      if (!signed.ok) {
+        return res.status(503).json({
+          error: `Direct video upload unavailable (${signed.reason ?? 'storage_unconfigured'}). Provide an HTTPS video URL or configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY.`,
+        });
+      }
+      return res.json({
+        ok: true,
+        draftId,
+        bucket: signed.bucket,
+        storagePath: signed.storagePath,
+        signedUploadUrl: signed.signedUploadUrl,
+        token: signed.token,
+        maxBytes,
+        whisperAutoTranscribeEligible: sizeBytes <= 24 * 1024 * 1024,
+      });
     },
   );
 
@@ -1545,10 +1622,11 @@ async function startServer() {
   app.post(
     '/api/reporter/submissions',
     requireStaffAuth('canSubmitField'),
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const tenantId = req.tenantId ?? getRequestTenantId(req);
       const actorRole = req.staffRole ?? 'Field Reporter';
       const switches = getKillSwitchMap(tenantId);
+      const existingId = String(req.body?.id ?? '').trim();
       const headlineBn = String(req.body?.headlineBn ?? '').trim();
       const summaryBn = String(req.body?.summaryBn ?? '').trim();
       const reporterName = String(req.body?.reporterName ?? 'Field Correspondent').trim();
@@ -1566,10 +1644,46 @@ async function startServer() {
       const c2paStatus = req.body?.c2paStatus === 'valid' ? 'valid' : 'absent';
       const phashHex = String(req.body?.phashHex ?? '0000000000000000').trim();
       const imagePreviewUrl = String(req.body?.imagePreviewUrl ?? '/api/media/sample_port.jpg').trim();
+      const publicMediaUrlRaw = String(req.body?.publicMediaUrl ?? '').trim();
+      const publicMediaUrl =
+        publicMediaUrlRaw.startsWith('https://') &&
+        !publicMediaUrlRaw.includes('/storage/v1/object/sign/') &&
+        !publicMediaUrlRaw.includes('/storage/v1/object/authenticated/')
+          ? publicMediaUrlRaw
+          : imagePreviewUrl.startsWith('https://') &&
+              !imagePreviewUrl.includes('/storage/v1/object/sign/') &&
+              !imagePreviewUrl.includes('/storage/v1/object/authenticated/')
+            ? imagePreviewUrl
+            : null;
       const claimsVerified = Boolean(req.body?.claimsVerified ?? true);
+      const requiresAuthorityApproval = Boolean(req.body?.requiresAuthorityApproval);
+      const isBreaking = Boolean(req.body?.isBreaking);
+      const parentRef = String(req.body?.parentRef ?? '').trim().slice(0, 80) || null;
+      const videoStoragePath = String(req.body?.videoStoragePath ?? '').trim().slice(0, 240) || null;
+      const videoUrlRaw = String(req.body?.videoUrl ?? '').trim();
+      const videoUrl = videoUrlRaw.startsWith('https://') ? videoUrlRaw.slice(0, 500) : null;
+      const videoMimeType = String(req.body?.videoMimeType ?? '').trim().slice(0, 64) || null;
+      const videoSizeBytes = Number.isFinite(Number(req.body?.videoSizeBytes)) && Number(req.body?.videoSizeBytes) > 0
+        ? Math.round(Number(req.body?.videoSizeBytes))
+        : null;
+      const videoDurationSec = Number.isFinite(Number(req.body?.videoDurationSec)) && Number(req.body?.videoDurationSec) > 0
+        ? Math.round(Number(req.body?.videoDurationSec))
+        : null;
+      const requestedKind = String(req.body?.mediaKind ?? '').trim();
+      const mediaKind: 'image' | 'video' | 'mixed' =
+        requestedKind === 'video' || requestedKind === 'mixed'
+          ? requestedKind
+          : videoStoragePath || videoUrl
+            ? 'video'
+            : 'image';
 
       if (!headlineBn || headlineBn.length < 6) {
         return res.status(400).json({ error: 'Headline (minimum 6 characters) is required.' });
+      }
+      if (isBreaking && switches.emergency_broadcast_freeze) {
+        return res.status(423).json({
+          error: 'Emergency Broadcast Freeze kill-switch is active. Breaking live updates are temporarily held.',
+        });
       }
 
       const policy = evaluateEditorialPolicyGate({
@@ -1601,7 +1715,27 @@ async function startServer() {
         });
       }
 
-      const id = `field_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const allSubmissions = listFieldSubmissions(200, tenantId);
+      const existing = existingId
+        ? allSubmissions.find((item) => item.id === existingId)
+        : undefined;
+      const isResubmit = Boolean(existing && existing.reviewStatus === 'needs_info');
+      const id = isResubmit && existing
+        ? existing.id
+        : `field_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+      // Compute thread update_seq automatically when parentRef matches prior updates
+      const maxThreadSeq = parentRef
+        ? allSubmissions
+            .filter((s) => s.parentRef === parentRef && s.id !== id)
+            .reduce((max, s) => Math.max(max, s.updateSeq ?? 1), 0)
+        : 0;
+      const updateSeq = isResubmit && existing
+        ? existing.updateSeq ?? 1
+        : parentRef
+          ? maxThreadSeq + 1
+          : 1;
+
       const record = saveFieldSubmission({
         id,
         reporterName,
@@ -1621,26 +1755,83 @@ async function startServer() {
         imagePreviewUrl,
         policyPassed: true,
         policyViolations: [],
-        reviewStatus: 'pending_human_approval',
+        reviewStatus: 'pending_review',
+        aiMissingFields: [],
+        aiFeedbackBn: null,
+        aiScore: isResubmit ? existing?.aiScore ?? null : null,
+        needsInfoAtUtc: null,
+        supabaseReportId: isResubmit ? existing?.supabaseReportId ?? null : null,
+        requiresAuthorityApproval: requiresAuthorityApproval || Boolean(existing?.requiresAuthorityApproval),
+        mediaKind,
+        videoUrl,
+        videoStoragePath,
+        videoMimeType,
+        videoSizeBytes,
+        videoDurationSec,
+        isBreaking,
+        parentRef,
+        updateSeq,
+        publicMediaUrl,
+      }, tenantId);
+
+      // Bridge Track A -> canonical Track B (public.field_reports) with 6s timeout
+      const cloudMirror = await mirrorFieldSubmissionToCanonicalSupabase(record);
+      recordLocalAgentRun({
+        idempotencyKey: `submit:${record.id}:seq${record.updateSeq ?? 1}:${isResubmit ? 'resub' : 'init'}`,
+        submissionId: record.id,
+        decision: isBreaking ? 'queued_breaking_triage' : 'queued_pending_review',
+        status: cloudMirror.synced ? 'completed' : 'retry_scheduled',
+        channels: [
+          'web',
+          'card',
+          'telegram',
+          ...(mediaKind === 'video' ? ['video_queue'] : []),
+          ...(isBreaking ? ['tv_breaking_banner'] : []),
+        ],
+        lastError: cloudMirror.synced ? null : cloudMirror.reason ?? null,
       }, tenantId);
 
       appendComplianceAuditLog({
         actorRole,
         surface: 'reporter',
-        action: 'FIELD_SUBMISSION_QUEUED_FOR_REVIEW',
+        action: isResubmit
+          ? 'FIELD_SUBMISSION_RESUBMITTED'
+          : isBreaking
+            ? 'BREAKING_UPDATE_QUEUED'
+            : 'FIELD_SUBMISSION_QUEUED_FOR_REVIEW',
         outcome: 'ALLOWED',
-        detail: `Held ${record.id} pending human approval in Admin/Studio (${visualType}, label=${mandatoryScreenLabelBn ?? 'exact'})`,
+        detail: `${isResubmit ? 'Resubmitted' : 'Held'} ${record.id} [${mediaKind}${isBreaking ? `, BREAKING #${updateSeq}` : ''}] -> pending_review (canonicalSync=${cloudMirror.synced}${cloudMirror.reportId ? `, report=${cloudMirror.reportId}` : ''})`,
       }, tenantId);
 
-      return res.status(201).json({ submission: record, policy, requiresHumanApproval: true });
+      return res.status(isResubmit ? 200 : 201).json({
+        submission: {
+          ...record,
+          supabaseReportId: cloudMirror.reportId ?? record.supabaseReportId ?? null,
+        },
+        policy,
+        canonicalSync: cloudMirror,
+        requiresHumanApproval: true,
+      });
     },
   );
 
   app.get('/api/admin/pending', requireStaffAuth(), (req: AuthenticatedRequest, res) => {
     const tenantId = req.tenantId ?? getRequestTenantId(req);
-    const pending = listFieldSubmissions(100, tenantId).filter(
-      (s) => s.reviewStatus === 'pending_human_approval',
-    );
+    const pendingStatuses = new Set([
+      'ready_for_approval',
+      'pending_review',
+      'pending_human_approval',
+      'needs_info',
+    ]);
+    const rank: Record<string, number> = {
+      ready_for_approval: 0,
+      pending_review: 1,
+      pending_human_approval: 2,
+      needs_info: 3,
+    };
+    const pending = listFieldSubmissions(100, tenantId)
+      .filter((s) => pendingStatuses.has(s.reviewStatus))
+      .sort((a, b) => (rank[a.reviewStatus] ?? 9) - (rank[b.reviewStatus] ?? 9));
     res.json({ pending_count: pending.length, items: pending });
   });
 
@@ -1648,7 +1839,7 @@ async function startServer() {
     ['/api/admin/approve', 'approved', 'FIELD_SUBMISSION_APPROVED', 'ALLOWED'],
     ['/api/admin/reject', 'rejected', 'FIELD_SUBMISSION_REJECTED', 'BLOCKED'],
   ] as const) {
-    app.post(route, requireStaffAuth(), (req: AuthenticatedRequest, res) => {
+    app.post(route, requireStaffAuth(), async (req: AuthenticatedRequest, res) => {
       const tenantId = req.tenantId ?? getRequestTenantId(req);
       const actorRole = req.staffRole ?? 'Editor-in-Chief';
       const roles = listRbacRoles(tenantId);
@@ -1660,19 +1851,245 @@ async function startServer() {
       }
       const id = String(req.body?.id ?? '').trim();
       const note = String(req.body?.note ?? '').trim();
+      const authorityApproval = Boolean(req.body?.authorityApproval);
       if (!id) return res.status(400).json({ error: 'Submission id is required.' });
-      const updated = setFieldSubmissionReviewStatus(id, nextStatus, actorRole, note, tenantId);
-      if (!updated) return res.status(404).json({ error: 'Submission not found.' });
+
+      const existing = listFieldSubmissions(200, tenantId).find((item) => item.id === id);
+      if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+      if (existing.reviewStatus === 'approved' || existing.reviewStatus === 'rejected') {
+        return res.status(409).json({
+          error: `Submission already ${existing.reviewStatus} by ${existing.reviewedByRole ?? 'another editor'}.`,
+          submission: existing,
+        });
+      }
+      // Preserve dual authority gate for sensitive/critical stories
+      if (nextStatus === 'approved' && existing.requiresAuthorityApproval) {
+        if (!canAdmin || !authorityApproval) {
+          return res.status(403).json({
+            error: 'Critical story requires Admin/Editor-in-Chief with explicit authority approval.',
+          });
+        }
+      }
+
+      const updated = setFieldSubmissionReviewStatus(
+        id,
+        nextStatus,
+        actorRole,
+        note,
+        tenantId,
+        { requireUnlocked: true },
+      );
+      if (!updated) {
+        return res.status(409).json({
+          error: 'Submission was concurrently reviewed by another operator. Refresh queue.',
+        });
+      }
+
+      // Sync final review status to canonical public.field_reports & promote approved stories to public.articles (+ video queue if video)
+      const reportSync = await mirrorFieldSubmissionToCanonicalSupabase(updated);
+      const articlePublish =
+        nextStatus === 'approved'
+          ? await publishApprovedSubmissionToPublicArticles(
+              { ...updated, supabaseReportId: reportSync.reportId ?? updated.supabaseReportId ?? null },
+              actorRole,
+            )
+          : null;
+
+      recordLocalAgentRun({
+        idempotencyKey: `hitl:${updated.id}:${nextStatus}`,
+        submissionId: updated.id,
+        decision: nextStatus === 'approved' ? 'approved_published' : 'rejected_held',
+        status: 'completed',
+        channels:
+          nextStatus === 'approved'
+            ? [
+                'web',
+                'card',
+                'telegram',
+                ...(articlePublish?.videoJobQueued ? ['video_queue'] : []),
+                ...(updated.isBreaking ? ['tv_breaking_banner'] : []),
+              ]
+            : [],
+      }, tenantId);
+
       appendComplianceAuditLog({
         actorRole,
         surface: canAdmin ? 'admin' : 'studio',
         action: auditAction,
         outcome,
-        detail: `${nextStatus} ${updated.id} by ${actorRole}${note ? ` (${note.slice(0, 80)})` : ''}`,
+        detail: `${nextStatus} ${updated.id} by ${actorRole}${articlePublish?.articleId ? ` -> public.articles:${articlePublish.articleId}` : ''}${articlePublish?.videoJobQueued ? ` + video_queue:${articlePublish.videoJobStatus ?? 'queued'}` : ''}${note ? ` (${note.slice(0, 80)})` : ''}`,
       }, tenantId);
-      return res.json({ ok: true, submission: updated });
+      return res.json({
+        ok: true,
+        submission: updated,
+        canonicalSync: reportSync,
+        publishedArticle: articlePublish,
+        articlesUncapped: true,
+      });
     });
   }
+
+  // PUBLIC LIVE & VOD STATUS (Reader & TV apps; respects emergency_broadcast_freeze)
+  app.get('/api/live/status', (req, res) => {
+    const tenantId = getRequestTenantId(req);
+    const switches = getKillSwitchMap(tenantId);
+    const liveState = getYouTubeLiveState(tenantId);
+    const frozen = Boolean(switches.emergency_broadcast_freeze);
+    const latestVod =
+      liveState?.vodUrl ||
+      listYouTubeVideos(1, tenantId)[0]?.youtubeUrl ||
+      null;
+    const isLiveNow = Boolean(liveState?.isLiveNow && !frozen);
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=60');
+    return res.json({
+      ok: true,
+      emergencyFreeze: frozen,
+      isLiveNow,
+      youtubeLiveVideoId: liveState?.youtubeLiveVideoId ?? null,
+      youtubeBroadcastStatus: frozen ? 'ended_vod' : (liveState?.youtubeBroadcastStatus ?? null),
+      vodUrl: frozen ? latestVod : (liveState?.vodUrl ?? null),
+      titleBn: liveState?.titleBn ?? null,
+      fallbackMode: frozen ? (latestVod ? 'latest_vod' : 'static_slate') : null,
+      fallbackVodUrl: latestVod,
+      updatedAtUtc: liveState?.updatedAtUtc ?? null,
+    });
+  });
+
+  // VIDEO DAILY QUOTA STATUS (Articles remain uncapped!)
+  app.get('/api/admin/video-quota', requireStaffAuth(), async (_req: AuthenticatedRequest, res) => {
+    const quota = await checkVideoDailyQuota();
+    return res.json({ ok: true, quota });
+  });
+
+  // YOUTUBE LIVE -> PRODUCTION & VOD ARCHIVE SYNC (Low-quota videos.list?part=liveStreamingDetails,snippet,status)
+  app.post(
+    '/api/admin/youtube-live/sync',
+    requireStaffAuth('canToggleKillSwitch'),
+    async (req: AuthenticatedRequest, res) => {
+      const tenantId = req.tenantId ?? getRequestTenantId(req);
+      const actorRole = req.staffRole ?? 'Editor-in-Chief';
+      const rawId = String(req.body?.youtubeLiveVideoId ?? '').trim();
+      const articleId = req.body?.articleId ? String(req.body.articleId).trim() : null;
+      const customTitleBn = req.body?.titleBn ? String(req.body.titleBn).trim() : '';
+
+      if (!/^[A-Za-z0-9_-]{11}$/.test(rawId)) {
+        return res.status(400).json({ error: 'Valid 11-character YouTube video ID is required.' });
+      }
+
+      const switches = getKillSwitchMap(tenantId);
+      const latestVodFallback = listYouTubeVideos(1, tenantId)[0]?.youtubeUrl ?? null;
+
+      const lookup = await fetchYouTubeVideoLiveDetails(rawId, tenantId);
+      if (!lookup.ok || !lookup.details) {
+        return res.status(502).json({
+          error: lookup.error || 'youtube_videos_list_failed',
+          emergencyFreeze: Boolean(switches.emergency_broadcast_freeze),
+          fallbackMode: latestVodFallback ? 'latest_vod' : 'static_slate',
+          fallbackVodUrl: latestVodFallback,
+        });
+      }
+
+      const det = lookup.details;
+      // Enforce emergency_broadcast_freeze: NEVER flip is_live_now=true during freeze!
+      if (det.isLiveNow && switches.emergency_broadcast_freeze) {
+        appendComplianceAuditLog({
+          actorRole,
+          surface: 'admin',
+          action: 'YOUTUBE_LIVE_BLOCKED_BY_FREEZE',
+          outcome: 'BLOCKED',
+          detail: `Blocked live activation for ${det.videoId} (emergency_broadcast_freeze=true)`,
+        }, tenantId);
+        return res.status(423).json({
+          error: 'emergency_broadcast_freeze is active. Live stream activation blocked.',
+          emergencyFreeze: true,
+          fallbackMode: latestVodFallback ? 'latest_vod' : 'static_slate',
+          fallbackVodUrl: latestVodFallback,
+          youtubeDetails: det,
+        });
+      }
+
+      const syncResult = await syncYouTubeLiveBroadcastToCloud({
+        youtubeLiveVideoId: det.videoId,
+        youtubeBroadcastStatus: det.youtubeBroadcastStatus,
+        isLiveNow: det.isLiveNow,
+        vodUrl: det.vodUrl,
+        titleBn: customTitleBn || det.title,
+        thumbnailUrl: det.thumbnailUrl,
+        articleId,
+        tenantId,
+      });
+
+      appendComplianceAuditLog({
+        actorRole,
+        surface: 'admin',
+        action: det.isLiveNow ? 'YOUTUBE_LIVE_ACTIVATED' : `YOUTUBE_LIVE_SYNC:${det.youtubeBroadcastStatus}`,
+        outcome: 'UPDATED',
+        detail: `${det.videoId} -> status=${det.youtubeBroadcastStatus}, is_live_now=${det.isLiveNow}, vod=${det.vodUrl ?? 'none'}`,
+      }, tenantId);
+
+      return res.json({
+        ok: true,
+        youtubeDetails: det,
+        sync: syncResult,
+        liveState: getYouTubeLiveState(tenantId),
+      });
+    },
+  );
+
+  // AI NEWSROOM AGENT & CIRCUIT BREAKER GOVERNANCE (RBAC-Protected)
+  app.get('/api/admin/agent-status', requireStaffAuth(), (req: AuthenticatedRequest, res) => {
+    const tenantId = req.tenantId ?? getRequestTenantId(req);
+    return res.json({
+      ok: true,
+      config: getAiAgentConfig(tenantId),
+      circuitBreakers: listChannelCircuitBreakers(tenantId),
+      recentRuns: listLocalAgentRuns(25, tenantId),
+    });
+  });
+
+  app.post(
+    '/api/admin/agent-config',
+    requireStaffAuth('canToggleKillSwitch'),
+    (req: AuthenticatedRequest, res) => {
+      const tenantId = req.tenantId ?? getRequestTenantId(req);
+      const actorRole = req.staffRole ?? 'Editor-in-Chief';
+      const tierRaw = String(req.body?.autonomyTier ?? 'assisted_hitl');
+      const autonomyTier: AgentAutonomyTier =
+        tierRaw === 'policy_fast_track' ? 'policy_fast_track' : 'assisted_hitl';
+      const fastTrackMinScore = Number(req.body?.fastTrackMinScore ?? 92);
+      const config = setAiAgentConfig({ autonomyTier, fastTrackMinScore, updatedByRole: actorRole }, tenantId);
+      appendComplianceAuditLog({
+        actorRole,
+        surface: 'admin',
+        action: 'AI_AGENT_CONFIG_UPDATED',
+        outcome: 'UPDATED',
+        detail: `autonomyTier=${config.autonomyTier}, fastTrackMinScore=${config.fastTrackMinScore}`,
+      }, tenantId);
+      return res.json({ ok: true, config });
+    },
+  );
+
+  app.post(
+    '/api/admin/circuit-breakers/reset',
+    requireStaffAuth('canToggleKillSwitch'),
+    (req: AuthenticatedRequest, res) => {
+      const tenantId = req.tenantId ?? getRequestTenantId(req);
+      const actorRole = req.staffRole ?? 'Editor-in-Chief';
+      const channel = String(req.body?.channel ?? '') as CircuitBreakerChannel;
+      if (!['facebook', 'telegram', 'supabase', 'video_queue'].includes(channel)) {
+        return res.status(400).json({ error: 'Invalid circuit breaker channel.' });
+      }
+      const circuitBreakers = resetChannelCircuitBreaker(channel, tenantId);
+      appendComplianceAuditLog({
+        actorRole,
+        surface: 'admin',
+        action: `CIRCUIT_BREAKER_RESET:${channel}`,
+        outcome: 'UPDATED',
+        detail: `Reset ${channel} circuit breaker to closed by ${actorRole}`,
+      }, tenantId);
+      return res.json({ ok: true, circuitBreakers });
+    },
+  );
 
   // ADMIN GOVERNANCE ENDPOINTS (5-Role RBAC + Kill-Switches + Encrypted Key Vault + Social Logs)
   app.get('/api/admin/governance', requireStaffAuth(), (req: AuthenticatedRequest, res) => {
@@ -1912,85 +2329,223 @@ async function startServer() {
     }
   });
 
-  // SMART TV 10-FOOT POLICY-GATED PLAYOUT ENDPOINT (Protected behind Staff Auth)
-  app.get('/api/tv/playout', requireStaffAuth(), (req: AuthenticatedRequest, res) => {
+  // SMART TV 10-FOOT POLICY-GATED PLAYOUT ENDPOINT (Canonical public.articles/videos with local fallback)
+  app.get('/api/tv/playout', requireStaffAuth(), async (req: AuthenticatedRequest, res) => {
     const tenantId = req.tenantId ?? getRequestTenantId(req);
     const switches = getKillSwitchMap(tenantId);
-    const rawPackages = listBroadcastPackages(12, tenantId);
-    const submissions = listFieldSubmissions(12, tenantId);
-
     const items: TvPlayoutItem[] = [];
+    let sourceMode: 'supabase_canonical' | 'local_fallback' = 'local_fallback';
 
-    for (const pkg of rawPackages) {
-      const asset = pkg.contract.visual_assets[0];
-      const policyResult = evaluateEditorialPolicyGate({
-        headline: pkg.contract.editorial_article.headline_bn,
-        claimsVerified: pkg.contract.pipeline_meta.verification_status === 'VERIFIED',
-        sourceCitation: pkg.contract.editorial_article.sources[0]?.url ?? '',
-        visualType: asset?.visual_type ?? 'graphics_card',
-        mandatoryScreenLabelBn: asset?.mandatory_screen_label_bn ?? 'প্রতীকী ছবি',
-        licenseVerified: Boolean(asset?.license_verified),
-        licenseProofUrl: asset?.license_proof_url ?? '',
-        taslCredit: asset?.tasl_credit ?? '',
-        exifVerified: Boolean(asset?.forensics.exif_verified),
-        c2paStatus: asset?.forensics.c2pa_status ?? 'absent',
-        killSwitches: switches,
-        targetSurface: 'tv',
-      });
-      items.push({
-        id: pkg.id,
-        headlineBn: pkg.contract.render_directives.screen_elements.headline_text,
-        microLabelBn: pkg.contract.render_directives.screen_elements.micro_label,
-        accentColor: pkg.contract.render_directives.accent_color,
-        imageUrl: pkg.cardImageUrl,
-        visualType: asset?.visual_type ?? 'graphics_card',
-        mandatoryScreenLabelBn: asset?.mandatory_screen_label_bn ?? 'প্রতীকী ছবি',
-        taslCredit: asset?.tasl_credit ?? 'Banglar Voice Studio',
-        sourceCitation: pkg.contract.editorial_article.sources[0]?.url ?? '',
-        durationSec: pkg.audioDurationSec || 42,
-        policyResult,
-        origin: 'studio_package',
-      });
+    const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+    const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+    if (supabaseUrl && serviceKey) {
+      try {
+        const headers = {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Accept-Profile': 'public',
+        };
+        let [vidRes, artRes] = await Promise.all([
+          fetch(
+            `${supabaseUrl}/rest/v1/videos?status=in.(published,live)&select=id,title_bn,thumbnail_url,duration_sec,category_key,published_at,youtube_id,is_live,youtube_live_video_id,youtube_broadcast_status,is_live_now,vod_url&order=is_live_now.desc.nullslast,published_at.desc.nullslast&limit=8`,
+            { headers, signal: AbortSignal.timeout(5000) },
+          ),
+          fetch(
+            `${supabaseUrl}/rest/v1/articles?status=eq.published&select=id,title_bn,featured_image,thumbnail_url,source_name,source_url,image_rights_verified,human_verified,is_breaking,parent_ref,update_seq,published_at,youtube_live_video_id,youtube_broadcast_status,is_live_now,vod_url&order=is_live_now.desc.nullslast,is_breaking.desc.nullslast,published_at.desc.nullslast&limit=12`,
+            { headers, signal: AbortSignal.timeout(5000) },
+          ),
+        ]);
+        if (vidRes.status === 400 || artRes.status === 400) {
+          // Graceful fallback if YouTube Live/VOD columns migration is not yet pushed
+          [vidRes, artRes] = await Promise.all([
+            vidRes.ok
+              ? Promise.resolve(vidRes)
+              : fetch(
+                  `${supabaseUrl}/rest/v1/videos?status=eq.published&select=id,title_bn,thumbnail_url,duration_sec,category_key,published_at,youtube_id,is_live&order=published_at.desc.nullslast&limit=8`,
+                  { headers, signal: AbortSignal.timeout(5000) },
+                ),
+            artRes.ok
+              ? Promise.resolve(artRes)
+              : fetch(
+                  `${supabaseUrl}/rest/v1/articles?status=eq.published&select=id,title_bn,featured_image,thumbnail_url,source_name,source_url,image_rights_verified,human_verified,is_breaking,parent_ref,update_seq,published_at&order=is_breaking.desc.nullslast,published_at.desc.nullslast&limit=12`,
+                  { headers, signal: AbortSignal.timeout(5000) },
+                ),
+          ]);
+        }
+        const pubVideos = vidRes.ok ? ((await vidRes.json().catch(() => [])) as Array<Record<string, unknown>>) : [];
+        const pubArticles = artRes.ok ? ((await artRes.json().catch(() => [])) as Array<Record<string, unknown>>) : [];
+
+        for (const v of pubVideos) {
+          const headline = String(v.title_bn ?? '').trim();
+          if (!headline) continue;
+          const rawLiveFlag = Boolean(v.is_live_now || v.is_live);
+          const isLiveNow = rawLiveFlag && !switches.emergency_broadcast_freeze;
+          const ytId = String(v.youtube_live_video_id ?? v.youtube_id ?? '').trim() || null;
+          const rawStatus = String(v.youtube_broadcast_status ?? '');
+          const ytStatus: 'upcoming' | 'live' | 'ended_vod' | null =
+            rawStatus === 'upcoming' || rawStatus === 'live' || rawStatus === 'ended_vod'
+              ? rawStatus
+              : rawLiveFlag
+                ? 'live'
+                : ytId
+                  ? 'ended_vod'
+                  : null;
+          const vodUrl = v.vod_url
+            ? String(v.vod_url)
+            : ytId && ytStatus === 'ended_vod'
+              ? `https://www.youtube.com/watch?v=${ytId}`
+              : null;
+          items.push({
+            id: `yt_${String(v.id)}`,
+            headlineBn: headline,
+            microLabelBn: isLiveNow
+              ? '🔴 লাইভ সম্প্রচার · YouTube Live'
+              : ytStatus === 'ended_vod'
+                ? 'বাংলার ভয়েস · VOD আর্কাইভ'
+                : 'বাংলার ভয়েস · ২৪ নিউজ ভিডিও',
+            accentColor: isLiveNow ? '#D9232E' : '#D4AF37',
+            imageUrl: String(v.thumbnail_url ?? '/api/media/sample_port.jpg'),
+            visualType: 'graphics_card',
+            mandatoryScreenLabelBn: isLiveNow ? null : 'প্রতীকী ছবি',
+            taslCredit: 'Banglar Voice Broadcast',
+            sourceCitation: vodUrl || 'https://www.banglarvoice24news.com',
+            durationSec: Number(v.duration_sec ?? 42) || 42,
+            policyResult: rawLiveFlag && switches.emergency_broadcast_freeze
+              ? { allowed: false, violations: ['emergency_broadcast_freeze active — fallback to static slate or VOD'], checks: [] }
+              : { allowed: true, violations: [], checks: [] },
+            origin: 'studio_package',
+            youtubeLiveVideoId: ytId,
+            youtubeBroadcastStatus: ytStatus,
+            isLiveNow,
+            vodUrl,
+          });
+        }
+
+        for (const a of pubArticles) {
+          const headline = String(a.title_bn ?? '').trim();
+          if (!headline) continue;
+          const isBreaking = Boolean(a.is_breaking) && Boolean(switches.tv_breaking_banner_override);
+          const isLiveNow = Boolean(a.is_live_now) && !switches.emergency_broadcast_freeze;
+          const seq = Number(a.update_seq ?? 1) || 1;
+          const rawImg = String(a.featured_image ?? a.thumbnail_url ?? '').trim();
+          const safeImg =
+            rawImg.startsWith('https://') && !rawImg.includes('/storage/v1/object/sign/')
+              ? rawImg
+              : '/api/media/sample_port.jpg';
+          const ytLiveId = a.youtube_live_video_id ? String(a.youtube_live_video_id) : null;
+          const rawArtStatus = String(a.youtube_broadcast_status ?? '');
+          const artYtStatus: 'upcoming' | 'live' | 'ended_vod' | null =
+            rawArtStatus === 'upcoming' || rawArtStatus === 'live' || rawArtStatus === 'ended_vod'
+              ? rawArtStatus
+              : null;
+          items.push({
+            id: `art_${String(a.id)}`,
+            headlineBn: headline,
+            microLabelBn: isLiveNow
+              ? '🔴 লাইভ এখন · YouTube Live'
+              : isBreaking
+                ? `🔴 ব্রেকিং নিউজ · আপডেট #${seq}`
+                : a.human_verified
+                  ? 'বাংলার ভয়েস · যাচাইকৃত সংবাদ'
+                  : 'বাংলার ভয়েস · সর্বশেষ',
+            accentColor: isLiveNow || isBreaking ? '#D9232E' : '#D4AF37',
+            imageUrl: safeImg,
+            visualType: a.image_rights_verified && safeImg.startsWith('https://') ? 'exact_footage' : 'graphics_card',
+            mandatoryScreenLabelBn: a.image_rights_verified && safeImg.startsWith('https://') ? null : 'প্রতীকী ছবি',
+            taslCredit: String(a.source_name ?? 'বাংলার ভয়েস ডেস্ক'),
+            sourceCitation: String(a.source_url ?? 'https://www.banglarvoice24news.com'),
+            durationSec: isLiveNow || isBreaking ? 55 : 42,
+            policyResult: { allowed: true, violations: [], checks: [] },
+            origin: 'field_submission',
+            youtubeLiveVideoId: ytLiveId,
+            youtubeBroadcastStatus: artYtStatus,
+            isLiveNow,
+            vodUrl: a.vod_url ? String(a.vod_url) : null,
+          });
+        }
+        if (items.length > 0) {
+          sourceMode = 'supabase_canonical';
+        }
+      } catch {
+        // Gracefully fall back to local packages / approved submissions below
+      }
     }
 
-    for (const sub of submissions) {
-      if (sub.reviewStatus !== 'approved') continue;
-      const policyResult = evaluateEditorialPolicyGate({
-        headline: sub.headlineBn,
-        claimsVerified: true,
-        sourceCitation: sub.sourceCitation,
-        visualType: sub.visualType,
-        mandatoryScreenLabelBn: sub.mandatoryScreenLabelBn,
-        licenseVerified: sub.licenseVerified,
-        licenseProofUrl: sub.licenseProofUrl,
-        taslCredit: sub.taslCredit,
-        exifVerified: sub.exifVerified,
-        c2paStatus: sub.c2paStatus,
-        killSwitches: switches,
-        targetSurface: 'tv',
-      });
-      items.push({
-        id: sub.id,
-        headlineBn: sub.headlineBn,
-        microLabelBn: sub.mandatoryScreenLabelBn
-          ? `বাংলার ভয়েস · ${sub.mandatoryScreenLabelBn} · ${sub.locationBn}`
-          : `বাংলার ভয়েস · ${sub.locationBn}`,
-        accentColor: '#D4AF37',
-        imageUrl: sub.imagePreviewUrl,
-        visualType: sub.visualType,
-        mandatoryScreenLabelBn: sub.mandatoryScreenLabelBn,
-        taslCredit: sub.taslCredit,
-        sourceCitation: sub.sourceCitation,
-        durationSec: 42,
-        policyResult,
-        origin: 'field_submission',
-      });
-    }
+    // Fallback to local broadcast_packages and approved field_submissions ONLY when canonical cloud queue is empty
+    if (items.length === 0) {
+      const rawPackages = listBroadcastPackages(12, tenantId);
+      const submissions = listFieldSubmissions(12, tenantId);
 
-    // Zero mock/demo data: TV playout queue returns only verified submissions and live packages.
+      for (const pkg of rawPackages) {
+        const asset = pkg.contract.visual_assets[0];
+        const policyResult = evaluateEditorialPolicyGate({
+          headline: pkg.contract.editorial_article.headline_bn,
+          claimsVerified: pkg.contract.pipeline_meta.verification_status === 'VERIFIED',
+          sourceCitation: pkg.contract.editorial_article.sources[0]?.url ?? '',
+          visualType: asset?.visual_type ?? 'graphics_card',
+          mandatoryScreenLabelBn: asset?.mandatory_screen_label_bn ?? 'প্রতীকী ছবি',
+          licenseVerified: Boolean(asset?.license_verified),
+          licenseProofUrl: asset?.license_proof_url ?? '',
+          taslCredit: asset?.tasl_credit ?? '',
+          exifVerified: Boolean(asset?.forensics.exif_verified),
+          c2paStatus: asset?.forensics.c2pa_status ?? 'absent',
+          killSwitches: switches,
+          targetSurface: 'tv',
+        });
+        items.push({
+          id: pkg.id,
+          headlineBn: pkg.contract.render_directives.screen_elements.headline_text,
+          microLabelBn: pkg.contract.render_directives.screen_elements.micro_label,
+          accentColor: pkg.contract.render_directives.accent_color,
+          imageUrl: pkg.cardImageUrl,
+          visualType: asset?.visual_type ?? 'graphics_card',
+          mandatoryScreenLabelBn: asset?.mandatory_screen_label_bn ?? 'প্রতীকী ছবি',
+          taslCredit: asset?.tasl_credit ?? 'Banglar Voice Studio',
+          sourceCitation: pkg.contract.editorial_article.sources[0]?.url ?? '',
+          durationSec: pkg.audioDurationSec || 42,
+          policyResult,
+          origin: 'studio_package',
+        });
+      }
+
+      for (const sub of submissions) {
+        if (sub.reviewStatus !== 'approved') continue;
+        const policyResult = evaluateEditorialPolicyGate({
+          headline: sub.headlineBn,
+          claimsVerified: true,
+          sourceCitation: sub.sourceCitation,
+          visualType: sub.visualType,
+          mandatoryScreenLabelBn: sub.mandatoryScreenLabelBn,
+          licenseVerified: sub.licenseVerified,
+          licenseProofUrl: sub.licenseProofUrl,
+          taslCredit: sub.taslCredit,
+          exifVerified: sub.exifVerified,
+          c2paStatus: sub.c2paStatus,
+          killSwitches: switches,
+          targetSurface: 'tv',
+        });
+        items.push({
+          id: sub.id,
+          headlineBn: sub.headlineBn,
+          microLabelBn: sub.mandatoryScreenLabelBn
+            ? `বাংলার ভয়েস · ${sub.mandatoryScreenLabelBn} · ${sub.locationBn}`
+            : `বাংলার ভয়েস · ${sub.locationBn}`,
+          accentColor: '#D4AF37',
+          imageUrl: sub.imagePreviewUrl,
+          visualType: sub.visualType,
+          mandatoryScreenLabelBn: sub.mandatoryScreenLabelBn,
+          taslCredit: sub.taslCredit,
+          sourceCitation: sub.sourceCitation,
+          durationSec: 42,
+          policyResult,
+          origin: 'field_submission',
+        });
+      }
+    }
 
     res.json({
       tenantId,
+      sourceMode,
       killSwitches: switches,
       items,
     });
@@ -2169,6 +2724,7 @@ async function startServer() {
   const lastEpaperDateByTenant = new Map<string, string>();
 
   // Periodically sync articles written by Supabase's 14m Edge Function into local SQLite
+  // and auto-reconcile any active/upcoming YouTube Live stream to VOD when it ends (0 quota when idle).
   let isSyncingCloudArticles = false;
   setInterval(async () => {
     if (isSyncingCloudArticles) return;
@@ -2178,8 +2734,38 @@ async function startServer() {
       if (synced > 0) {
         console.log(`[cloud-sync] Synced ${synced} articles from Supabase public.articles`);
       }
+      const liveState = getYouTubeLiveState();
+      const switches = getKillSwitchMap();
+      if (
+        liveState &&
+        (liveState.youtubeBroadcastStatus === 'live' || liveState.youtubeBroadcastStatus === 'upcoming') &&
+        !switches.emergency_broadcast_freeze
+      ) {
+        const lookup = await fetchYouTubeVideoLiveDetails(liveState.youtubeLiveVideoId);
+        if (lookup.ok && lookup.details) {
+          const d = lookup.details;
+          const changed =
+            d.youtubeBroadcastStatus !== liveState.youtubeBroadcastStatus ||
+            d.isLiveNow !== liveState.isLiveNow ||
+            d.vodUrl !== liveState.vodUrl;
+          if (changed) {
+            await syncYouTubeLiveBroadcastToCloud({
+              youtubeLiveVideoId: d.videoId,
+              youtubeBroadcastStatus: d.youtubeBroadcastStatus,
+              isLiveNow: d.isLiveNow,
+              vodUrl: d.vodUrl,
+              titleBn: liveState.titleBn || d.title,
+              thumbnailUrl: d.thumbnailUrl,
+              articleId: liveState.articleId,
+            });
+            console.log(
+              `[live-reconcile] ${d.videoId}: ${liveState.youtubeBroadcastStatus} -> ${d.youtubeBroadcastStatus} (is_live_now=${d.isLiveNow})`,
+            );
+          }
+        }
+      }
     } catch (syncErr) {
-      console.warn('[cloud-sync] Article sync warning:', syncErr instanceof Error ? syncErr.message : String(syncErr));
+      console.warn('[cloud-sync] Article/Live sync warning:', syncErr instanceof Error ? syncErr.message : String(syncErr));
     } finally {
       isSyncingCloudArticles = false;
     }

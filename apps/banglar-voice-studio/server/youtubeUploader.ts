@@ -480,3 +480,148 @@ export async function fetchLiveStreamInfo(
     checkedAtUtc,
   };
 }
+
+export interface YouTubeVideoLiveDetails {
+  videoId: string;
+  youtubeBroadcastStatus: 'upcoming' | 'live' | 'ended_vod';
+  isLiveNow: boolean;
+  vodUrl: string | null;
+  title: string;
+  thumbnailUrl: string;
+  embedUrl: string;
+  actualStartTime: string | null;
+  actualEndTime: string | null;
+  scheduledStartTime: string | null;
+  privacyStatus: string;
+  source: 'youtube_videos_list_api';
+  checkedAtUtc: string;
+}
+
+export function classifyYouTubeBroadcastStatus(item: {
+  snippet?: { liveBroadcastContent?: string };
+  liveStreamingDetails?: {
+    actualStartTime?: string;
+    actualEndTime?: string;
+    scheduledStartTime?: string;
+  };
+}): 'upcoming' | 'live' | 'ended_vod' {
+  const lbc = String(item.snippet?.liveBroadcastContent ?? '').toLowerCase();
+  const lsd = item.liveStreamingDetails ?? {};
+  if (lsd.actualEndTime) return 'ended_vod';
+  if (lbc === 'live' || (lsd.actualStartTime && !lsd.actualEndTime)) return 'live';
+  if (lbc === 'upcoming' || (lsd.scheduledStartTime && !lsd.actualStartTime)) return 'upcoming';
+  return 'ended_vod';
+}
+
+/**
+ * Low-quota (1 unit/call) YouTube Data API v3 check using videos.list.
+ * Prefers YOUTUBE_API_KEY when set, otherwise reuses configured YouTube OAuth refresh token.
+ */
+export async function fetchYouTubeVideoLiveDetails(
+  rawVideoId: string,
+  tenantId?: string,
+): Promise<{ ok: boolean; details?: YouTubeVideoLiveDetails; error?: string }> {
+  const videoId = String(rawVideoId ?? '').trim();
+  if (!isValidYoutubeVideoId(videoId)) {
+    return { ok: false, error: 'invalid_youtube_video_id' };
+  }
+  const checkedAtUtc = new Date().toISOString();
+  const apiKey = (
+    process.env.YOUTUBE_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    ''
+  ).trim();
+
+  const headers: Record<string, string> = {};
+  const params = new URLSearchParams({
+    part: 'liveStreamingDetails,snippet,status',
+    id: videoId,
+  });
+
+  if (apiKey) {
+    params.set('key', apiKey);
+  } else {
+    try {
+      const cfg = resolveYouTubeUploadConfig({ tenantId });
+      if (!cfg) {
+        return { ok: false, error: 'youtube_api_credentials_not_configured' };
+      }
+      const accessToken = await exchangeRefreshTokenForAccessToken(cfg, fetch);
+      headers.Authorization = `Bearer ${accessToken}`;
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'youtube_oauth_exchange_failed',
+      };
+    }
+  }
+
+  try {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?${params.toString()}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      return { ok: false, error: `youtube_api_http_${res.status}` };
+    }
+    const payload = (await res.json()) as {
+      items?: Array<{
+        id?: string;
+        snippet?: {
+          title?: string;
+          liveBroadcastContent?: string;
+          thumbnails?: {
+            maxres?: { url?: string };
+            high?: { url?: string };
+            medium?: { url?: string };
+            default?: { url?: string };
+          };
+        };
+        status?: { privacyStatus?: string };
+        liveStreamingDetails?: {
+          actualStartTime?: string;
+          actualEndTime?: string;
+          scheduledStartTime?: string;
+        };
+      }>;
+    };
+    const item = payload.items?.[0];
+    if (!item?.id) {
+      return { ok: false, error: 'youtube_video_not_found' };
+    }
+    const status = classifyYouTubeBroadcastStatus(item);
+    const isLiveNow = status === 'live';
+    const thumbs = item.snippet?.thumbnails;
+    const thumbnailUrl =
+      thumbs?.maxres?.url ||
+      thumbs?.high?.url ||
+      thumbs?.medium?.url ||
+      thumbs?.default?.url ||
+      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    return {
+      ok: true,
+      details: {
+        videoId,
+        youtubeBroadcastStatus: status,
+        isLiveNow,
+        vodUrl: status === 'ended_vod' ? `https://www.youtube.com/watch?v=${videoId}` : null,
+        title: String(item.snippet?.title ?? '').trim() || 'বাংলার ভয়েস লাইভ সম্প্রচার',
+        thumbnailUrl,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0`,
+        actualStartTime: item.liveStreamingDetails?.actualStartTime ?? null,
+        actualEndTime: item.liveStreamingDetails?.actualEndTime ?? null,
+        scheduledStartTime: item.liveStreamingDetails?.scheduledStartTime ?? null,
+        privacyStatus: String(item.status?.privacyStatus ?? 'public'),
+        source: 'youtube_videos_list_api',
+        checkedAtUtc,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'youtube_api_network_error',
+    };
+  }
+}
+

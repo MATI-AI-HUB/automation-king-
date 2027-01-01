@@ -101,8 +101,9 @@ export function TvPlayoutApp({ killSwitches, onRefresh }: TvPlayoutAppProps) {
 
   const emergencyFrozen = Boolean(killSwitches.emergency_broadcast_freeze);
   const breakingActive = Boolean(killSwitches.tv_breaking_banner_override);
+  const isLiveNow = Boolean(activeItem?.isLiveNow && !emergencyFrozen && activeItem?.youtubeLiveVideoId);
   const accentHex =
-    breakingActive || activeItem?.accentColor === '#D9232E' ? '#D9232E' : '#D4AF37';
+    isLiveNow || breakingActive || activeItem?.accentColor === '#D9232E' ? '#D9232E' : '#D4AF37';
 
   return (
     <div
@@ -174,7 +175,16 @@ export function TvPlayoutApp({ killSwitches, onRefresh }: TvPlayoutAppProps) {
           >
             {activeItem ? (
               <>
-                {activeItem.imageUrl && !failedImages[activeItem.id] ? (
+                {isLiveNow && activeItem.youtubeLiveVideoId ? (
+                  <iframe
+                    key={`live-${activeItem.youtubeLiveVideoId}`}
+                    src={`https://www.youtube-nocookie.com/embed/${activeItem.youtubeLiveVideoId}?autoplay=1&rel=0&modestbranding=1`}
+                    title={activeItem.headlineBn}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    className="absolute inset-0 h-full w-full border-0"
+                  />
+                ) : activeItem.imageUrl && !failedImages[activeItem.id] ? (
                   <img
                     key={`${activeItem.id}-${motionKey}`}
                     src={activeItem.imageUrl}
@@ -211,10 +221,14 @@ export function TvPlayoutApp({ killSwitches, onRefresh }: TvPlayoutAppProps) {
                       className="tv-motion-ease border-l-2 bg-[#121417]/90 px-4 py-2 font-mono-code text-xs font-semibold text-[#F4F4F4]"
                     >
                       {emergencyFrozen
-                        ? 'EMERGENCY BROADCAST FREEZE'
-                        : breakingActive
-                          ? 'LIVE BREAKING · 16:9 SAFE'
-                          : `ON AIR · 00:${String(Math.round(activeItem.durationSec)).padStart(2, '0')} BDT`}
+                        ? 'EMERGENCY BROADCAST FREEZE · STATIC SLATE'
+                        : isLiveNow
+                          ? '🔴 LIVE NOW · YOUTUBE 16:9'
+                          : breakingActive
+                            ? 'LIVE BREAKING · 16:9 SAFE'
+                            : activeItem.youtubeBroadcastStatus === 'ended_vod'
+                              ? 'VOD ARCHIVE · YOUTUBE'
+                              : `ON AIR · 00:${String(Math.round(activeItem.durationSec)).padStart(2, '0')} BDT`}
                     </div>
                   </div>
 

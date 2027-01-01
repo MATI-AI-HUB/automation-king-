@@ -57,11 +57,68 @@ export interface FieldSubmissionRecord {
   imagePreviewUrl: string;
   policyPassed: boolean;
   policyViolations: string[];
-  reviewStatus: 'pending_human_approval' | 'approved' | 'rejected';
+  reviewStatus:
+    | 'pending_human_approval'
+    | 'pending_review'
+    | 'needs_info'
+    | 'ready_for_approval'
+    | 'approved'
+    | 'rejected';
   reviewedByRole?: string | null;
   reviewedAtUtc?: string | null;
   reviewNote?: string | null;
+  aiMissingFields?: string[];
+  aiFeedbackBn?: string | null;
+  aiScore?: number | null;
+  needsInfoAtUtc?: string | null;
+  supabaseReportId?: string | null;
+  requiresAuthorityApproval?: boolean;
+  mediaKind?: 'image' | 'video' | 'mixed';
+  videoUrl?: string | null;
+  videoStoragePath?: string | null;
+  videoMimeType?: string | null;
+  videoSizeBytes?: number | null;
+  videoDurationSec?: number | null;
+  isBreaking?: boolean;
+  parentRef?: string | null;
+  updateSeq?: number;
+  publicMediaUrl?: string | null;
   syncStatus: 'synced' | 'offline_queued';
+  createdAtUtc: string;
+}
+
+export type AgentAutonomyTier = 'assisted_hitl' | 'policy_fast_track';
+export type CircuitBreakerChannel = 'facebook' | 'telegram' | 'supabase' | 'video_queue';
+export type CircuitBreakerState = 'closed' | 'open' | 'half_open';
+
+export interface AiAgentConfigRecord {
+  autonomyTier: AgentAutonomyTier;
+  fastTrackMinScore: number;
+  maxRetryAttempts: number;
+  updatedByRole: string;
+  updatedAtUtc: string;
+}
+
+export interface ChannelCircuitBreakerRecord {
+  channel: CircuitBreakerChannel;
+  state: CircuitBreakerState;
+  failureCount: number;
+  failureThreshold: number;
+  cooldownSeconds: number;
+  openedUntilUtc: string | null;
+  lastError: string | null;
+  updatedAtUtc: string;
+}
+
+export interface AiAgentRunRecord {
+  id: string;
+  idempotencyKey: string;
+  submissionId: string | null;
+  decision: string;
+  status: 'running' | 'completed' | 'retry_scheduled' | 'failed_dlq' | 'skipped_duplicate';
+  attemptCount: number;
+  channels: string[];
+  lastError: string | null;
   createdAtUtc: string;
 }
 
@@ -95,6 +152,28 @@ export interface ComplianceAuditLogRecord {
   createdAtUtc: string;
 }
 
+export type YouTubeBroadcastStatus = 'upcoming' | 'live' | 'ended_vod';
+
+export interface YouTubeLiveStateRecord {
+  youtubeLiveVideoId: string;
+  youtubeBroadcastStatus: YouTubeBroadcastStatus;
+  isLiveNow: boolean;
+  vodUrl: string | null;
+  titleBn: string;
+  articleId: string | null;
+  thumbnailUrl: string | null;
+  updatedAtUtc: string;
+}
+
+export interface VideoQuotaStatusRecord {
+  bdtDate: string;
+  dailyLimit: number;
+  usedToday: number;
+  remaining: number;
+  quotaAvailable: boolean;
+  articlesUncapped: boolean;
+}
+
 export interface TvPlayoutItem {
   id: string;
   headlineBn: string;
@@ -108,6 +187,10 @@ export interface TvPlayoutItem {
   durationSec: number;
   policyResult: PolicyGateResult;
   origin: 'studio_package' | 'field_submission' | 'flagship_desk';
+  youtubeLiveVideoId?: string | null;
+  youtubeBroadcastStatus?: YouTubeBroadcastStatus | null;
+  isLiveNow?: boolean;
+  vodUrl?: string | null;
 }
 
 export type AiProviderId = 'gemini' | 'groq' | 'openrouter' | 'meta' | 'agnes';
@@ -271,6 +354,10 @@ export interface PublicArticleRecord {
   isBreaking?: boolean;
   audioUrl?: string | null;
   screenLabelBn?: string | null;
+  youtubeLiveVideoId?: string | null;
+  youtubeBroadcastStatus?: YouTubeBroadcastStatus | null;
+  isLiveNow?: boolean;
+  vodUrl?: string | null;
 }
 
 export interface NewsletterSubscriberRecord {

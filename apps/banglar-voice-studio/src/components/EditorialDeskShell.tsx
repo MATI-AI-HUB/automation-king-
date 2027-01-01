@@ -634,6 +634,7 @@ export default function EditorialDeskShell({
               auditLogs={auditLogs}
               memory={memory}
               scheduler={scheduler}
+              submissions={submissions}
               diagnostics={governanceDiag}
               onRefresh={loadBackendState}
             />

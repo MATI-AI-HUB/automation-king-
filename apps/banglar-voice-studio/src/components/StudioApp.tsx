@@ -94,6 +94,51 @@ export function StudioApp({
   const [selectedPkgId, setSelectedPkgId] = useState<string | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
   const [showBlueprint, setShowBlueprint] = useState(false);
+  const [reviewingSubId, setReviewingSubId] = useState<string | null>(null);
+  const [reviewNotice, setReviewNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleStudioReview = async (
+    sub: FieldSubmissionRecord,
+    action: 'approve' | 'reject',
+  ) => {
+    if (reviewingSubId) return;
+    setReviewingSubId(sub.id);
+    setReviewNotice(null);
+    try {
+      const res = await fetch(`https://banglar-voice-api.onrender.com/api/admin/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: sub.id,
+          actorRole: activeRole,
+          note:
+            action === 'approve'
+              ? `Approved via Studio (${activeRole})`
+              : `Rejected via Studio (${activeRole})`,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReviewNotice({ ok: false, text: d.error || `Review failed (HTTP ${res.status})` });
+      } else {
+        setReviewNotice({
+          ok: true,
+          text:
+            action === 'approve'
+              ? `Published "${sub.headlineBn.slice(0, 40)}" -> Web/TV/Cards queue`
+              : `Rejected "${sub.headlineBn.slice(0, 40)}"`,
+        });
+      }
+      if (onSchedulerUpdated) await onSchedulerUpdated();
+    } catch (err) {
+      setReviewNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Review request failed',
+      });
+    } finally {
+      setReviewingSubId(null);
+    }
+  };
 
   // Live Normalizer
   const [normInput, setNormInput] = useState(
@@ -660,32 +705,77 @@ export function StudioApp({
                   </button>
                 ))}
 
-                {submissions.map((sub) => (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    onClick={() => {
-                      setFrameHeadline(sub.headlineBn);
-                      if (sub.mandatoryScreenLabelBn) {
-                        setScreenLabel(sub.mandatoryScreenLabelBn);
-                      }
-                      setPreviewArticle({
-                        ...ARTICLES[0],
-                        id: sub.id,
-                        headline: sub.headlineBn,
-                        imageUrl: sub.imagePreviewUrl,
-                        photoCredit: sub.taslCredit,
-                        sourceName: sub.reporterName,
-                      });
-                    }}
-                    className="w-full border border-[#262D3A] bg-[#0A0F1A] p-3 text-left text-xs hover:border-[#D4AF37]"
+                {reviewNotice && (
+                  <div
+                    role="alert"
+                    className={`border px-3 py-2 text-[11px] font-semibold ${
+                      reviewNotice.ok
+                        ? 'border-[#326891] bg-[#0A0F1A] text-[#F4F4F4]'
+                        : 'border-[#D0021B] bg-[#0A0F1A] text-[#FCA5A5]'
+                    }`}
                   >
-                    <p className="font-bangla font-semibold text-[#F4F4F4]">{sub.headlineBn}</p>
-                    <p className="font-mono-code mt-1 text-[11px] text-[#A8A8A8]">
-                      Field Dispatch · {sub.mandatoryScreenLabelBn ?? 'Exact'}
-                    </p>
-                  </button>
-                ))}
+                    {reviewNotice.text}
+                  </div>
+                )}
+
+                {submissions.map((sub) => {
+                  const canDecide =
+                    ['pending_human_approval', 'pending_review', 'ready_for_approval'].includes(
+                      sub.reviewStatus,
+                    ) && !sub.requiresAuthorityApproval;
+                  return (
+                    <div
+                      key={sub.id}
+                      className="w-full space-y-2 border border-[#262D3A] bg-[#0A0F1A] p-3 text-left text-xs hover:border-[#D4AF37]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFrameHeadline(sub.headlineBn);
+                          if (sub.mandatoryScreenLabelBn) {
+                            setScreenLabel(sub.mandatoryScreenLabelBn);
+                          }
+                          setPreviewArticle({
+                            ...ARTICLES[0],
+                            id: sub.id,
+                            headline: sub.headlineBn,
+                            imageUrl: sub.imagePreviewUrl,
+                            photoCredit: sub.taslCredit,
+                            sourceName: sub.reporterName,
+                          });
+                        }}
+                        className="w-full text-left"
+                      >
+                        <p className="font-bangla font-semibold text-[#F4F4F4]">{sub.headlineBn}</p>
+                        <p className="font-mono-code mt-1 text-[11px] text-[#A8A8A8]">
+                          Field · {sub.reviewStatus}
+                          {typeof sub.aiScore === 'number' ? ` · AI ${sub.aiScore}%` : ''}
+                        </p>
+                      </button>
+                      {canDecide && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={reviewingSubId === sub.id}
+                            onClick={() => handleStudioReview(sub, 'approve')}
+                            className="inline-flex min-h-[30px] items-center gap-1 border border-[#326891] bg-[#326891] px-2.5 py-1 font-mono-code text-[11px] font-bold text-white disabled:opacity-50"
+                          >
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            <span>Approve</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewingSubId === sub.id}
+                            onClick={() => handleStudioReview(sub, 'reject')}
+                            className="inline-flex min-h-[30px] items-center gap-1 border border-[#D0021B] px-2.5 py-1 font-mono-code text-[11px] font-bold text-[#FCA5A5] disabled:opacity-50"
+                          >
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

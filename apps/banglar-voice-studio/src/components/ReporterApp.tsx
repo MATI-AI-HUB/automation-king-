@@ -3,6 +3,8 @@ import {
   Camera,
   CheckCircle2,
   CloudOff,
+  Film,
+  Radio,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -75,8 +77,9 @@ export function ReporterApp({
     'Chittagong Port Dawn | BVAI Field Desk | Wikimedia Commons | CC-BY-4.0',
   );
 
-  // EXIF / C2PA Inspection State
+  // EXIF / C2PA Inspection & Video / Breaking State
   const [imagePreviewUrl, setImagePreviewUrl] = useState('/api/media/sample_port.jpg');
+  const [publicMediaUrl, setPublicMediaUrl] = useState<string | null>(null);
   const [exifVerified, setExifVerified] = useState(true);
   const [exifSummary, setExifSummary] = useState(
     'Camera: Field DSLR | Date: 2026-12-15 | GPS: Verified',
@@ -84,6 +87,45 @@ export function ReporterApp({
   const [c2paStatus, setC2paStatus] = useState<'valid' | 'absent'>('valid');
   const [phashHex, setPhashHex] = useState('b4e2910cf312a871');
   const [inspectingMedia, setInspectingMedia] = useState(false);
+  const [mediaKind, setMediaKind] = useState<'image' | 'video' | 'mixed'>('image');
+  const [videoStoragePath, setVideoStoragePath] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string>('');
+  const [videoMimeType, setVideoMimeType] = useState<string | null>(null);
+  const [videoSizeBytes, setVideoSizeBytes] = useState<number | null>(null);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [isBreaking, setIsBreaking] = useState(false);
+  const [parentRef, setParentRef] = useState('');
+  const [resubmittingId, setResubmittingId] = useState<string | null>(null);
+
+  const handleLoadForFix = (sub: FieldSubmissionRecord) => {
+    setResubmittingId(sub.id);
+    setHeadlineBn(sub.headlineBn);
+    setSummaryBn(sub.summaryBn);
+    setLocationBn(sub.locationBn);
+    setSourceCitation(sub.sourceCitation);
+    setTaslCredit(sub.taslCredit);
+    setLicenseProofUrl(sub.licenseProofUrl);
+    setLicenseVerified(sub.licenseVerified);
+    setVisualType(sub.visualType);
+    setMandatoryScreenLabelBn(sub.mandatoryScreenLabelBn);
+    setImagePreviewUrl(sub.imagePreviewUrl);
+    setPublicMediaUrl(sub.publicMediaUrl ?? null);
+    setExifVerified(sub.exifVerified);
+    setExifSummary(sub.exifSummary);
+    setC2paStatus(sub.c2paStatus);
+    setPhashHex(sub.phashHex);
+    setMediaKind(sub.mediaKind ?? 'image');
+    setVideoStoragePath(sub.videoStoragePath ?? null);
+    setVideoUrl(sub.videoUrl ?? '');
+    setVideoMimeType(sub.videoMimeType ?? null);
+    setVideoSizeBytes(sub.videoSizeBytes ?? null);
+    setIsBreaking(Boolean(sub.isBreaking));
+    setParentRef(sub.parentRef ?? '');
+    setStatusMessage({
+      type: 'ok',
+      text: `Loaded "${sub.headlineBn.slice(0, 40)}" for Fix & Resend. Update missing fields and submit again.`,
+    });
+  };
 
   // Offline / Sync State
   const [offlineMode, setOfflineMode] = useState(false);
@@ -198,10 +240,12 @@ export function ReporterApp({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'EXIF/C2PA inspection failed');
       setImagePreviewUrl(data.previewUrl);
+      setPublicMediaUrl(data.publicMediaUrl ?? (String(data.previewUrl || '').startsWith('https://') ? data.previewUrl : null));
       setExifVerified(Boolean(data.exifVerified));
       setExifSummary(String(data.exifDetails || 'No embedded EXIF block'));
       setC2paStatus(data.c2paStatus === 'valid' ? 'valid' : 'absent');
       setPhashHex(String(data.phashHex || '0000000000000000'));
+      if (videoStoragePath || videoUrl) setMediaKind('mixed');
     } catch (err) {
       setStatusMessage({
         type: 'error',
@@ -209,6 +253,52 @@ export function ReporterApp({
       });
     } finally {
       setInspectingMedia(false);
+    }
+  };
+
+  // Zero-RAM direct-to-Supabase Storage signed video upload (bypasses Render 512 MB RAM)
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingVideo(true);
+    setStatusMessage(null);
+    try {
+      const signRes = await fetch('https://banglar-voice-api.onrender.com/api/reporter/video-upload-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: file.name,
+          contentType: file.type || 'video/mp4',
+          sizeBytes: file.size,
+        }),
+      });
+      const signData = await signRes.json().catch(() => ({}));
+      if (!signRes.ok) {
+        throw new Error(signData.error || 'Failed to prepare direct video upload URL');
+      }
+      const putRes = await fetch(String(signData.signedUploadUrl), {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'video/mp4' },
+        body: file,
+      });
+      if (!putRes.ok) {
+        throw new Error(`Direct storage upload failed (HTTP ${putRes.status})`);
+      }
+      setVideoStoragePath(String(signData.storagePath));
+      setVideoMimeType(file.type || 'video/mp4');
+      setVideoSizeBytes(file.size);
+      setMediaKind(publicMediaUrl ? 'mixed' : 'video');
+      setStatusMessage({
+        type: 'ok',
+        text: `Video uploaded directly to private field-media (${(file.size / (1024 * 1024)).toFixed(1)} MB). Whisper auto-transcribe: ${signData.whisperAutoTranscribeEligible ? 'ELIGIBLE' : 'SKIPPED (>24MB)'}.`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Video upload failed',
+      });
+    } finally {
+      setUploadingVideo(false);
     }
   };
 
@@ -225,6 +315,7 @@ export function ReporterApp({
     }
 
     const payload = {
+      ...(resubmittingId ? { id: resubmittingId } : {}),
       actorRole: activeRole,
       reporterName,
       locationBn,
@@ -242,6 +333,14 @@ export function ReporterApp({
       c2paStatus,
       phashHex,
       imagePreviewUrl,
+      publicMediaUrl,
+      mediaKind,
+      videoStoragePath,
+      videoUrl: videoUrl.trim() || null,
+      videoMimeType,
+      videoSizeBytes,
+      isBreaking,
+      parentRef: parentRef.trim() || null,
     };
 
     if (offlineMode) {
@@ -272,9 +371,10 @@ export function ReporterApp({
       if (!res.ok) {
         throw new Error(data.error || 'Submission rejected by server policy gate');
       }
+      setResubmittingId(null);
       setStatusMessage({
         type: 'ok',
-        text: `Synced to Newsroom SQLite (${data.submission.id}) · Policy Gate 100% PASS.`,
+        text: `Synced to Newsroom (${data.submission.id}) -> pending_review · canonicalSync=${Boolean(data.canonicalSync?.synced)}.`,
       });
       await onSubmitted();
     } catch (err) {
@@ -405,19 +505,38 @@ export function ReporterApp({
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-2">
-                {SAMPLE_PRESETS.map((preset) => (
-                  <button
-                    key={preset.key}
-                    type="button"
-                    onClick={() => handleInspectSample(preset.key)}
-                    className="min-h-[48px] border border-[#121212] bg-white px-3 py-2 text-left text-xs font-semibold text-[#121212] hover:bg-[#326891] hover:text-white"
-                  >
-                    {preset.label.split('(')[0].trim()}
-                  </button>
-                ))}
-              </div>
+              <label className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 border-2 border-dashed border-[#326891] bg-white px-4 py-3 text-xs font-semibold text-[#121212] hover:bg-[#F7F7F5]">
+                <Film className="h-4 w-4 text-[#326891]" aria-hidden="true" />
+                <span>{uploadingVideo ? 'Uploading Direct...' : 'Upload Video Clip (<=50MB)'}</span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm"
+                  onChange={handleVideoUpload}
+                  className="sr-only"
+                />
+              </label>
+
+              {SAMPLE_PRESETS.length > 0 && (
+                <div className="grid grid-cols-2 gap-2">
+                  {SAMPLE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      onClick={() => handleInspectSample(preset.key)}
+                      className="min-h-[48px] border border-[#121212] bg-white px-3 py-2 text-left text-xs font-semibold text-[#121212] hover:bg-[#326891] hover:text-white"
+                    >
+                      {preset.label.split('(')[0].trim()}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {(videoStoragePath || videoUrl) && (
+              <div className="border border-[#326891] bg-white px-3 py-2 font-mono-code text-[11px] text-[#121212]">
+                Video Attached ({mediaKind}): {videoStoragePath || videoUrl}
+              </div>
+            )}
 
             <figure>
               <div className="aspect-video w-full overflow-hidden border border-[#C8C8C4] bg-white">
@@ -441,16 +560,22 @@ export function ReporterApp({
               </figcaption>
             </figure>
 
-            <div className="grid grid-cols-1 gap-3 border-t border-[#C8C8C4] pt-3 text-xs sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 border-t border-[#C8C8C4] pt-3 text-xs sm:grid-cols-4">
               <div>
-                <span className="text-[#404040]">EXIF Block: </span>
+                <span className="text-[#404040]">EXIF: </span>
                 <span className="font-semibold text-[#121212]">
                   {exifVerified ? 'VERIFIED' : 'ABSENT'}
                 </span>
               </div>
               <div>
-                <span className="text-[#404040]">C2PA Marker: </span>
+                <span className="text-[#404040]">C2PA: </span>
                 <span className="font-mono-code font-semibold text-[#121212]">{c2paStatus}</span>
+              </div>
+              <div>
+                <span className="text-[#404040]">Storage: </span>
+                <span className={`font-mono-code font-semibold ${publicMediaUrl ? 'text-[#326891]' : 'text-[#D0021B]'}`}>
+                  {publicMediaUrl ? 'PUBLIC HTTPS' : 'LOCAL ONLY'}
+                </span>
               </div>
               <div className="truncate text-[#404040]">{exifSummary}</div>
             </div>
@@ -632,6 +757,33 @@ export function ReporterApp({
               </label>
             </div>
 
+            <div className="grid grid-cols-1 gap-4 border-t border-[#C8C8C4] pt-4 sm:grid-cols-2">
+              <label className={`flex min-h-[48px] cursor-pointer items-center gap-3 border px-4 py-2 text-xs font-semibold ${isBreaking ? 'border-[#D0021B] bg-[#FFF5F5] text-[#D0021B]' : 'border-[#C8C8C4] bg-[#F4F4F0] text-[#121212]'}`}>
+                <input
+                  type="checkbox"
+                  checked={isBreaking}
+                  onChange={(e) => setIsBreaking(e.target.checked)}
+                  className="h-5 w-5 accent-[#D0021B]"
+                />
+                <Radio className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Breaking Live Update (Priority Alert)</span>
+              </label>
+
+              <div className="space-y-1">
+                <label htmlFor="rep-parent-ref" className="block text-xs font-semibold text-[#121212]">
+                  Story Thread Parent Ref (Optional Live Sequence)
+                </label>
+                <input
+                  id="rep-parent-ref"
+                  type="text"
+                  value={parentRef}
+                  onChange={(e) => setParentRef(e.target.value)}
+                  placeholder="e.g. dhaka-fire-2027"
+                  className="font-mono-code min-h-[48px] w-full border border-[#C8C8C4] bg-white px-4 py-2 text-xs text-[#121212]"
+                />
+              </div>
+            </div>
+
             <button
               type="submit"
               data-testid="reporter-submit-btn"
@@ -644,9 +796,20 @@ export function ReporterApp({
                   ? 'Verifying & Syncing...'
                   : offlineMode
                     ? 'Save to Offline Queue'
-                    : 'Verify Policy Gate & Submit Dispatch'}
+                    : resubmittingId
+                      ? 'Resubmit Fixed Report (pending_review)'
+                      : 'Verify Policy Gate & Submit Dispatch'}
               </span>
             </button>
+            {resubmittingId && (
+              <button
+                type="button"
+                onClick={() => setResubmittingId(null)}
+                className="w-full border border-[#C8C8C4] bg-white px-4 py-2 text-xs font-semibold text-[#404040]"
+              >
+                Cancel Edit (Submit as New Dispatch)
+              </button>
+            )}
 
             {statusMessage && (
               <div
@@ -725,21 +888,52 @@ export function ReporterApp({
               {submissions.map((sub) => (
                 <article
                   key={sub.id}
-                  className="border border-[#C8C8C4] bg-[#F4F4F0] p-4 text-xs"
+                  className="space-y-1.5 border border-[#C8C8C4] bg-[#F4F4F0] p-4 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[#404040]">
-                    <span className="font-semibold text-[#326891]">
-                      {sub.mandatoryScreenLabelBn ?? 'Exact Footage'}
+                    <span
+                      className={`font-semibold ${
+                        sub.reviewStatus === 'needs_info'
+                          ? 'text-[#D0021B]'
+                          : 'text-[#326891]'
+                      }`}
+                    >
+                      {sub.reviewStatus}
                     </span>
                     <span className="font-mono-code">pHash: {sub.phashHex}</span>
                   </div>
-                  <h3 className="font-editorial mt-1 text-sm font-bold text-[#121212]">
+                  <h3 className="font-editorial text-sm font-bold text-[#121212]">
+                    {sub.isBreaking ? `🔴 [BREAKING #${sub.updateSeq ?? 1}] ` : ''}
+                    {sub.mediaKind === 'video' || sub.mediaKind === 'mixed' ? '[VIDEO] ' : ''}
                     {sub.headlineBn}
                   </h3>
-                  <p className="font-bangla mt-1 text-[#404040]">
+                  <p className="font-bangla text-[#404040]">
                     {sub.reporterName} · {sub.locationBn}
+                    {sub.parentRef ? ` · Thread: ${sub.parentRef}` : ''}
                   </p>
-                  <p className="mt-1 text-[11px] text-[#5A5A5A]">{sub.taslCredit}</p>
+                  <p className="text-[11px] text-[#5A5A5A]">{sub.taslCredit}</p>
+                  {sub.reviewStatus === 'needs_info' && (
+                    <div className="mt-2 space-y-2 border-l-2 border-[#D0021B] bg-white p-3">
+                      {sub.aiFeedbackBn && (
+                        <p className="whitespace-pre-line font-bangla text-[11px] text-[#D0021B]">
+                          {sub.aiFeedbackBn}
+                        </p>
+                      )}
+                      {sub.aiMissingFields && sub.aiMissingFields.length > 0 && (
+                        <p className="font-mono-code text-[11px] text-[#404040]">
+                          Missing: {sub.aiMissingFields.join(', ')}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleLoadForFix(sub)}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 bg-[#D0021B] px-3 py-1.5 font-mono-code text-[11px] font-bold text-white"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Fix &amp; Resend</span>
+                      </button>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>

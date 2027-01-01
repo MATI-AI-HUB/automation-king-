@@ -1,17 +1,24 @@
-import { useState } from 'react';
-import { AlertTriangle, Check, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Bot, Check, KeyRound, Lock, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import type {
   AdminRoleName,
+  AgentAutonomyTier,
+  AiAgentConfigRecord,
   AiProviderId,
   AiProviderKeyMetadata,
+  ChannelCircuitBreakerRecord,
+  CircuitBreakerChannel,
   CloudErrorEntry,
   ComplianceAuditLogRecord,
   DbBackendMode,
+  FieldSubmissionRecord,
   KillSwitchKey,
   KillSwitchRecord,
   ProviderAttemptTrace,
   RbacRoleRecord,
   SocialPublishLogRecord,
+  VideoQuotaStatusRecord,
+  YouTubeLiveStateRecord,
 } from '../../server/types';
 import {
   AgentMemoryDesk,
@@ -61,6 +68,7 @@ interface AdminAppProps {
   auditLogs: ComplianceAuditLogRecord[];
   memory: MemorySnapshot;
   scheduler: SchedulerStatus | null;
+  submissions?: FieldSubmissionRecord[];
   diagnostics?: GovernanceDiagnostics | null;
   onRefresh: () => Promise<void>;
 }
@@ -72,15 +80,204 @@ export function AdminApp({
   auditLogs,
   memory,
   scheduler,
+  submissions = [],
   diagnostics = null,
   onRefresh,
 }: AdminAppProps) {
   const [togglingKey, setTogglingKey] = useState<KillSwitchKey | null>(null);
   const [rbacError, setRbacError] = useState<string | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [reviewMsg, setReviewMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [vaultProvider, setVaultProvider] = useState<string>('groq');
   const [vaultKeyInput, setVaultKeyInput] = useState('');
   const [vaultSaving, setVaultSaving] = useState(false);
   const [vaultMsg, setVaultMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [agentConfig, setAgentConfig] = useState<AiAgentConfigRecord | null>(null);
+  const [circuitBreakers, setCircuitBreakers] = useState<ChannelCircuitBreakerRecord[]>([]);
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [agentMsg, setAgentMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [videoQuota, setVideoQuota] = useState<VideoQuotaStatusRecord | null>(null);
+  const [liveState, setLiveState] = useState<YouTubeLiveStateRecord | null>(null);
+  const [liveIdInput, setLiveIdInput] = useState('');
+  const [liveSyncBusy, setLiveSyncBusy] = useState(false);
+  const [liveSyncMsg, setLiveSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const loadAgentStatus = async () => {
+    try {
+      const [agentRes, quotaRes, liveRes] = await Promise.all([
+        fetch('https://banglar-voice-api.onrender.com/api/admin/agent-status'),
+        fetch('https://banglar-voice-api.onrender.com/api/admin/video-quota'),
+        fetch('https://banglar-voice-api.onrender.com/api/live/status'),
+      ]);
+      if (agentRes.ok) {
+        const d = await agentRes.json();
+        if (d.config) setAgentConfig(d.config);
+        if (Array.isArray(d.circuitBreakers)) setCircuitBreakers(d.circuitBreakers);
+      }
+      if (quotaRes.ok) {
+        const q = await quotaRes.json();
+        if (q.quota) setVideoQuota(q.quota);
+      }
+      if (liveRes.ok) {
+        const l = await liveRes.json();
+        if (l.youtubeLiveVideoId) {
+          setLiveState({
+            youtubeLiveVideoId: l.youtubeLiveVideoId,
+            youtubeBroadcastStatus: l.youtubeBroadcastStatus ?? 'upcoming',
+            isLiveNow: Boolean(l.isLiveNow),
+            vodUrl: l.vodUrl ?? null,
+            titleBn: l.titleBn ?? '',
+            articleId: null,
+            thumbnailUrl: null,
+            updatedAtUtc: l.updatedAtUtc ?? '',
+          });
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  useEffect(() => {
+    void loadAgentStatus();
+  }, []);
+
+  const handleSyncYouTubeLive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = liveIdInput.trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
+      setLiveSyncMsg({ ok: false, text: 'Enter a valid 11-character YouTube video ID.' });
+      return;
+    }
+    setLiveSyncBusy(true);
+    setLiveSyncMsg(null);
+    try {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/admin/youtube-live/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ youtubeLiveVideoId: id, actorRole: activeRole }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLiveSyncMsg({
+          ok: false,
+          text:
+            res.status === 423
+              ? `Blocked (HTTP 423): emergency_broadcast_freeze active (${d.fallbackMode ?? 'static_slate'}).`
+              : (d.error || `Sync failed (HTTP ${res.status})`),
+        });
+      } else {
+        if (d.liveState) setLiveState(d.liveState);
+        setLiveSyncMsg({
+          ok: true,
+          text: `Synced ${id}: ${d.youtubeDetails?.youtubeBroadcastStatus ?? 'ok'} (is_live_now=${Boolean(d.youtubeDetails?.isLiveNow)})`,
+        });
+      }
+    } catch {
+      setLiveSyncMsg({ ok: false, text: 'Network error syncing YouTube Live state.' });
+    } finally {
+      setLiveSyncBusy(false);
+    }
+  };
+
+  const handleUpdateAutonomy = async (nextTier: AgentAutonomyTier) => {
+    if (agentBusy) return;
+    setAgentBusy(true);
+    setAgentMsg(null);
+    try {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/admin/agent-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorRole: activeRole,
+          autonomyTier: nextTier,
+          fastTrackMinScore: agentConfig?.fastTrackMinScore ?? 92,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAgentMsg({ ok: false, text: d.error || 'Agent config update denied' });
+      } else {
+        setAgentConfig(d.config);
+        setAgentMsg({ ok: true, text: `AI Agent tier set to ${d.config.autonomyTier}` });
+      }
+      await onRefresh();
+    } finally {
+      setAgentBusy(false);
+    }
+  };
+
+  const handleResetBreaker = async (channel: CircuitBreakerChannel) => {
+    if (agentBusy) return;
+    setAgentBusy(true);
+    setAgentMsg(null);
+    try {
+      const res = await fetch('https://banglar-voice-api.onrender.com/api/admin/circuit-breakers/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actorRole: activeRole, channel }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAgentMsg({ ok: false, text: d.error || 'Breaker reset denied' });
+      } else if (Array.isArray(d.circuitBreakers)) {
+        setCircuitBreakers(d.circuitBreakers);
+        setAgentMsg({ ok: true, text: `Reset ${channel} circuit breaker to closed.` });
+      }
+    } finally {
+      setAgentBusy(false);
+    }
+  };
+
+  const pendingSubmissions = submissions.filter((s) =>
+    ['ready_for_approval', 'pending_review', 'pending_human_approval', 'needs_info'].includes(
+      s.reviewStatus,
+    ),
+  );
+
+  const handleReviewSubmission = async (
+    sub: FieldSubmissionRecord,
+    action: 'approve' | 'reject',
+  ) => {
+    if (reviewingId) return;
+    setReviewingId(sub.id);
+    setReviewMsg(null);
+    try {
+      const res = await fetch(`https://banglar-voice-api.onrender.com/api/admin/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: sub.id,
+          actorRole: activeRole,
+          authorityApproval: action === 'approve' && Boolean(sub.requiresAuthorityApproval),
+          note:
+            action === 'approve'
+              ? `Approved via Admin Console (${activeRole})`
+              : `Rejected via Admin Console (${activeRole})`,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReviewMsg({ ok: false, text: d.error || `Review failed (HTTP ${res.status})` });
+      } else {
+        setReviewMsg({
+          ok: true,
+          text:
+            action === 'approve'
+              ? `Approved "${sub.headlineBn.slice(0, 48)}" -> published to public.articles & TV playout.`
+              : `Rejected "${sub.headlineBn.slice(0, 48)}".`,
+        });
+      }
+      await onRefresh();
+    } catch (err) {
+      setReviewMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Review request failed',
+      });
+    } finally {
+      setReviewingId(null);
+    }
+  };
 
   const handleSaveVaultKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,6 +355,245 @@ export function AdminApp({
           Active Operator: {activeRole}
         </span>
       </div>
+
+      {/* One-Tap HITL Approval Queue (Shared with Studio) */}
+      <section aria-label="Reporter HITL Approval Queue" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--nyt-border)] pb-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-[var(--nyt-editorial-blue-ink)]" aria-hidden="true" />
+            <h2 className="font-editorial text-lg font-bold text-[var(--nyt-ink-primary)]">
+              HITL Reporter Approval Queue ({pendingSubmissions.length})
+            </h2>
+          </div>
+          <span className="font-mono-code text-xs text-[var(--nyt-ink-secondary)]">
+            Single-Actor Fast Approve · Optimistic Lock · Admin Authority Gate for Critical
+          </span>
+        </div>
+
+        {reviewMsg && (
+          <div
+            role="alert"
+            className={`border px-4 py-3 text-xs font-semibold ${
+              reviewMsg.ok
+                ? 'border-[var(--nyt-editorial-blue-ink)] bg-[var(--nyt-well)] text-[var(--nyt-ink-primary)]'
+                : 'border-[var(--nyt-signal-red)] bg-[var(--nyt-well)] text-[var(--nyt-signal-red-ink)]'
+            }`}
+          >
+            {reviewMsg.text}
+          </div>
+        )}
+
+        {pendingSubmissions.length === 0 ? (
+          <p className="border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-4 text-xs text-[var(--nyt-ink-secondary)]">
+            No pending field reports awaiting approval.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {pendingSubmissions.map((sub) => (
+              <article
+                key={sub.id}
+                className="flex flex-wrap items-start justify-between gap-4 border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-4 text-xs"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 font-mono-code text-[11px]">
+                    <span className="border border-[var(--nyt-border-strong)] bg-[var(--nyt-well)] px-2 py-0.5 font-bold uppercase text-[var(--nyt-ink-primary)]">
+                      {sub.reviewStatus}
+                    </span>
+                    {typeof sub.aiScore === 'number' && (
+                      <span className="text-[var(--nyt-editorial-blue-ink)]">
+                        AI Score: {sub.aiScore}%
+                      </span>
+                    )}
+                    {sub.isBreaking && (
+                      <span className="border border-[var(--nyt-signal-red)] bg-[var(--nyt-signal-red)] px-2 py-0.5 font-bold text-white">
+                        BREAKING #{sub.updateSeq ?? 1}
+                      </span>
+                    )}
+                    {(sub.mediaKind === 'video' || sub.mediaKind === 'mixed') && (
+                      <span className="border border-[var(--nyt-editorial-blue-ink)] px-2 py-0.5 font-bold uppercase text-[var(--nyt-editorial-blue-ink)]">
+                        {sub.mediaKind}
+                      </span>
+                    )}
+                    {sub.requiresAuthorityApproval && (
+                      <span className="text-[var(--nyt-signal-red-ink)] font-bold">
+                        Admin Authority Required
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-editorial text-sm font-bold text-[var(--nyt-ink-primary)]">
+                    {sub.headlineBn}
+                  </h3>
+                  <p className="font-bangla text-[var(--nyt-ink-secondary)]">
+                    {sub.reporterName} · {sub.locationBn}
+                    {sub.parentRef ? ` · Thread: ${sub.parentRef}` : ''}
+                  </p>
+                  {sub.aiFeedbackBn && (
+                    <p className="whitespace-pre-line border-l-2 border-[var(--nyt-signal-red)] pl-2 text-[11px] text-[var(--nyt-signal-red-ink)]">
+                      {sub.aiFeedbackBn}
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={reviewingId === sub.id || sub.reviewStatus === 'needs_info'}
+                    onClick={() => handleReviewSubmission(sub, 'approve')}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 border border-[var(--nyt-editorial-blue-ink)] bg-[var(--nyt-editorial-blue-ink)] px-3 py-1.5 font-mono-code text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{sub.requiresAuthorityApproval ? 'Authority Approve' : 'Approve & Publish'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewingId === sub.id}
+                    onClick={() => handleReviewSubmission(sub, 'reject')}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 border border-[var(--nyt-signal-red)] bg-[var(--nyt-well)] px-3 py-1.5 font-mono-code text-xs font-bold text-[var(--nyt-signal-red-ink)] disabled:opacity-50"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reject</span>
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Autonomous AI Agent Tiers & Circuit Breakers */}
+      <section aria-label="AI Agent Orchestration and Circuit Breakers" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--nyt-border)] pb-2">
+          <div className="flex items-center gap-2">
+            <Bot className="h-4 w-4 text-[var(--nyt-editorial-blue-ink)]" aria-hidden="true" />
+            <h2 className="font-editorial text-lg font-bold text-[var(--nyt-ink-primary)]">
+              AI Newsroom Agent &amp; Channel Circuit Breakers
+            </h2>
+          </div>
+          <span className="font-mono-code text-xs text-[var(--nyt-ink-secondary)]">
+            Tier: {agentConfig?.autonomyTier ?? 'assisted_hitl'} · Min Score: {agentConfig?.fastTrackMinScore ?? 92}%
+          </span>
+        </div>
+
+        {agentMsg && (
+          <div
+            role="status"
+            className={`border px-4 py-2 text-xs font-semibold ${
+              agentMsg.ok
+                ? 'border-[var(--nyt-editorial-blue-ink)] bg-[var(--nyt-well)] text-[var(--nyt-ink-primary)]'
+                : 'border-[var(--nyt-signal-red)] bg-[var(--nyt-well)] text-[var(--nyt-signal-red-ink)]'
+            }`}
+          >
+            {agentMsg.text}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={agentBusy}
+            onClick={() => handleUpdateAutonomy('assisted_hitl')}
+            className={`min-h-[38px] border px-4 py-1.5 font-mono-code text-xs font-bold ${
+              (agentConfig?.autonomyTier ?? 'assisted_hitl') === 'assisted_hitl'
+                ? 'border-[var(--nyt-editorial-blue-ink)] bg-[var(--nyt-editorial-blue-ink)] text-white'
+                : 'border-[var(--nyt-border-strong)] bg-[var(--nyt-well)] text-[var(--nyt-ink-primary)]'
+            }`}
+          >
+            assisted_hitl (Default)
+          </button>
+          <button
+            type="button"
+            disabled={agentBusy}
+            onClick={() => handleUpdateAutonomy('policy_fast_track')}
+            className={`min-h-[38px] border px-4 py-1.5 font-mono-code text-xs font-bold ${
+              agentConfig?.autonomyTier === 'policy_fast_track'
+                ? 'border-[var(--nyt-signal-red)] bg-[var(--nyt-signal-red)] text-white'
+                : 'border-[var(--nyt-border-strong)] bg-[var(--nyt-well)] text-[var(--nyt-ink-primary)]'
+            }`}
+          >
+            policy_fast_track (Score &ge; 92, Non-Breaking Only)
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {circuitBreakers.map((cb) => (
+            <div key={cb.channel} className="space-y-2 border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-3 text-xs">
+              <div className="flex items-center justify-between font-mono-code">
+                <span className="font-bold uppercase text-[var(--nyt-ink-primary)]">{cb.channel}</span>
+                <span
+                  className={`font-bold uppercase ${
+                    cb.state === 'closed'
+                      ? 'text-[var(--nyt-editorial-blue-ink)]'
+                      : 'text-[var(--nyt-signal-red-ink)]'
+                  }`}
+                >
+                  {cb.state}
+                </span>
+              </div>
+              <p className="font-mono-code text-[11px] text-[var(--nyt-ink-secondary)]">
+                Failures: {cb.failureCount}/{cb.failureThreshold}
+              </p>
+              {cb.state !== 'closed' && (
+                <button
+                  type="button"
+                  disabled={agentBusy}
+                  onClick={() => handleResetBreaker(cb.channel)}
+                  className="inline-flex items-center gap-1 border border-[var(--nyt-border-strong)] bg-[var(--nyt-well)] px-2 py-1 font-mono-code text-[11px] font-bold text-[var(--nyt-ink-primary)]"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Uncapped Articles Policy + Capped Video Quota + YouTube Live -> VOD Sync */}
+        <div className="grid grid-cols-1 gap-3 border border-[var(--nyt-border)] bg-[var(--nyt-surface)] p-4 lg:grid-cols-12">
+          <div className="space-y-1 lg:col-span-5">
+            <p className="font-mono-code text-xs font-bold uppercase text-[var(--nyt-ink-primary)]">
+              Publishing Quotas ($0 Free-Tier)
+            </p>
+            <p className="font-mono-code text-xs text-[var(--nyt-editorial-blue-ink)]">
+              Articles: UNCAPPED (public.articles / public-feed)
+            </p>
+            <p className="font-mono-code text-xs text-[var(--nyt-ink-secondary)]">
+              Videos Today: {videoQuota ? `${videoQuota.usedToday}/${videoQuota.dailyLimit} (remaining: ${videoQuota.remaining})` : '5/day capped (deferred_quota queue)'}
+            </p>
+            {liveState && (
+              <p className="font-mono-code text-[11px] text-[var(--nyt-ink-secondary)]">
+                Live: {liveState.youtubeLiveVideoId} · {liveState.youtubeBroadcastStatus} · is_live_now={String(liveState.isLiveNow)}
+              </p>
+            )}
+          </div>
+          <form onSubmit={handleSyncYouTubeLive} className="flex flex-wrap items-center gap-2 lg:col-span-7">
+            <input
+              type="text"
+              aria-label="YouTube Live Video ID"
+              placeholder="11-char YouTube Live ID"
+              value={liveIdInput}
+              onChange={(e) => setLiveIdInput(e.target.value)}
+              maxLength={11}
+              className="min-h-[38px] min-w-[200px] flex-1 border border-[var(--nyt-border)] bg-[var(--nyt-canvas)] px-3 py-1.5 font-mono-code text-xs text-[var(--nyt-ink-primary)]"
+            />
+            <button
+              type="submit"
+              disabled={liveSyncBusy}
+              className="min-h-[38px] border border-[var(--nyt-editorial-blue-ink)] bg-[var(--nyt-editorial-blue-ink)] px-3 py-1.5 font-mono-code text-xs font-bold text-white disabled:opacity-60"
+            >
+              {liveSyncBusy ? 'Syncing...' : 'Sync YouTube Live / VOD'}
+            </button>
+            {liveSyncMsg && (
+              <p
+                role="status"
+                className={`w-full font-mono-code text-[11px] font-semibold ${
+                  liveSyncMsg.ok ? 'text-[var(--nyt-editorial-blue-ink)]' : 'text-[var(--nyt-signal-red-ink)]'
+                }`}
+              >
+                {liveSyncMsg.text}
+              </p>
+            )}
+          </form>
+        </div>
+      </section>
 
       {/* Kill-Switch Command Row */}
       <section aria-label="Emergency Kill-Switches" className="space-y-4">
