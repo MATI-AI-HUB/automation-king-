@@ -30,11 +30,12 @@ from pathlib import Path
 
 import brand
 import editorial_card
+import telegram_hitl
 
 BDT = dt.timezone(dt.timedelta(hours=6))
 SITE = "https://www.banglarvoice24news.com"
-UA = "BanglarVoiceEditorialCards/1.1 (https://banglarvoice24news.com)"
-FB_DAILY_CARD_LIMIT = 12
+UA = "BanglarVoiceEditorialCards/1.2 (https://banglarvoice24news.com)"
+FB_DAILY_CARD_LIMIT = max(15, min(24, int(os.environ.get("FB_DAILY_CARD_LIMIT", "20") or 20)))
 FB_MIN_SPACING_MINUTES = 45
 TELEGRAM_CAPTION_LIMIT = 1024
 
@@ -749,11 +750,105 @@ def parse_args(argv=None):
     parser.add_argument("--headline", default="", help="Optional Bangla headline override for --dry-run.")
     parser.add_argument("--template", default="overlay-single", help="Template override for --dry-run.")
     parser.add_argument("--published-at", default="", help="Optional ISO publication timestamp override for --dry-run.")
+    parser.add_argument(
+        "--dry-run-hitl",
+        action="store_true",
+        help="Simulate the 6-second Telegram Personal Inbox HITL auto-approval gate without touching live production.",
+    )
     return parser.parse_args(argv)
+
+
+def record_social_post(article_id, platform, external_id, hitl_status=""):
+    """Upsert published audit row into public.social_posts for idempotent tracking."""
+    payload = {"hitl_status": hitl_status} if hitl_status else {}
+    try:
+        db(
+            "social_posts?on_conflict=article_id,platform",
+            "POST",
+            {
+                "article_id": str(article_id),
+                "platform": platform,
+                "status": "published",
+                "external_post_id": str(external_id),
+                "posted_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "payload": payload,
+            },
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+    except Exception as e:
+        log("social_posts publish record warning:", platform, str(e)[:120])
+
+
+def record_rejected_article(article_id, reason="manual_reject"):
+    """Record owner HITL rejection in Supabase using valid social_posts status='skipped'."""
+    for platform in ("telegram", "facebook"):
+        try:
+            db(
+                "social_posts?on_conflict=article_id,platform",
+                "POST",
+                {
+                    "article_id": str(article_id),
+                    "platform": platform,
+                    "status": "skipped",
+                    "error_message": f"HITL rejected by owner ({reason})",
+                    "payload": {"hitl_decision": "rejected", "reason": reason},
+                },
+                prefer="resolution=merge-duplicates,return=minimal",
+            )
+        except Exception as e:
+            log("social_posts reject record warning:", platform, str(e)[:120])
+
+
+def run_dry_run_hitl(category_override="", headline_override="", published_at=""):
+    """Verify the 6-second Telegram Personal Inbox HITL auto-approve flow safely offline."""
+    sample_headline = headline_override or "ঢাকায় আধুনিক গণমাধ্যম ও ডিজিটাল সাংবাদিকতায় নতুন মাইলফলক অর্জন"
+    sample_cat = editorial_card.resolve_category_bn({"title_bn": sample_headline, "category_key": category_override})
+    calls = []
+
+    def mock_tg_call(_token, method, payload=None, timeout=10, multipart=None):
+        calls.append(method)
+        if method == "getChatAdministrators":
+            return {"ok": True, "result": [{"status": "creator", "user": {"id": 987654321, "is_bot": False}}]}
+        if method == "getUpdates":
+            return {"ok": True, "result": []}
+        if method in ("sendPhoto", "sendMessage"):
+            return {"ok": True, "result": {"message_id": 4242}}
+        return {"ok": True, "result": True}
+
+    t0 = time.monotonic()
+    res = telegram_hitl.request_hitl_approval(
+        item_id="dry-run-hitl-001",
+        title=sample_headline,
+        summary=f"বিভাগ: {sample_cat} · Bangla 24/7 Luxury Editorial Card Preview",
+        article_url=f"{SITE}/news/dry-run-hitl-001",
+        kind="photocard",
+        bot_token="123456:DRY_RUN_TOKEN_PLACEHOLDER",
+        channel_chat_id="@banglarvoice",
+        admin_chat_id="",
+        timeout_sec=telegram_hitl.get_hitl_timeout_sec(),
+        log_fn=log,
+        tg_call=mock_tg_call,
+    )
+    elapsed = round(time.monotonic() - t0, 2)
+    log(
+        "DRY-RUN-HITL OK",
+        f"status={res['status']}",
+        f"approved={res['approved']}",
+        f"resolved_admin={res['admin_chat_id']}",
+        f"elapsed={elapsed}s",
+        f"api_calls={','.join(calls)}",
+    )
+    return 0 if res["approved"] and res["status"] == "auto_approved" and elapsed >= 5.0 else 1
 
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.dry_run_hitl:
+        return run_dry_run_hitl(
+            category_override=args.category,
+            headline_override=args.headline,
+            published_at=args.published_at,
+        )
     if args.dry_run:
         return run_dry_run(
             args.output,
@@ -768,14 +863,17 @@ def main(argv=None):
     force = env("FORCE") == "true"
     if env("FACEBOOK_CARDS", "true") != "true":
         return log("card skipped: FACEBOOK_CARDS disabled")
-    if not force and not 7 <= now.hour < 23:
-        return log("card skipped: outside 07:00-23:00 BDT window")
+    # Broadcast window: 06:00 AM to 12:00 AM BDT (midnight), targeting >=15 unique posts/day
+    if not force and not (6 <= now.hour < 24):
+        return log("card skipped: outside 06:00-24:00 BDT window")
 
-    page = env("FACEBOOK_PAGE_ID") or vault("SOCIAL_FACEBOOK_PAGE_ID")
-    token = env("FACEBOOK_PAGE_TOKEN") or vault("SOCIAL_FACEBOOK_PAGE_TOKEN")
-    if not page or not token:
-        return log("card skipped: no Page credentials")
-    page, token = page.strip(), token.strip()
+    page = (env("FACEBOOK_PAGE_ID") or vault("SOCIAL_FACEBOOK_PAGE_ID") or "").strip()
+    token = (env("FACEBOOK_PAGE_TOKEN") or vault("SOCIAL_FACEBOOK_PAGE_TOKEN") or "").strip()
+    tg_token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or vault("SOCIAL_TELEGRAM_BOT_TOKEN") or "").strip()
+    tg_channel = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or vault("SOCIAL_TELEGRAM_CHANNEL_ID") or "").strip()
+
+    if not (page and token) and not (tg_token and tg_channel):
+        return log("card skipped: neither Facebook Page nor Telegram Channel credentials configured")
 
     allowed, reason = check_rate_limits(now, force=force)
     if not allowed:
@@ -791,7 +889,11 @@ def main(argv=None):
             continue
         if db(f"facebook_article_posts?article_id=eq.{a['id']}&select=article_id"):
             continue
-        if db(f"social_posts?article_id=eq.{a['id']}&platform=eq.facebook&status=eq.published&select=article_id"):
+        if page and token and db(f"social_posts?article_id=eq.{a['id']}&platform=eq.facebook&status=eq.published&select=article_id"):
+            continue
+        if not (page and token) and db(f"social_posts?article_id=eq.{a['id']}&platform=eq.telegram&status=eq.published&select=article_id"):
+            continue
+        if db(f"social_posts?article_id=eq.{a['id']}&payload->>hitl_decision=eq.rejected&select=article_id"):
             continue
         img_key = normalize_media_key(a.get("featured_image") or a.get("thumbnail_url") or "")
         if a.get("image_rights_verified") and img_key and img_key in recent_keys:
@@ -840,49 +942,91 @@ def main(argv=None):
     if selected_photo_url:
         record_used_media_key(selected_photo_url)
 
-    db("facebook_article_posts", "POST", {"article_id": str(chosen["id"]), "slug": chosen["slug"]})
-    caption = no_urls(social_caption(chosen))
-    if public_url:
-        res = http(
-            f"{fb_graph_base()}/{page}/photos",
-            "POST",
-            {"url": public_url, "caption": caption},
-            {"Authorization": f"Bearer {token}"},
-            timeout=120,
-        )
-    else:
-        body, ctype = build_multipart(
-            {"caption": caption},
-            file_field="source",
-            filename=filename,
-            content_type=content_type,
-            file_bytes=image,
-        )
-        res = http(
-            f"{fb_graph_base()}/{page}/photos",
-            "POST",
-            body,
-            {"Authorization": f"Bearer {token}", "Content-Type": ctype},
-            timeout=120,
-        )
-        del body
-
-    post_id = res.get("post_id") or res["id"]
-    db(f"facebook_article_posts?article_id=eq.{chosen['id']}", "PATCH", {"post_id": post_id})
-    mark_article_card_published(chosen["id"], post_id)
-    first_comment(post_id, chosen["slug"], token)
-    telegram_send_photo(
-        chosen,
+    # 6-second Telegram Personal Inbox HITL auto-approval gate before public release
+    article_url = f"{SITE}/news/{urllib.parse.quote(chosen['slug'])}" if chosen.get("slug") else ""
+    hitl = telegram_hitl.request_hitl_approval(
+        item_id=chosen["id"],
+        title=headline_clean,
+        summary=shorten(no_urls(fix_names(plain(chosen.get("excerpt_bn") or ""))), 180),
+        article_url=article_url,
+        kind="photocard",
+        bot_token=tg_token,
+        channel_chat_id=tg_channel,
         image_bytes=image,
+        image_url=public_url,
         content_type=content_type,
         filename=filename,
-        public_url=public_url,
+        log_fn=log,
     )
+    if not hitl["approved"]:
+        record_rejected_article(chosen["id"], reason=hitl.get("reason", "manual_reject"))
+        del image
+        gc.collect()
+        return log("editorial card ABORTED by owner HITL rejection:", chosen["id"])
+
+    # 1. Publish immediately to Telegram Public Channel (@banglarvoice / TELEGRAM_CHANNEL_ID)
+    tg_msg_id = None
+    try:
+        tg_msg_id = telegram_send_photo(
+            chosen,
+            image_bytes=image,
+            content_type=content_type,
+            filename=filename,
+            public_url=public_url,
+        )
+        if tg_msg_id:
+            record_social_post(chosen["id"], "telegram", tg_msg_id, hitl_status=hitl["status"])
+    except Exception as e:
+        log("telegram channel publish warning:", redact_secret(e, tg_token)[:220])
+
+    # 2. Publish immediately to Facebook Page (Meta Graph API) + article link in First Comment
+    post_id = None
+    if page and token:
+        try:
+            db("facebook_article_posts", "POST", {"article_id": str(chosen["id"]), "slug": chosen["slug"]})
+            caption = no_urls(social_caption(chosen))
+            if public_url:
+                res = http(
+                    f"{fb_graph_base()}/{page}/photos",
+                    "POST",
+                    {"url": public_url, "caption": caption},
+                    {"Authorization": f"Bearer {token}"},
+                    timeout=120,
+                )
+            else:
+                body, ctype = build_multipart(
+                    {"caption": caption},
+                    file_field="source",
+                    filename=filename,
+                    content_type=content_type,
+                    file_bytes=image,
+                )
+                res = http(
+                    f"{fb_graph_base()}/{page}/photos",
+                    "POST",
+                    body,
+                    {"Authorization": f"Bearer {token}", "Content-Type": ctype},
+                    timeout=120,
+                )
+                del body
+
+            post_id = res.get("post_id") or res["id"]
+            db(f"facebook_article_posts?article_id=eq.{chosen['id']}", "PATCH", {"post_id": post_id})
+            record_social_post(chosen["id"], "facebook", post_id, hitl_status=hitl["status"])
+            mark_article_card_published(chosen["id"], post_id)
+            first_comment(post_id, chosen["slug"], token)
+        except Exception as e:
+            log("facebook publish warning:", redact_secret(e, token)[:220])
+    elif tg_msg_id:
+        mark_article_card_published(chosen["id"], None)
+
     del image
     gc.collect()
     log(
         "editorial card published",
-        post_id,
+        f"fb={post_id or 'skipped'}",
+        f"tg={tg_msg_id or 'skipped'}",
+        f"hitl={hitl['status']}",
         f"template={template_used}",
         f"via={'url' if public_url else 'multipart'}",
         f"timestamp={ts_bdt}",

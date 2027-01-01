@@ -33,6 +33,39 @@ async function tgCall(method: string, body: Record<string, unknown>) {
   return res.json().catch(() => ({}));
 }
 
+let cachedResolvedAdminId = "";
+
+async function resolveAdminChatId(): Promise<string> {
+  const explicit = env("TELEGRAM_ADMIN_CHAT_ID");
+  if (/^\d+$/.test(explicit) && Number(explicit) > 0) return explicit;
+  if (cachedResolvedAdminId) return cachedResolvedAdminId;
+
+  const channelId = env("TELEGRAM_CHANNEL_ID", "@banglarvoice");
+  const token = env("TELEGRAM_BOT_TOKEN");
+  if (!token || !channelId) return "";
+
+  try {
+    const res = await tgCall("getChatAdministrators", { chat_id: channelId });
+    const admins = Array.isArray(res?.result) ? res.result : [];
+    let fallbackAdminId = "";
+    for (const entry of admins) {
+      const user = entry?.user;
+      if (!user || user.is_bot) continue;
+      const uid = String(user.id ?? "").trim();
+      if (!/^\d+$/.test(uid) || Number(uid) <= 0) continue;
+      if (entry?.status === "creator") {
+        cachedResolvedAdminId = uid;
+        return uid;
+      }
+      if (!fallbackAdminId) fallbackAdminId = uid;
+    }
+    if (fallbackAdminId) cachedResolvedAdminId = fallbackAdminId;
+    return fallbackAdminId;
+  } catch {
+    return "";
+  }
+}
+
 async function dispatchGithubWorkflow(): Promise<{ ok: boolean; status: number; detail: string }> {
   const repo = env("GITHUB_DISPATCH_REPO", "MATI-AI-HUB/automation-king-");
   const ghToken = env("GITHUB_DISPATCH_TOKEN");
@@ -112,13 +145,14 @@ Deno.serve(async (req) => {
   });
 
   const update = await req.json().catch(() => ({}));
-  const adminChat = env("TELEGRAM_ADMIN_CHAT_ID");
+  const adminChat = await resolveAdminChatId();
 
   // 1. Handle slash commands (/status, /render_now)
   const msg = update?.message;
   if (msg?.text && msg?.chat?.id) {
     const chatId = String(msg.chat.id);
-    if (adminChat && chatId !== adminChat) {
+    const senderId = String(msg?.from?.id ?? chatId);
+    if (adminChat && chatId !== adminChat && senderId !== adminChat) {
       return new Response("Ignored", { status: 200 });
     }
     const cmd = String(msg.text).trim().split(/\s+/)[0].toLowerCase();
@@ -169,7 +203,8 @@ Deno.serve(async (req) => {
   const cb = update?.callback_query;
   if (cb?.data && cb?.message?.chat?.id) {
     const chatId = String(cb.message.chat.id);
-    if (adminChat && chatId !== adminChat) {
+    const senderId = String(cb?.from?.id ?? chatId);
+    if (adminChat && chatId !== adminChat && senderId !== adminChat) {
       await tgCall("answerCallbackQuery", { callback_query_id: cb.id, text: "Unauthorized", show_alert: true });
       return new Response("OK", { status: 200 });
     }

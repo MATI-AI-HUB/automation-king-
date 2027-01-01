@@ -35,7 +35,7 @@ jobs:
           pip install --no-cache-dir edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
       - name: Verify Bengali conjuncts, Latin glyphs, and renderer syntax
         run: |
-          python -m py_compile video-render/app.py video-render/brand.py
+          python -m py_compile video-render/app.py video-render/brand.py video-render/telegram_hitl.py
           python -c "import os, subprocess; from PIL import ImageFont, features; \
           assert features.check('raqm'), 'Pillow lacks libraqm'; \
           bn = '/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf'; \
@@ -76,5 +76,7 @@ jobs:
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          HITL_APPROVAL_TIMEOUT_SEC: '6'
           FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
           FACEBOOK_PAGE_TOKEN: ${{ secrets.FACEBOOK_PAGE_TOKEN }}

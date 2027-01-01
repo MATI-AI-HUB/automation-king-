@@ -40,7 +40,7 @@ jobs:
           pip install --no-cache-dir edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
       - name: Preflight (shaping support and fonts)
         run: |
-          python -m py_compile video-render/app.py video-render/brand.py video-render/hq_studio.py video-render/anchor_motion.py
+          python -m py_compile video-render/app.py video-render/brand.py video-render/hq_studio.py video-render/anchor_motion.py video-render/telegram_hitl.py
           python -c "from PIL import features; assert features.check('raqm')"
           test -s scripts/pipeline/fonts/NotoSansBengali-Bold.ttf
           fc-list | grep -q NotoSans-Bold
@@ -84,5 +84,7 @@ jobs:
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          HITL_APPROVAL_TIMEOUT_SEC: '6'
           FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
           FACEBOOK_PAGE_TOKEN: ${{ secrets.FACEBOOK_PAGE_TOKEN }}

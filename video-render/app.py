@@ -42,6 +42,7 @@ from pathlib import Path
 
 import brand
 import studio_compositor
+import telegram_hitl
 import two_act_engine
 
 W, H, FPS = 1920, 1080, 24
@@ -50,7 +51,7 @@ UA = "BanglarVoiceRenderer/3.0 (https://banglarvoice24news.com)"
 VOICES = ("bn-BD-NabanitaNeural", "bn-BD-PradeepNeural")
 LOCK = threading.Lock()  # 512 MB fallback instance must never run two encodes concurrently
 SITE = "https://www.banglarvoice24news.com"
-FB_DAILY_CARD_LIMIT = 12
+FB_DAILY_CARD_LIMIT = max(15, min(24, int(os.environ.get("FB_DAILY_CARD_LIMIT", "20") or 20)))
 FB_MIN_SPACING_MINUTES = 45
 MAX_CLIP_BYTES = int(os.environ.get("MAX_CLIP_BYTES", "48000000")) if os.environ.get("RENDER_PROFILE") == "hq_studio" else 24_000_000
 MAX_IMG_BYTES = 6_000_000
@@ -1531,9 +1532,9 @@ def telegram_send_video(path, article, yt_id=None):
 
 
 def post_card():
-    """Policy-compliant Facebook photo card: max 12/day, >=45m spacing, 07:00-23:00 BDT, zero duplicates."""
+    """Policy-compliant Facebook photo card: 15-20/day, >=45m spacing, 06:00-24:00 BDT, zero duplicates + 6s HITL gate."""
     now = dt.datetime.now(BDT)
-    if env("FACEBOOK_CARDS", "true") != "true" or not 7 <= now.hour < 23:
+    if env("FACEBOOK_CARDS", "true") != "true" or not (6 <= now.hour < 24):
         return
     page = env("FACEBOOK_PAGE_ID") or vault("SOCIAL_FACEBOOK_PAGE_ID")
     token = env("FACEBOOK_PAGE_TOKEN") or vault("SOCIAL_FACEBOOK_PAGE_TOKEN")
@@ -1570,6 +1571,8 @@ def post_card():
             continue
         if db(f"social_posts?article_id=eq.{a['id']}&platform=eq.facebook&status=eq.published&select=article_id"):
             continue
+        if db(f"social_posts?article_id=eq.{a['id']}&payload->>hitl_decision=eq.rejected&select=article_id"):
+            continue
         img_key = normalize_media_key(a.get("featured_image") or a.get("thumbnail_url") or "")
         if a.get("image_rights_verified") and img_key and img_key in recent_img_keys:
             continue
@@ -1602,6 +1605,41 @@ def post_card():
             log("card image failed:", attempt + 1, str(e)[:180])
     if not image:
         return log("card skipped: no image generated")
+
+    tg_token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or "").strip()
+    tg_channel = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or "").strip()
+    article_url = f"{SITE}/news/{urllib.parse.quote(chosen['slug'])}" if chosen.get("slug") else ""
+    hitl = telegram_hitl.request_hitl_approval(
+        item_id=chosen["id"],
+        title=fix_names(plain(chosen["title_bn"])),
+        summary=shorten(no_urls(fix_names(plain(chosen.get("excerpt_bn") or ""))), 180),
+        article_url=article_url,
+        kind="photocard",
+        bot_token=tg_token,
+        channel_chat_id=tg_channel,
+        image_bytes=image,
+        content_type="image/jpeg",
+        filename="card.jpg",
+        log_fn=log,
+    )
+    if not hitl["approved"]:
+        try:
+            reason = hitl.get("reason", "manual_reject")
+            db(
+                "social_posts?on_conflict=article_id,platform",
+                "POST",
+                {
+                    "article_id": str(chosen["id"]),
+                    "platform": "facebook",
+                    "status": "skipped",
+                    "error_message": f"HITL rejected by owner ({reason})",
+                    "payload": {"hitl_decision": "rejected", "reason": reason},
+                },
+                prefer="resolution=merge-duplicates,return=minimal",
+            )
+        except Exception:
+            pass
+        return log("card ABORTED by owner HITL rejection:", chosen["id"])
 
     db("facebook_article_posts", "POST", {"article_id": str(chosen["id"]), "slug": chosen["slug"]})
     edge = "bvcard" + os.urandom(12).hex()
@@ -1709,9 +1747,44 @@ def render_one():
                     "owner": owner, "render_profile": render_profile(), "fps": FPS,
                 },
             )
-            # Post-render ffprobe verification gate before publishing Pass 1
+            # Post-render ffprobe verification gate + 6-second Telegram Personal Inbox HITL gate before public release
             probe_16x9 = verify_rendered_mp4(tmp / "out_16x9.mp4", W, H)
             log("ffprobe 16:9 verified:", probe_16x9)
+            tg_token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or "").strip()
+            tg_channel = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or "").strip()
+            article_url = f"{SITE}/news/{urllib.parse.quote(article['slug'])}" if article.get("slug") else ""
+            if env("YOUTUBE_PRIVACY", "public") == "public":
+                hitl = telegram_hitl.request_hitl_approval(
+                    item_id=f"vid-{article['id']}",
+                    title=fix_names(plain(article["title_bn"])),
+                    summary=shorten(no_urls(fix_names(plain(article.get("excerpt_bn") or script[:180]))), 180),
+                    article_url=article_url,
+                    kind="video",
+                    bot_token=tg_token,
+                    channel_chat_id=tg_channel,
+                    log_fn=log,
+                )
+                if not hitl["approved"]:
+                    set_job(job, status="failed", error_log="rejected_by_owner_hitl")
+                    update_slot_lock(today, slot, "failed", article["id"])
+                    try:
+                        reason = hitl.get("reason", "manual_reject")
+                        db(
+                            "social_posts?on_conflict=article_id,platform",
+                            "POST",
+                            {
+                                "article_id": str(article["id"]),
+                                "platform": "youtube",
+                                "status": "skipped",
+                                "error_message": f"HITL rejected by owner ({reason})",
+                                "payload": {"hitl_decision": "rejected", "reason": reason},
+                            },
+                            prefer="resolution=merge-duplicates,return=minimal",
+                        )
+                    except Exception:
+                        pass
+                    (tmp / "out_16x9.mp4").unlink(missing_ok=True)
+                    return log("video publish ABORTED by owner HITL rejection:", article["id"])
             # Pass 1 publish: YouTube 16:9 + banglarvoice24news.com (graceful fallback on daily YouTube upload cap)
             title, desc = youtube_meta(article, script, credits)
             yt = None
@@ -2109,8 +2182,9 @@ def register_used_media(asset_entries, article_id=None, slot_key=None):
 
 def send_telegram_approval_card(slot_key, title_bn, yt_16x9_id, yt_9x16_id="", qa_report=None):
     """Send Telegram newsroom preview card with inline Approve/Reject buttons."""
-    token = env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN")
-    chat_id = env("TELEGRAM_ADMIN_CHAT_ID") or env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID")
+    token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or "").strip()
+    channel_id = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or "").strip()
+    chat_id = telegram_hitl.resolve_admin_chat_id(token, channel_id, log_fn=log) or channel_id
     if not token or not chat_id:
         log("telegram approval card skipped: missing credentials")
         return None

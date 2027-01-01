@@ -82,6 +82,18 @@ Artifacts ডাউনলোড করা যায় Actions ট্যাব �
 | VPS_HOST | VPS IP/hostname |
 | VPS_USER | SSH ইউজার |
 | VPS_SSH_KEY | SSH প্রাইভেট কী |
+| TELEGRAM_BOT_TOKEN | Telegram বট টোকেন (পাবলিক চ্যানেল পোস্ট ও পার্সোনাল HITL প্রিভিউর জন্য) |
+| TELEGRAM_CHANNEL_ID | পাবলিক Telegram চ্যানেল আইডি (`@banglarvoice` বা `-100...`) |
+| TELEGRAM_ADMIN_CHAT_ID | (ঐচ্ছিক) মালিকের পার্সোনাল Telegram ইউজার আইডি। ফাঁকা থাকলে `getChatAdministrators` দিয়ে চ্যানেল ক্রিয়েটর/অ্যাডমিন আইডি অটো-ডিটেক্ট হবে |
+| HITL_APPROVAL_TIMEOUT_SEC | (ঐচ্ছিক, ডিফল্ট `6`) পার্সোনাল ইনবক্সে অনুমোদনের অপেক্ষার সময় (সেকেন্ড, `5–7` সীমার মধ্যে) |
+| FB_DAILY_CARD_LIMIT | (ঐচ্ছিক, ডিফল্ট `20`) দৈনিক ফটোকার্ড পাবলিশিং সীমা (`15–24`) |
+
+### Automated Social Publishing & 6s HITL Gate (06:00–24:00 BDT)
+
+- `editorial-cards.yml` প্রতি ঘণ্টায় **০৬:০৫ থেকে ২৩:০৫ BDT** পর্যন্ত ১৮ বার চলে, যাতে দৈনিক কমপক্ষে **১৫টি ইউনিক ফটোকার্ড** প্রকাশ হয় (Supabase ডুপ্লিকেট চেক সহ)।
+- প্রতিটি ফটোকার্ড ও পাবলিক YouTube ভিডিও প্রকাশের আগে `telegram_hitl.py` মালিকের পার্সোনাল Telegram ইনবক্সে **`[✅ Approve Now]`** এবং **`[❌ Reject]`** বাটনসহ প্রিভিউ পাঠায়।
+- **৬ সেকেন্ডের মধ্যে** `Reject` না করলে (বা `Approve Now` চাপলে) অটো-অ্যাপ্রুভ হয়ে সঙ্গে সঙ্গে **Telegram Channel** ও **Facebook Page (+ প্রথম কমেন্টে লিংক)** / **YouTube**-এ প্রকাশিত হয়।
+- `TELEGRAM_ADMIN_CHAT_ID` সেট না থাকলে বটকে একবার `/start` মেসেজ পাঠিয়ে রাখুন; `getChatAdministrators` থেকে মালিকের আইডি নিজেই খুঁজে নেওয়া হবে। ইনবক্স API ব্যর্থ বা HTTP 409 হলেও পাবলিশিং কখনো থামবে না (`fail_safe_approved`)।
 
 ## গুরুত্বপূর্ণ নিয়ম
 
