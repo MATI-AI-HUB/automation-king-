@@ -1,0 +1,44 @@
+name: BV HQ Preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install FFmpeg, fonts and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fontconfig libharfbuzz0b libraqm0 libfribidi0
+          mkdir -p ~/.fonts && cp scripts/pipeline/fonts/*.ttf ~/.fonts/ && fc-cache -f
+          pip install --no-cache-dir edge-tts==7.2.3 pillow==11.3.0 requests==2.32.3
+      - name: Preflight (shaping support and fonts)
+        run: |
+          python -m py_compile video-render/app.py video-render/brand.py video-render/hq_studio.py
+          python -c "from PIL import features; assert features.check('raqm')"
+          test -s scripts/pipeline/fonts/NotoSansBengali-Bold.ttf
+          fc-list | grep -q NotoSans-Bold
+      - name: Render preview (no upload)
+        working-directory: video-render
+        run: python -u hq_preview.py
+        env:
+          TTS_ORDER: 'gemini,edge,azure'
+          GEMINI_MODEL: 'gemini-2.5-flash'
+          GEMINI_TTS_MODEL: 'gemini-2.5-flash-preview-tts'
+          GROQ_MODEL: 'llama-3.3-70b-versatile'
+          BV_LATIN_FONT: /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bv-hq-preview
+          path: hq-preview/
+          retention-days: 3
