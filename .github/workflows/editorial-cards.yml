@@ -32,12 +32,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             fonts-noto-core fonts-dejavu-core fontconfig libharfbuzz0b libraqm0 libfribidi0
+          mkdir -p ~/.fonts
+          cp scripts/pipeline/fonts/*.ttf ~/.fonts/
+          sudo mkdir -p /usr/local/share/fonts/banglar-voice
+          sudo cp scripts/pipeline/fonts/*.ttf /usr/local/share/fonts/banglar-voice/
           sudo fc-cache -fv
+          fc-cache -fv
           pip install --no-cache-dir pillow==11.3.0 requests==2.32.3 playwright==1.51.0 boto3==1.37.0
           python -m playwright install --with-deps chromium
       - name: Verify Python modules & templates
         run: |
           python -m py_compile video-render/publish_editorial_card.py video-render/brand.py video-render/editorial_card.py video-render/telegram_hitl.py
+          test -s scripts/pipeline/fonts/NotoSansBengali-Bold.ttf
           test -f video-render/templates/overlay-single.html
           test -f video-render/templates/split-collage.html
           test -f video-render/templates/solid-quiz.html
@@ -47,7 +53,7 @@ jobs:
         run: python -u publish_editorial_card.py --dry-run --output /tmp/test_card.png
         env:
           ENABLE_EDITORIAL_HTML: 'true'
-          BV_FONT: /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf
+          BV_FONT: ${{ github.workspace }}/scripts/pipeline/fonts/NotoSansBengali-Bold.ttf
           BV_LATIN_FONT: /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf
       - name: Upload dry-run card preview artifact
         if: ${{ inputs.dry_run == true }}
@@ -65,7 +71,7 @@ jobs:
           ENABLE_EDITORIAL_HTML: 'true'
           FACEBOOK_CARDS: 'true'
           FB_GRAPH_VERSION: 'v21.0'
-          BV_FONT: /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf
+          BV_FONT: ${{ github.workspace }}/scripts/pipeline/fonts/NotoSansBengali-Bold.ttf
           BV_LATIN_FONT: /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

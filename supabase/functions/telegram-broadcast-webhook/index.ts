@@ -7,7 +7,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-const HQ_SLOTS_BDT = ["08:00", "12:00", "16:00", "19:30", "21:30"];
+const HQ_SLOTS_BDT = ["08:00", "12:00", "16:00", "19:00", "22:00"];
 const SITE_URL = "https://www.banglarvoice24news.com";
 
 function env(name: string, fallback = ""): string {
@@ -23,7 +23,7 @@ function getNextBdtSlot(now = new Date()): string {
 }
 
 async function tgCall(method: string, body: Record<string, unknown>) {
-  const token = env("TELEGRAM_BOT_TOKEN");
+  const token = env("TELEGRAM_BOT_TOKEN") || env("SOCIAL_TELEGRAM_BOT_TOKEN");
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN missing");
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
@@ -40,8 +40,8 @@ async function resolveAdminChatId(): Promise<string> {
   if (/^\d+$/.test(explicit) && Number(explicit) > 0) return explicit;
   if (cachedResolvedAdminId) return cachedResolvedAdminId;
 
-  const channelId = env("TELEGRAM_CHANNEL_ID", "@banglarvoice");
-  const token = env("TELEGRAM_BOT_TOKEN");
+  const channelId = env("TELEGRAM_CHANNEL_ID") || env("SOCIAL_TELEGRAM_CHANNEL_ID", "@banglarvoice");
+  const token = env("TELEGRAM_BOT_TOKEN") || env("SOCIAL_TELEGRAM_BOT_TOKEN");
   if (!token || !channelId) return "";
 
   try {
@@ -79,7 +79,7 @@ async function dispatchGithubWorkflow(): Promise<{ ok: boolean; status: number; 
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
       },
-      body: JSON.stringify({ ref: "main", inputs: { privacy: "private", x264_preset: "medium" } }),
+      body: JSON.stringify({ ref: "main", inputs: { mode: "publish", privacy: "public" } }),
     },
   );
   return { ok: res.ok, status: res.status, detail: res.ok ? "dispatched" : await res.text() };

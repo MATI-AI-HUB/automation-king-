@@ -26,8 +26,11 @@ GOLD = (212, 175, 55)        # subtle secondary hairline only
 RED, NAVY, WHITE = CRIMSON, OBSIDIAN, CRISP_WHITE
 NAVY_DARK = (7, 10, 18)
 DISCLOSURE_LINE = "সূত্র: বাংলার ভয়েস ডেস্ক · banglarvoice24news.com · AI কণ্ঠস্বর ও সম্পাদনা সহায়তা ব্যবহৃত" 
-UA = "Mozilla/5.0 (compatible; BanglarVoiceBot/1.0; +https://banglarvoice24news.com)"
-MAX_IMAGE_BYTES = 6 * 1024 * 1024  # 6 MB cap keeps peak RAM safe on 512 MB free tier
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 BanglarVoiceBot/1.0"
+)
+MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB cap keeps peak RAM safe on 512 MB free tier
 
 MASTHEAD = "বাংলার ভয়েস"
 MASTHEAD_SUB = "24 NEWS"
@@ -471,20 +474,28 @@ def vertical_overlay(
     return out
 
 
-def _download(url):
-    """Stream-capped HTTPS image download to keep memory usage strictly bounded."""
+def _download(url, referer="https://banglarvoice24news.com/"):
+    """Stream-capped HTTPS image download with browser headers to avoid CDN 403s."""
     if not isinstance(url, str) or not url.startswith("https://"):
         raise ValueError("only HTTPS image URLs allowed")
+    headers = {
+        "User-Agent": UA,
+        "Accept": "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
+    }
+    if referer:
+        headers["Referer"] = referer
     with requests.get(
         url,
-        headers={"User-Agent": UA, "Accept": "image/jpeg,image/png,image/webp,image/*"},
-        timeout=20,
+        headers=headers,
+        timeout=25,
         stream=True,
+        allow_redirects=True,
     ) as r:
         r.raise_for_status()
         ctype = (r.headers.get("content-type") or "").lower()
-        if ctype and "svg" in ctype:
-            raise ValueError("SVG images are not supported for broadcast cards")
+        if ctype and ("svg" in ctype or "html" in ctype):
+            raise ValueError(f"unsupported content-type for card image: {ctype}")
         chunks = []
         total = 0
         for chunk in r.iter_content(chunk_size=65536):
@@ -492,7 +503,7 @@ def _download(url):
                 continue
             total += len(chunk)
             if total > MAX_IMAGE_BYTES:
-                raise ValueError("source image exceeds 6 MB safety cap")
+                raise ValueError("source image exceeds 8 MB safety cap")
             chunks.append(chunk)
     raw = b"".join(chunks)
     del chunks
@@ -507,8 +518,15 @@ def _download(url):
     return img
 
 
-def news_photo(url, rights_verified, category, fallback_dir="assets/fallback", used_keys=None):
-    """Verified source photo, else our own category picture, else a luxury dark editorial canvas."""
+def news_photo(
+    url,
+    rights_verified,
+    category,
+    fallback_dir="assets/fallback",
+    used_keys=None,
+    allow_blank_fallback=True,
+):
+    """Verified source photo, else local category picture, else luxury dark canvas (if allowed)."""
     if url and rights_verified:
         try:
             return _download(url), False
@@ -520,7 +538,9 @@ def news_photo(url, rights_verified, category, fallback_dir="assets/fallback", u
         if os.path.isfile(path) and f"local:{os.path.realpath(path)}" not in used:
             with Image.open(path) as src:
                 return src.convert("RGB"), True
-    # Luxury obsidian broadcast canvas (never flat bright yellow)
+    if not allow_blank_fallback:
+        raise RuntimeError("no verified or fallback photograph available for photocard")
+    # Luxury obsidian broadcast canvas (offline/dry-run preview fallback only)
     card = Image.new("RGB", (1080, 1350), OBSIDIAN)
     d = ImageDraw.Draw(card)
     for y in range(1350):
@@ -640,14 +660,19 @@ def photocard(
         d.ellipse((mono_cx - mono_r + 5, mono_cy - mono_r + 5, mono_cx + mono_r - 5, mono_cy + mono_r - 5), outline=(140, 118, 56), width=1)
         d.text((mono_cx, mono_cy - 1), MONOGRAM_CHAR, font=font(34), fill=(243, 217, 126), anchor="mm")
 
-        # Enhanced luxury CTA bar: 'বিস্তারিত প্রথম কমেন্টে →' + domain
+        # Enhanced luxury CTA bar: crisp geometric vector arrow avoids U+2192 tofu boxes
         cta_y = footer_top - 84
         cta_font = font(24)
-        cta_label = f"{CTA_LABEL_BN}  →"
-        cta_w = int(cta_font.getlength(cta_label)) + 48
+        cta_label = CTA_LABEL_BN
+        text_w = int(cta_font.getlength(cta_label))
+        cta_w = text_w + 84
         d.rectangle((56, cta_y, 56 + cta_w, cta_y + 50), fill=(229, 193, 88))
         d.rectangle((56, cta_y, 62, cta_y + 50), fill=CRIMSON)
-        d.text((56 + cta_w // 2 + 2, cta_y + 25), cta_label, font=cta_font, fill=(7, 11, 20), anchor="mm")
+        d.text((78, cta_y + 25), cta_label, font=cta_font, fill=(7, 11, 20), anchor="lm")
+        ax, ay = 56 + cta_w - 28, cta_y + 25
+        d.ellipse((ax - 13, ay - 13, ax + 13, ay + 13), fill=(7, 11, 20))
+        d.line((ax - 6, ay, ax + 5, ay), fill=(246, 222, 138), width=2)
+        d.polygon([(ax + 1, ay - 5), (ax + 7, ay), (ax + 1, ay + 5)], fill=(246, 222, 138))
 
         dom_font = latin_font(22)
         d.text((56 + cta_w + 26, cta_y + 25), DOMAIN, font=dom_font, fill=(241, 245, 249), anchor="lm")

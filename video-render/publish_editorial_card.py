@@ -208,6 +208,35 @@ def recent_used_media(days=30):
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     used = load_used_media_cache()
     try:
+        reg_rows = db(
+            f"media_asset_registry?or=(created_at.gte.{since},used_at.gte.{since})"
+            "&select=normalized_url,source_url,asset_hash&limit=500"
+        ) or []
+        for r in reg_rows:
+            for col in ("normalized_url", "source_url"):
+                val = str(r.get(col) or "").strip()
+                k = normalize_media_key(val) if val.startswith(("http://", "https://")) else val.lower()
+                if k:
+                    used.add(k)
+            h = str(r.get("asset_hash") or "").strip()
+            if h:
+                used.add(f"sha:{h}")
+    except Exception:
+        try:
+            reg_rows = db(
+                f"media_asset_registry?created_at=gte.{since}"
+                "&select=normalized_url,asset_hash&limit=500"
+            ) or []
+            for r in reg_rows:
+                val = str(r.get("normalized_url") or "").strip()
+                if val:
+                    used.add(val.lower())
+                h = str(r.get("asset_hash") or "").strip()
+                if h:
+                    used.add(f"sha:{h}")
+        except Exception:
+            pass
+    try:
         jobs = db(f"video_generation_jobs?created_at=gte.{since}&select=script_json&order=created_at.desc&limit=120") or []
         for j in jobs:
             meta = j.get("script_json") or {}
@@ -219,10 +248,11 @@ def recent_used_media(days=30):
         pass
     try:
         card_articles = db(
-            f"articles?card_published_at=gte.{since}&select=featured_image,thumbnail_url&order=card_published_at.desc&limit=250"
+            f"articles?status=eq.published&published_at=gte.{since}"
+            "&select=featured_image,thumbnail_url,image_url&order=published_at.desc&limit=250"
         ) or []
         for row in card_articles:
-            for col in ("featured_image", "thumbnail_url"):
+            for col in ("featured_image", "thumbnail_url", "image_url"):
                 k = normalize_media_key(row.get(col) or "")
                 if k:
                     used.add(k)
@@ -231,53 +261,118 @@ def recent_used_media(days=30):
     return used
 
 
-def find_pexels_photo(term, used_keys):
+def register_media_asset_db(url, sha256_hex="", article_id=None, source_name="", is_illustrative=True):
+    norm = normalize_media_key(url)
+    if not norm or "brand-fallback" in norm:
+        return
+    try:
+        db(
+            "rpc/register_media_asset",
+            "POST",
+            {
+                "p_url": url,
+                "p_hash": sha256_hex or None,
+                "p_article_id": str(article_id) if article_id else None,
+                "p_source_name": (source_name or "editorial-card")[:120],
+                "p_is_illustrative": bool(is_illustrative),
+            },
+            prefer="return=minimal",
+        )
+    except Exception:
+        try:
+            db(
+                "media_asset_registry",
+                "POST",
+                {
+                    "normalized_url": norm,
+                    "asset_hash": sha256_hex or None,
+                    "article_id": str(article_id) if article_id else None,
+                    "source_name": (source_name or "editorial-card")[:120],
+                    "is_illustrative": bool(is_illustrative),
+                },
+                prefer="resolution=ignore-duplicates,return=minimal",
+            )
+        except Exception as e:
+            log("media_asset_registry insert warning:", str(e)[:120])
+
+
+_TOPIC_PHOTO_MAP = (
+    (re.compile(r"ইরান|তেহরান|ইরানি|খামেনি|iran|tehran", re.I), ["Tehran skyline Iran city", "Middle East diplomacy conference"]),
+    (re.compile(r"ইসরায়েল|ইসরায়েল|গাজা|ফিলিস্তিন|হিজবুল্লাহ|লেবানন|israel|gaza|palestine", re.I), ["Middle East city architecture", "international peace summit"]),
+    (re.compile(r"যুক্তরাষ্ট্র|মার্কিন|ওয়াশিংটন|ওয়াশিংটন|হোয়াইট হাউস|পেন্টাগন|ট্রাম্প|biden|trump|washington|usa|pentagon", re.I), ["Washington DC Capitol building", "White House Washington DC"]),
+    (re.compile(r"রাশিয়া|ইউক্রেন|russia|ukraine|moscow|kyiv", re.I), ["Europe diplomacy summit hall", "international conference press"]),
+    (re.compile(r"মেট্রোরেল|সড়ক|সেতু|বন্দর|পরিবহন|metro|bridge|port|highway", re.I), ["modern metro train transit", "highway bridge city infrastructure"]),
+    (re.compile(r"সংসদ|নির্বাচন|ভোট|সরকার|মন্ত্রণালয়|parliament|election|vote", re.I), ["parliament government chamber", "political press conference microphone"]),
+    (re.compile(r"ব্যাংক|ডলার|অর্থনীতি|বাণিজ্য|শেয়ারবাজার|বাজেট|bank|dollar|economy|trade", re.I), ["financial district banking skyline", "central bank currency finance"]),
+    (re.compile(r"ক্রিকেট|ফুটবল|বিশ্বকাপ|ম্যাচ|cricket|football|world cup", re.I), ["cricket stadium match crowd", "football stadium pitch lights"]),
+)
+
+
+def is_cleared_article_photo(url, rights_verified=False):
+    if not url or not editorial_card.is_safe_image_src(url):
+        return False
+    if rights_verified:
+        return True
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower()
+        public_base = env("STORAGE_PUBLIC_BASE_URL").rstrip("/")
+        if public_base and url.startswith(public_base):
+            return True
+        if host in ("images.pexels.com", "cdn.pixabay.com", "pixabay.com", "upload.wikimedia.org"):
+            return True
+        if host.endswith(".supabase.co") and "/storage/v1/object/public/" in parsed.path:
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def _iter_pexels_photos(term, used_keys):
     api_key = env("PEXELS_API_KEY")
     if not api_key:
-        return ""
-    try:
-        q = urllib.parse.urlencode({
-            "query": term,
-            "orientation": "portrait",
-            "size": "large",
-            "per_page": 15,
-        })
-        res = http(
-            f"https://api.pexels.com/v1/search?{q}",
-            headers={"Authorization": api_key},
-            timeout=25,
-        ) or {}
-        for photo in res.get("photos") or []:
-            pid_key = f"pexels:{photo.get('id')}"
-            if pid_key in used_keys:
-                continue
-            alt = str(photo.get("alt") or "")
-            if BAD_STOCK_WORDS.search(alt):
-                continue
-            if int(photo.get("width") or 0) < 900 or int(photo.get("height") or 0) < 900:
-                continue
-            src = photo.get("src") or {}
-            url = src.get("large2x") or src.get("original") or src.get("large") or ""
-            key = normalize_media_key(url)
-            if url and editorial_card.is_safe_image_src(url) and key not in used_keys:
-                used_keys.add(pid_key)
-                return url
-    except Exception as e:
-        log("pexels photo lookup warning:", str(e)[:140])
-    return ""
+        return
+    # Try portrait first, then general landscape/square >=800px so valid news photos aren't skipped
+    for orientation in ("portrait", ""):
+        try:
+            params = {"query": term, "size": "large", "per_page": 15}
+            if orientation:
+                params["orientation"] = orientation
+            q = urllib.parse.urlencode(params)
+            res = http(
+                f"https://api.pexels.com/v1/search?{q}",
+                headers={"Authorization": api_key},
+                timeout=25,
+            ) or {}
+            for photo in res.get("photos") or []:
+                pid_key = f"pexels:{photo.get('id')}"
+                if pid_key in used_keys:
+                    continue
+                alt = str(photo.get("alt") or "")
+                if BAD_STOCK_WORDS.search(alt):
+                    continue
+                if int(photo.get("width") or 0) < 800 or int(photo.get("height") or 0) < 600:
+                    continue
+                src = photo.get("src") or {}
+                url = src.get("large2x") or src.get("original") or src.get("large") or ""
+                key = normalize_media_key(url)
+                if url and editorial_card.is_safe_image_src(url) and key not in used_keys:
+                    yield pid_key, url
+        except Exception as e:
+            log("pexels photo lookup warning:", str(e)[:140])
 
 
-def find_pixabay_photo(term, used_keys):
+def _iter_pixabay_photos(term, used_keys):
     api_key = env("PIXABAY_API_KEY")
     if not api_key:
-        return ""
+        return
     try:
         q = urllib.parse.urlencode({
             "key": api_key,
             "q": term,
             "image_type": "photo",
             "safesearch": "true",
-            "min_width": 1080,
+            "min_width": 800,
             "per_page": 15,
         })
         res = http(f"https://pixabay.com/api/?{q}", timeout=25) or {}
@@ -291,21 +386,24 @@ def find_pixabay_photo(term, used_keys):
             url = hit.get("largeImageURL") or hit.get("fullHDURL") or ""
             key = normalize_media_key(url)
             if url and editorial_card.is_safe_image_src(url) and key not in used_keys:
-                used_keys.add(pid_key)
-                return url
+                yield pid_key, url
     except Exception as e:
         log("pixabay photo lookup warning:", str(e)[:140])
-    return ""
 
 
-def find_commons_image(term, used_keys, min_width=1080):
+def _iter_commons_images(term, used_keys, min_width=640):
     try:
         q = urllib.parse.urlencode({
             "action": "query", "format": "json", "generator": "search",
             "gsrnamespace": 6, "gsrsearch": f"{term} filetype:bitmap", "gsrlimit": 15,
-            "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1920,
+            "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1600,
         })
-        pages = (http("https://commons.wikimedia.org/w/api.php?" + q).get("query") or {}).get("pages", {})
+        res = http(
+            "https://commons.wikimedia.org/w/api.php?" + q,
+            headers={"Referer": "https://banglarvoice24news.com/"},
+            timeout=25,
+        ) or {}
+        pages = (res.get("query") or {}).get("pages", {})
         for p in pages.values():
             title = p.get("title") or ""
             if BAD_STOCK_WORDS.search(title):
@@ -320,22 +418,28 @@ def find_commons_image(term, used_keys, min_width=1080):
                 continue
             width = int(info.get("thumbwidth") or info.get("width") or 0)
             height = int(info.get("thumbheight") or info.get("height") or 0)
-            if width < min_width or height < 600:
+            if width < min_width or height < 420:
                 continue
             key = normalize_media_key(url)
             if key and key not in used_keys and editorial_card.is_safe_image_src(url):
-                return url
+                yield key, url
     except Exception as e:
         log("commons lookup warning:", str(e)[:140])
-    return ""
 
 
 def find_high_res_context_photo(article, cat_bn, used_keys):
-    """Find a unique, high-resolution, story-relevant photograph with zero duplicates."""
+    """Find and locally download a unique, verified high-resolution photograph.
+    Returns (source_url, verified_data_uri, sha256_hex) or ('', '', '')."""
     queries = []
     title_en = plain((article or {}).get("title_en") or "")[:72]
     if title_en:
         queries.append(title_en)
+    combined_bn = editorial_card._norm_bn(
+        f"{(article or {}).get('title_bn') or ''} {(article or {}).get('excerpt_bn') or ''}"
+    )
+    for rx, mapped_terms in _TOPIC_PHOTO_MAP:
+        if rx.search(combined_bn):
+            queries.extend(mapped_terms)
     queries.extend(CATEGORY_PHOTO_QUERIES.get(cat_bn, []))
     queries.append("Dhaka Bangladesh cityscape editorial")
 
@@ -347,26 +451,42 @@ def find_high_res_context_photo(article, cat_bn, used_keys):
             seen_q.add(ql)
             ordered_queries.append(q.strip())
 
-    # 1. Pexels high-res portrait/large photography (preferred)
-    for term in ordered_queries[:3]:
-        found = find_pexels_photo(term, used_keys)
-        if found:
-            return found
+    def try_candidate(cand_key, url):
+        try:
+            data_uri, sha = editorial_card.fetch_verified_photo_data_uri(url)
+        except Exception as e:
+            log("stock photo download failed:", url[:80], str(e)[:120])
+            return None
+        if f"sha:{sha}" in used_keys:
+            return None
+        used_keys.add(cand_key)
+        used_keys.add(normalize_media_key(url))
+        used_keys.add(f"sha:{sha}")
+        return url, data_uri, sha
+
+    # 1. Pexels high-res photography (preferred)
+    for term in ordered_queries[:4]:
+        for pid_key, url in _iter_pexels_photos(term, used_keys):
+            hit = try_candidate(pid_key, url)
+            if hit:
+                return hit
 
     # 2. Pixabay high-res photography
-    for term in ordered_queries[:3]:
-        found = find_pixabay_photo(term, used_keys)
-        if found:
-            return found
+    for term in ordered_queries[:4]:
+        for pid_key, url in _iter_pixabay_photos(term, used_keys):
+            hit = try_candidate(pid_key, url)
+            if hit:
+                return hit
 
-    # 3. Wikimedia Commons high-res (>=1080px preferred, >=800px fallback)
-    for min_w in (1080, 800):
+    # 3. Wikimedia Commons high-res (>=960px preferred, >=640px fallback)
+    for min_w in (960, 640):
         for term in ordered_queries:
-            found = find_commons_image(term, used_keys, min_width=min_w)
-            if found:
-                return found
+            for mkey, url in _iter_commons_images(term, used_keys, min_width=min_w):
+                hit = try_candidate(mkey, url)
+                if hit:
+                    return hit
 
-    return ""
+    return "", "", ""
 
 
 def social_caption(a):
@@ -532,7 +652,7 @@ def fetch_candidate_articles():
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     base_select = (
         "id,slug,title_bn,title_en,excerpt_bn,source_name,field_report_id,human_verified,"
-        "featured_image,thumbnail_url,image_rights_verified,category_key,is_breaking,published_at,created_at"
+        "featured_image,thumbnail_url,image_url,image_rights_verified,category_key,is_breaking,published_at,created_at"
     )
     query_with_col = (
         f"articles?status=eq.published&slug=not.is.null&card_published_at=is.null&created_at=gte.{since}"
@@ -579,6 +699,7 @@ def render_card_asset(
     feat_url,
     upload_to_storage=True,
     used_keys=None,
+    allow_blank_fallback=False,
 ):
     art_dt = editorial_card.parse_bdt_datetime(
         (article or {}).get("published_at") or (article or {}).get("created_at")
@@ -595,6 +716,7 @@ def render_card_asset(
             illustrative=illustrative,
             timestamp_bdt=timestamp_bdt,
             upload_to_storage=upload_to_storage,
+            allow_blank_fallback=allow_blank_fallback,
         )
         if rendered:
             return (
@@ -609,12 +731,21 @@ def render_card_asset(
         log("editorial HTML renderer warning, falling back to Pillow:", str(e)[:180])
 
     fallback_url = feat_url or (img_candidates[0] if img_candidates else "")
-    photo, is_stock = brand.news_photo(
-        fallback_url,
-        bool((article or {}).get("image_rights_verified")) or bool(img_candidates),
-        (article or {}).get("category_key"),
-        used_keys=used_keys,
-    )
+    if editorial_card.SAFE_DATA_URI_RE.match(str(fallback_url or "")):
+        import base64
+        import io
+        from PIL import Image as PILImage
+        raw_b64 = str(fallback_url).split(",", 1)[1]
+        photo = PILImage.open(io.BytesIO(base64.b64decode(raw_b64))).convert("RGB")
+        is_stock = illustrative
+    else:
+        photo, is_stock = brand.news_photo(
+            fallback_url,
+            bool((article or {}).get("image_rights_verified")) or bool(img_candidates),
+            (article or {}).get("category_key"),
+            used_keys=used_keys,
+            allow_blank_fallback=allow_blank_fallback,
+        )
     try:
         image = brand.photocard(
             headline_clean,
@@ -630,7 +761,15 @@ def render_card_asset(
     return image, "image/jpeg", "card.jpg", None, "pillow-fallback", timestamp_bdt
 
 
-def run_dry_run(output_path, image_url="", category_override="", headline_override="", template_override="", published_at=""):
+def run_dry_run(
+    output_path,
+    image_url="",
+    category_override="",
+    headline_override="",
+    template_override="",
+    published_at="",
+    fetch_photo=False,
+):
     sample_article = {
         "id": "dry-run-sample",
         "slug": "bangladesh-digital-news-automation-sample",
@@ -647,12 +786,25 @@ def run_dry_run(output_path, image_url="", category_override="", headline_overri
     cat_bn = editorial_card.resolve_category_bn(sample_article, category_override)
     art_dt = editorial_card.parse_bdt_datetime(sample_article["published_at"])
     ts_bdt = editorial_card.format_bdt_timestamp(art_dt)
-    img_list = [image_url] if image_url and editorial_card.is_safe_image_src(image_url) else []
+    img_list = []
+    if image_url and editorial_card.is_safe_image_src(image_url):
+        try:
+            data_uri, _ = editorial_card.fetch_verified_photo_data_uri(image_url)
+            img_list = [data_uri]
+        except Exception as e:
+            log("dry-run image fetch failed:", str(e)[:140])
+            img_list = [image_url]
+    elif fetch_photo:
+        alt_url, alt_data_uri, _ = find_high_res_context_photo(sample_article, cat_bn, set())
+        if alt_data_uri:
+            img_list = [alt_data_uri]
+            log("dry-run fetched context photo:", alt_url[:100])
     tpl_name = template_override if template_override in editorial_card.VALID_TEMPLATES else "overlay-single"
     out_file = Path(output_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
+    allow_blank = not bool(img_list or fetch_photo)
 
-    # Zero network calls in dry-run unless --image is explicitly provided.
+    # Zero network calls in dry-run unless --image or --fetch-photo is explicitly provided.
     try:
         if editorial_card.playwright_available():
             rendered = editorial_card.render_editorial_card(
@@ -661,10 +813,11 @@ def run_dry_run(output_path, image_url="", category_override="", headline_overri
                 image_urls=img_list,
                 category_label=cat_bn,
                 source_name=brand.MASTHEAD,
-                illustrative=not bool(img_list),
+                illustrative=not bool(image_url),
                 forced_template=tpl_name,
                 timestamp_bdt=ts_bdt,
                 upload_to_storage=False,
+                allow_blank_fallback=allow_blank,
             )
             if rendered:
                 out_file.write_bytes(rendered["bytes"])
@@ -682,11 +835,21 @@ def run_dry_run(output_path, image_url="", category_override="", headline_overri
 
     # Graceful Pillow fallback when Playwright Chromium isn't available locally.
     try:
-        photo, is_stock = brand.news_photo(
-            img_list[0] if img_list else "",
-            bool(img_list),
-            sample_article["category_key"],
-        )
+        src_img = img_list[0] if img_list else ""
+        if editorial_card.SAFE_DATA_URI_RE.match(str(src_img or "")):
+            import base64
+            import io
+            from PIL import Image as PILImage
+            raw_b64 = str(src_img).split(",", 1)[1]
+            photo = PILImage.open(io.BytesIO(base64.b64decode(raw_b64))).convert("RGB")
+            is_stock = not bool(image_url)
+        else:
+            photo, is_stock = brand.news_photo(
+                src_img,
+                bool(img_list),
+                sample_article["category_key"],
+                allow_blank_fallback=allow_blank,
+            )
         try:
             image = brand.photocard(
                 headline,
@@ -719,6 +882,7 @@ def run_dry_run(output_path, image_url="", category_override="", headline_overri
             illustrative=not bool(img_list),
             is_breaking=True,
             timestamp_bdt=ts_bdt,
+            allow_blank_fallback=allow_blank,
         )
         html_out = out_file.with_suffix(".html")
         html_out.write_text(html_preview, encoding="utf-8")
@@ -746,6 +910,7 @@ def parse_args(argv=None):
         help="Output path used with --dry-run (default: /tmp/test_card.png).",
     )
     parser.add_argument("--image", default="", help="Optional HTTPS photo URL for --dry-run preview.")
+    parser.add_argument("--fetch-photo", action="store_true", help="Fetch a verified stock/Wikimedia photo during --dry-run.")
     parser.add_argument("--category", default="", help="Optional category key/label override for --dry-run.")
     parser.add_argument("--headline", default="", help="Optional Bangla headline override for --dry-run.")
     parser.add_argument("--template", default="overlay-single", help="Template override for --dry-run.")
@@ -857,6 +1022,7 @@ def main(argv=None):
             headline_override=args.headline,
             template_override=args.template,
             published_at=args.published_at,
+            fetch_photo=args.fetch_photo,
         )
 
     now = dt.datetime.now(BDT)
@@ -906,26 +1072,45 @@ def main(argv=None):
     cat_bn = editorial_card.resolve_category_bn(chosen)
     headline_clean = fix_names(plain(chosen["title_bn"]))
     source_clean = brand.clean_source_label(plain(chosen.get("source_name") or ""))
-    feat_url = editorial_card.upgrade_high_res_photo_url(chosen.get("featured_image") or chosen.get("thumbnail_url") or "")
-    feat_key = normalize_media_key(feat_url)
-    img_candidates = (
-        [feat_url]
-        if chosen.get("image_rights_verified")
-        and editorial_card.is_safe_image_src(feat_url)
-        and (not feat_key or feat_key not in recent_keys)
-        else []
+    feat_url = editorial_card.upgrade_high_res_photo_url(
+        chosen.get("featured_image") or chosen.get("thumbnail_url") or chosen.get("image_url") or ""
     )
-    illustrative = not bool(img_candidates)
-    if not img_candidates:
-        alt = find_high_res_context_photo(chosen, cat_bn, recent_keys)
-        if alt:
-            img_candidates = [alt]
+    feat_key = normalize_media_key(feat_url)
+    img_candidates = []
+    selected_photo_url = ""
+    selected_sha = ""
+    illustrative = True
 
-    selected_photo_url = img_candidates[0] if img_candidates else ""
+    if is_cleared_article_photo(feat_url, bool(chosen.get("image_rights_verified"))) and (
+        not feat_key or feat_key not in recent_keys
+    ):
+        try:
+            data_uri, sha = editorial_card.fetch_verified_photo_data_uri(feat_url)
+            if f"sha:{sha}" not in recent_keys:
+                img_candidates = [data_uri]
+                selected_photo_url = feat_url
+                selected_sha = sha
+                illustrative = not bool(chosen.get("image_rights_verified"))
+        except Exception as e:
+            log("article featured_image download failed, switching to fallback photo:", str(e)[:140])
+
+    if not img_candidates:
+        alt_url, alt_data_uri, alt_sha = find_high_res_context_photo(chosen, cat_bn, recent_keys)
+        if alt_data_uri:
+            img_candidates = [alt_data_uri]
+            selected_photo_url = alt_url
+            selected_sha = alt_sha
+            illustrative = True
+
+    if not img_candidates:
+        return log("card skipped: no verified non-blank photograph downloaded for", chosen["id"])
+
     if selected_photo_url:
         selected_key = normalize_media_key(selected_photo_url)
         if selected_key:
             recent_keys.add(selected_key)
+    if selected_sha:
+        recent_keys.add(f"sha:{selected_sha}")
 
     image, content_type, filename, public_url, template_used, ts_bdt = render_card_asset(
         chosen,
@@ -937,10 +1122,18 @@ def main(argv=None):
         selected_photo_url,
         upload_to_storage=True,
         used_keys=recent_keys,
+        allow_blank_fallback=False,
     )
 
     if selected_photo_url:
         record_used_media_key(selected_photo_url)
+        register_media_asset_db(
+            selected_photo_url,
+            sha256_hex=selected_sha,
+            article_id=chosen["id"],
+            source_name=source_clean,
+            is_illustrative=illustrative,
+        )
 
     # 6-second Telegram Personal Inbox HITL auto-approval gate before public release
     article_url = f"{SITE}/news/{urllib.parse.quote(chosen['slug'])}" if chosen.get("slug") else ""
@@ -983,7 +1176,6 @@ def main(argv=None):
     post_id = None
     if page and token:
         try:
-            db("facebook_article_posts", "POST", {"article_id": str(chosen["id"]), "slug": chosen["slug"]})
             caption = no_urls(social_caption(chosen))
             if public_url:
                 res = http(
@@ -1011,7 +1203,18 @@ def main(argv=None):
                 del body
 
             post_id = res.get("post_id") or res["id"]
-            db(f"facebook_article_posts?article_id=eq.{chosen['id']}", "PATCH", {"post_id": post_id})
+            try:
+                db(
+                    "facebook_article_posts?on_conflict=article_id",
+                    "POST",
+                    {"article_id": str(chosen["id"]), "slug": chosen["slug"], "post_id": str(post_id)},
+                    prefer="resolution=merge-duplicates,return=minimal",
+                )
+            except Exception:
+                try:
+                    db("facebook_article_posts", "POST", {"article_id": str(chosen["id"]), "slug": chosen["slug"], "post_id": str(post_id)})
+                except Exception as e_fbdb:
+                    log("facebook_article_posts record warning:", str(e_fbdb)[:140])
             record_social_post(chosen["id"], "facebook", post_id, hitl_status=hitl["status"])
             mark_article_card_published(chosen["id"], post_id)
             first_comment(post_id, chosen["slug"], token)

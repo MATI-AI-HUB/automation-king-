@@ -41,22 +41,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import brand
+try:
+    import editorial_card
+except Exception:
+    editorial_card = None
 import studio_compositor
 import telegram_hitl
 import two_act_engine
 
 W, H, FPS = 1920, 1080, 24
 BDT = dt.timezone(dt.timedelta(hours=6))
-UA = "BanglarVoiceRenderer/3.0 (https://banglarvoice24news.com)"
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 VOICES = ("bn-BD-NabanitaNeural", "bn-BD-PradeepNeural")
 LOCK = threading.Lock()  # 512 MB fallback instance must never run two encodes concurrently
 SITE = "https://www.banglarvoice24news.com"
 FB_DAILY_CARD_LIMIT = max(15, min(24, int(os.environ.get("FB_DAILY_CARD_LIMIT", "20") or 20)))
 FB_MIN_SPACING_MINUTES = 45
 MAX_CLIP_BYTES = int(os.environ.get("MAX_CLIP_BYTES", "48000000")) if os.environ.get("RENDER_PROFILE") == "hq_studio" else 24_000_000
-MAX_IMG_BYTES = 6_000_000
+MAX_IMG_BYTES = 8_000_000
 SLOTS = ("08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "19:30", "20:30", "21:30", "22:30")
-HQ_SLOTS = ("08:00", "12:00", "16:00", "19:30", "21:30")  # 5 peak-hour daily BDT broadcasts (GitHub Actions only)
+HQ_SLOTS = ("08:00", "12:00", "16:00", "19:00", "22:00")  # 5 peak-hour daily BDT broadcasts (GitHub Actions only)
 
 
 def env(name, default=""):
@@ -219,7 +226,25 @@ def is_safe_public_https(url):
 
 # ---------- Step 1: slot locking, selection & media deduplication ----------
 def free_slot(today):
-    used = {v["slot_index"] for v in (db(f"videos?slot_date_bdt=eq.{today}&select=slot_index") or [])}
+    used = {
+        v["slot_index"]
+        for v in (db(f"videos?slot_date_bdt=eq.{today}&select=slot_index") or [])
+        if v.get("slot_index")
+    }
+    try:
+        stale_cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        locks = db(f"video_slot_locks?slot_date_bdt=eq.{today}&select=slot_index,status,updated_at") or []
+        for lk in locks:
+            idx = lk.get("slot_index")
+            if not idx:
+                continue
+            st = lk.get("status")
+            if st == "published":
+                used.add(idx)
+            elif st in ("claimed", "rendering") and (lk.get("updated_at") or "") >= stale_cut:
+                used.add(idx)
+    except Exception as e:
+        log("video_slot_locks read warning:", str(e)[:120])
     return next((i for i in range(1, 11) if i not in used), None)
 
 
@@ -278,7 +303,11 @@ def pick_article(skip=frozenset()):
     if not rows:
         return None
     ids = ",".join(str(r["id"]) for r in rows)
-    done_jobs = db(f"video_generation_jobs?article_id=in.({ids})&select=article_id,title") or []
+    done_jobs = db(
+        f"video_generation_jobs?article_id=in.({ids})"
+        "&status=in.(scripting,rendering,needs_review,publishing,published)"
+        "&select=article_id,title"
+    ) or []
     done = {str(j["article_id"]) for j in done_jobs}
     done_titles = {headline_key(j.get("title") or "") for j in done_jobs if j.get("title")}
     used_imgs, _ = recent_used_media(days=5)
@@ -729,7 +758,14 @@ def find_commons_candidates(keywords, category_key, used_imgs, want=6):
 def download_stream_to(url, dest_path, max_bytes):
     if not is_safe_public_https(url):
         raise ValueError("unsafe media URL blocked")
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": UA,
+            "Accept": "image/avif,image/webp,image/png,image/jpeg,video/mp4,*/*;q=0.8",
+            "Referer": "https://banglarvoice24news.com/",
+        },
+    )
     size = 0
     with urllib.request.urlopen(req, timeout=60) as r, dest_path.open("wb") as out:
         while chunk := r.read(131072):
@@ -885,9 +921,18 @@ def pillow_ready():
         return False
 
 
+def resolve_category_bn(article):
+    if editorial_card is not None:
+        try:
+            return editorial_card.resolve_category_bn(article)
+        except Exception:
+            pass
+    return CATEGORY_BN.get(((article or {}).get("category_key") or "").lower(), "সর্বশেষ")
+
+
 def graphics_text(article):
     headline = fix_names(plain(article["title_bn"]))
-    category = CATEGORY_BN.get((article.get("category_key") or "").lower(), "সর্বশেষ")
+    category = resolve_category_bn(article)
     source = plain(article.get("source_name") or "")[:30]
     body = re.split(r"(?<=[।?!])\s+", fix_names(plain(article.get("content_bn") or "")))
     ticker = headline
@@ -1203,7 +1248,7 @@ def append_outro(tmp, body_name, out_name, voice, vertical=False):
 def build_pass2_9x16(tmp, article, total, stock, voice):
     """Pass 2: 1080x1920 vertical video for Facebook Reels, YouTube Shorts & Telegram.
     In hq_studio mode: full virtual studio with LED monitor, anchor behind desk & lower third."""
-    cat_bn = CATEGORY_BN.get((article.get("category_key") or "").lower(), "সর্বশেষ")
+    cat_bn = resolve_category_bn(article)
     headline_bn = fix_names(plain(article["title_bn"]))
     source_bn = plain(article.get("source_name") or "")
     overlay_path = tmp / "overlay_9x16.png"
@@ -1428,17 +1473,23 @@ def youtube_meta(article, script, credits):
 
 
 def record_social(article_id, platform, external_id):
+    row = {
+        "article_id": article_id, "platform": platform, "status": "published",
+        "external_post_id": str(external_id),
+        "posted_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
     try:
         db(
-            "social_posts", "POST",
-            {
-                "article_id": article_id, "platform": platform, "status": "published",
-                "external_post_id": str(external_id),
-                "posted_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            },
+            "social_posts?on_conflict=article_id,platform",
+            "POST",
+            row,
+            prefer="resolution=merge-duplicates,return=minimal",
         )
-    except Exception as e:
-        log(f"{platform} posted; record not saved:", str(e)[:180])
+    except Exception:
+        try:
+            db("social_posts", "POST", row)
+        except Exception as e:
+            log(f"{platform} posted; record not saved:", str(e)[:180])
 
 
 def facebook_reel(path, description, article_id, slug=None):
@@ -1485,8 +1536,8 @@ def telegram_send_video(path, article, yt_id=None):
     """Upload 9:16 vertical MP4 directly to Telegram via sendVideo (fixes mobile 16:9 crop!)."""
     if env("TELEGRAM_ENABLED", "true") != "true":
         return
-    token = env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN")
-    chat_id = env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID")
+    token = env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or vault("SOCIAL_TELEGRAM_BOT_TOKEN")
+    chat_id = env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or vault("SOCIAL_TELEGRAM_CHANNEL_ID")
     if not token or not chat_id:
         return log("telegram skipped: no bot credentials")
     token, chat_id = token.strip(), chat_id.strip()
@@ -1581,7 +1632,7 @@ def post_card():
     if not chosen:
         return log("card skipped: no eligible new article")
 
-    cat_bn = CATEGORY_BN.get((chosen.get("category_key") or "").lower(), "সর্বশেষ")
+    cat_bn = resolve_category_bn(chosen)
     image = None
     for attempt in range(2):
         try:
@@ -1606,8 +1657,8 @@ def post_card():
     if not image:
         return log("card skipped: no image generated")
 
-    tg_token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or "").strip()
-    tg_channel = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or "").strip()
+    tg_token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or vault("SOCIAL_TELEGRAM_BOT_TOKEN") or "").strip()
+    tg_channel = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or vault("SOCIAL_TELEGRAM_CHANNEL_ID") or "").strip()
     article_url = f"{SITE}/news/{urllib.parse.quote(chosen['slug'])}" if chosen.get("slug") else ""
     hitl = telegram_hitl.request_hitl_approval(
         item_id=chosen["id"],
@@ -1708,15 +1759,16 @@ def render_one():
     owner = render_owner()
     now = dt.datetime.now(BDT)
     today = now.date().isoformat()
-    stale = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
     db(
-        f"video_generation_jobs?status=in.(queued,scripting,rendering)&updated_at=lt.{stale}&claimed_by=eq.{owner}",
-        "PATCH", {"status": "failed", "error_log": "stale: renderer restarted"},
+        f"video_generation_jobs?status=in.(queued,scripting,rendering)&updated_at=lt.{stale}",
+        "PATCH", {"status": "failed", "error_log": "stale: timed out >60m"},
     )
     slot = free_slot(today)
     if not slot:
         return log("daily limit of 10 reached")
-    if env("FORCE") != "true" and not claim_slot_lock(today, slot, owner):
+    locked = claim_slot_lock(today, slot, owner)
+    if env("FORCE") != "true" and not locked:
         return log(f"slot {slot} already locked by another worker")
 
     article = pick_article()
@@ -1750,8 +1802,8 @@ def render_one():
             # Post-render ffprobe verification gate + 6-second Telegram Personal Inbox HITL gate before public release
             probe_16x9 = verify_rendered_mp4(tmp / "out_16x9.mp4", W, H)
             log("ffprobe 16:9 verified:", probe_16x9)
-            tg_token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or "").strip()
-            tg_channel = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or "").strip()
+            tg_token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or vault("SOCIAL_TELEGRAM_BOT_TOKEN") or "").strip()
+            tg_channel = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or vault("SOCIAL_TELEGRAM_CHANNEL_ID") or "").strip()
             article_url = f"{SITE}/news/{urllib.parse.quote(article['slug'])}" if article.get("slug") else ""
             if env("YOUTUBE_PRIVACY", "public") == "public":
                 hitl = telegram_hitl.request_hitl_approval(
@@ -1793,7 +1845,7 @@ def render_one():
                 log("uploaded 16:9 youtube", yt, f"{total_16x9:.1f}s {W}x{H}")
                 set_job(job, render_path=f"youtube:{yt}")
                 video = db(
-                    "videos", "POST",
+                    "videos?on_conflict=youtube_id", "POST",
                     {
                         "title_bn": article["title_bn"], "title_en": article.get("title_en") or "",
                         "description_bn": script, "category_key": article.get("category_key") or "national",
@@ -1805,6 +1857,7 @@ def render_one():
                         "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                         "slot_date_bdt": today, "slot_index": slot,
                     },
+                    prefer="resolution=merge-duplicates,return=representation",
                 )[0]["id"]
                 set_job(job, status="publishing", video_id=video)
                 set_job(job, status="published")
@@ -1930,7 +1983,13 @@ def run_once():
             log("no slot due")
             return 0
         since = (due[-1] - dt.timedelta(minutes=1)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        if db(f"video_generation_jobs?status=neq.failed&created_at=gte.{since}&select=id&limit=1"):
+        already_video = db(f"videos?created_at=gte.{since}&select=id&limit=1") or []
+        already_active_job = db(
+            "video_generation_jobs"
+            "?status=in.(scripting,rendering,needs_review,publishing,published)"
+            f"&created_at=gte.{since}&select=id&limit=1"
+        ) or []
+        if already_video or already_active_job:
             log("slot already claimed or completed")
             return 0
     result = render_one()
@@ -1958,24 +2017,38 @@ def speak_role(script, tmp_dir, voice_role="anchor"):
 
 
 def recent_media_asset_keys(limit=50):
-    """Query Supabase media_asset_registry for last 50 published videos (graceful fallback)."""
+    """Query Supabase media_asset_registry for last 50 published assets (graceful fallback)."""
     keys = set()
     if not (env("SUPABASE_URL") and env("SUPABASE_SERVICE_ROLE_KEY")):
         return keys
-    try:
-        rows = db(
-            f"media_asset_registry?select=asset_url,asset_sha256&order=created_at.desc&limit={int(limit)}"
-        ) or []
+    rows = None
+    for query in (
+        f"media_asset_registry?select=normalized_url,source_url,asset_hash&order=used_at.desc&limit={int(limit)}",
+        f"media_asset_registry?select=normalized_url,asset_hash&order=created_at.desc&limit={int(limit)}",
+        f"media_asset_registry?select=source_url,asset_hash&order=used_at.desc&limit={int(limit)}",
+    ):
+        try:
+            rows = db(query) or []
+            break
+        except Exception:
+            continue
+    if rows is not None:
         for r in rows:
-            for field in ("asset_url", "asset_sha256"):
+            for field in ("normalized_url", "source_url"):
                 val = r.get(field)
                 if isinstance(val, str) and val.strip():
-                    keys.add(normalize_media_key(val) if field == "asset_url" else val.strip())
-    except Exception as e:
-        log("media_asset_registry unavailable, falling back to video_generation_jobs:", str(e)[:120])
-        used_imgs, used_clips = recent_used_media(days=14)
-        keys.update(used_imgs)
-        keys.update(used_clips)
+                    k = normalize_media_key(val) if "://" in val else val.strip().lower()
+                    if k:
+                        keys.add(k)
+            h = r.get("asset_hash")
+            if isinstance(h, str) and h.strip():
+                keys.add(h.strip())
+        return keys
+
+    log("media_asset_registry unavailable, falling back to video_generation_jobs")
+    used_imgs, used_clips = recent_used_media(days=14)
+    keys.update(used_imgs)
+    keys.update(used_clips)
     return keys
 
 
@@ -2182,8 +2255,8 @@ def register_used_media(asset_entries, article_id=None, slot_key=None):
 
 def send_telegram_approval_card(slot_key, title_bn, yt_16x9_id, yt_9x16_id="", qa_report=None):
     """Send Telegram newsroom preview card with inline Approve/Reject buttons."""
-    token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or "").strip()
-    channel_id = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or "").strip()
+    token = (env("TELEGRAM_BOT_TOKEN") or vault("TELEGRAM_BOT_TOKEN") or vault("SOCIAL_TELEGRAM_BOT_TOKEN") or "").strip()
+    channel_id = (env("TELEGRAM_CHANNEL_ID") or vault("TELEGRAM_CHANNEL_ID") or vault("SOCIAL_TELEGRAM_CHANNEL_ID") or "").strip()
     chat_id = telegram_hitl.resolve_admin_chat_id(token, channel_id, log_fn=log) or channel_id
     if not token or not chat_id:
         log("telegram approval card skipped: missing credentials")

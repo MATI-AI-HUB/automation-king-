@@ -25,7 +25,7 @@ import anchor_motion  # noqa: E402
 app.VOICES = ("bn-BD-PradeepNeural",) * 2
 
 FPS = 30
-SLOTS = ("08:00", "12:00", "18:00", "20:00", "22:00")  # BDT
+SLOTS = ("08:00", "12:00", "16:00", "19:00", "22:00")  # BDT
 PRESET = os.environ.get("HQ_PRESET", "medium")
 CRF = os.environ.get("HQ_CRF", "18")
 DISCLOSURE = "AI উপস্থাপক | কৃত্রিম কণ্ঠ"
@@ -306,10 +306,12 @@ def finish(tmp, body, voice, vertical, out):
 def collect_photos(article, keywords, tmp):
     """Up to 3 stills: the rights-verified article photo, then licensed symbolic images."""
     used, _ = app.recent_used_media(days=7)
+    used.update(app.recent_media_asset_keys(50))
     found = []
     feat = article.get("featured_image")
-    if article.get("image_rights_verified") and feat and app.is_safe_public_https(feat):
-        found.append({"url": feat, "key": app.normalize_media_key(feat), "symbolic": False,
+    feat_key = app.normalize_media_key(feat)
+    if article.get("image_rights_verified") and feat and app.is_safe_public_https(feat) and feat_key not in used:
+        found.append({"url": feat, "key": feat_key, "symbolic": False,
                       "credit": f"Source photo ({article.get('source_name') or 'Banglar Voice'})"})
     try:
         for c in app.find_commons_candidates(keywords, article.get("category_key"), used, want=3):
